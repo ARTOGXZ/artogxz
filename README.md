@@ -72,6 +72,7 @@ Voice questions need Standard or Full mode, because the model itself listens to 
 - **Push-to-talk:** Alt+Space (Option+Space on a Mac), changeable under Keyboard shortcuts. Recording stops after about 0.9 s of silence. Esc cancels.
 - **Conversation mode** (on by default): after a spoken answer to a spoken question, Aeva listens for a reply for 7 seconds. If you say nothing, she stops listening.
 - **Interrupting** (on by default): talking over Aeva while she speaks stops her and records the new question. Pressing push-to-talk does the same. The microphone uses the browser engine's echo cancellation, and only sound clearly louder than the voice leaking back counts. This hasn't been tested on real speakers yet, so with loudspeakers she may stop herself; headphones avoid that.
+- **What you said, written down by the model** (Standard and Full mode, with "Write down what I say" on): the model that answers also hears the recording, and it understands it better than the small speech-to-text model below. It is asked to start its answer with `<heard>the words it heard</heard>`; the app takes that out of the answer (never shown or read aloud, `app/lib/heard.js`) and uses it as the transcript in the chat and for later questions. If the model leaves the tag out, the Moonshine transcript is kept. Writing the words down first delays the start of the answer by the time the model needs for those words (about a second for a short question; not measured on real hardware). How reliably Gemma 4 writes the tag has not been measured yet.
 - **Speech-to-text** (on by default, Settings → Voice → "Write down what I say"): spoken questions are written down offline by **Moonshine tiny** (Useful Sensors, MIT, 123 MB, English), run by the same sherpa-onnx runtime as the wake word (`app/lib/stt.js`). The chat shows what you said, and later questions keep it (older recordings aren't sent again, so before this the model lost what was asked). Models that can hear still get the recording too, so names and tone come through; the text follows without delaying the answer. In Basic mode, where the model can't hear, the written-down question is sent instead, so voice questions now work there too.
   - On test sentences from five synthetic voices, 0.9% of words were wrong (5 of 545), against 2.0% for Moonshine base, which is also twice as slow. Real voices in a room will have more mistakes, and names come out wrong often ("Aeva" became "Eva", "Iva", "either").
   - In this sandbox, 4.4 s of speech took 1.5 to 1.9 s to write down. Quiet at the start and end is cut first: the model returned nothing for a recording that began with 1.5 s of silence.
@@ -95,6 +96,7 @@ Aeva can carry out a fixed list of actions when you ask (on by default). The mod
 | Volume: level, up, down, mute | exact level | volume keys, 2% per press (levels are approximate; mute toggles) | `pactl` |
 
 - Nothing else exists: Aeva can't run other commands, delete or change files, or send anything. Only files inside your home folder are opened, and programs and scripts (`.app`, `.exe`, `.command`, `.sh` and similar) are refused. Commands run without a shell; names reach PowerShell through an environment variable, so a name can't become a command.
+- The model sees what happened to its actions: the next question starts with a note from the app listing each action as done, failed (with the reason) or waiting for confirmation. Before this, the model only saw its own "Opening …" and could later claim a failed action had worked.
 - Actions are only offered on the computer itself, not from a paired phone.
 - Calendar changes are actions too, but always wait for Confirm (see Mail & Calendar).
 - Timers and reminders are lost if Aeva quits. Reminders can be up to 7 days ahead.
@@ -217,6 +219,8 @@ A **morning summary** of your Gmail and today's Google Calendar, ready at a time
 | Today | Today's calendar events. |
 | Jobs | Job alerts and job mail (LinkedIn, Naukri, Indeed, …): role, company, place. "Jobs I'm looking for" narrows the list. |
 | Orders & deliveries | Order, shipping and delivery mail (Amazon, Flipkart, Myntra, couriers, …): item and status. |
+
+**The chat can't read your mail.** Only the morning summary reads Gmail; the chat model never gets the mail itself, and its instructions say so, so it doesn't invent emails it was never shown (a small model did: a "bus ticket" with a made-up confirmation number). To ask about a mail, paste its text or attach a screenshot.
 
 Promotions, Social and Forums are left out by Gmail's own search and are never downloaded. Each entry has **Open in Gmail**, which opens that mail in Gmail itself (an address Aeva makes from the mail's ID, never a link from the mail).
 

@@ -123,7 +123,30 @@
     return String(text || '').replace(TAG, ' ').replace(OPEN_END, '').replace(PARTIAL_END, '');
   }
 
-  const api = { parse, malformed, findLookup, display, strip, describe, readAttrs, toAction, ACTIONS, LOOKUPS, CONFIRM, REQUIRED };
+  // What became of the actions in an answer, for the model's next question. Without it
+  // the model only sees its own "Opening …" and later says it worked even when it failed.
+  function outcomeNote(results) {
+    if (!Array.isArray(results) || !results.length) return '';
+    const lines = results.map((r) => {
+      const what = r.label || r.action || 'action';
+      if (r.pending) return `- ${what}: waiting for the user to confirm`;
+      return r.ok ? `- ${what}: done${r.message ? ` (${r.message})` : ''}` : `- ${what}: FAILED (${r.message || 'no reason given'})`;
+    });
+    return `[What happened to the computer actions in your previous answer (reported by the app):\n${lines.join('\n')}\nIf one failed, it did not happen: never say it worked.]`;
+  }
+
+  // The chat as sent to the model: each question after an answer with actions starts
+  // with what became of them. Built the same way every time, so earlier turns stay
+  // unchanged and the engine can reuse its cache.
+  function forModel(history) {
+    return history.map((m, i) => {
+      const prev = history[i - 1];
+      const note = m.role === 'user' && prev && prev.role === 'assistant' ? outcomeNote(prev.actions) : '';
+      return { role: m.role, parts: note ? [{ type: 'text', text: note }, ...m.parts] : m.parts };
+    });
+  }
+
+  const api = { parse, malformed, findLookup, display, strip, describe, readAttrs, toAction, outcomeNote, forModel, ACTIONS, LOOKUPS, CONFIRM, REQUIRED };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiDoTags = api;
 })(typeof self !== 'undefined' ? self : this);

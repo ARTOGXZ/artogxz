@@ -635,13 +635,13 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   scrollDown(true);
 
   const id = `r${Date.now()}`;
-  current = { id, text: '', reasoning: '', wrap, bubble, thinkEl, restore, userEl, screen, frame: 0, sources: [], byVoice, byWake };
+  current = { id, text: '', reasoning: '', wrap, bubble, thinkEl, restore, userMsg, userEl, screen, frame: 0, sources: [], byVoice, byWake };
   // Speak this answer if every answer is read aloud, or the question was asked by voice.
   current.speak = Boolean(settings.speakAnswers || (byVoice && settings.speakVoiceReplies !== false));
   if (current.speak) speaker.begin(); else speaker.stop();
   document.body.classList.add('busy');
   updateSend();
-  pai.send(id, history.map(({ role, parts: p }) => ({ role, parts: p })), Boolean(settings.thinking), byWake, tpl && tpl.id);
+  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && tpl.id);
   return { msg: userMsg, el: userEl };
 }
 
@@ -662,6 +662,12 @@ pai.onChat((ev) => {
   }
   if (ev.type === 'sources') {
     c.sources = ev.sources || [];
+    return;
+  }
+  if (ev.type === 'heard') {
+    // The model wrote down the voice question itself; it hears better than the
+    // separate speech-to-text, so its version replaces that one.
+    if (ev.text) addTranscript({ msg: c.userMsg, el: c.userEl }, ev.text, true);
     return;
   }
   if (ev.type === 'condensed') {
@@ -791,11 +797,13 @@ function sttOn() {
 
 // Shows what was said in a voice question, and keeps it for later questions (older
 // recordings aren't sent again, so without it the model would lose the question).
-function addTranscript(sent, text) {
+function addTranscript(sent, text, byModel = false) {
   const { msg, el: msgEl } = sent;
   if (!history.includes(msg)) return; // the question was taken back
+  if (msg.heardByModel && !byModel) return; // the model's own transcript is kept
+  if (byModel) msg.heardByModel = true;
   msg.display = { ...msg.display, text };
-  const i = msg.parts.findIndex((p) => p.type === 'text' && p.text === 'Answer the question in this voice message.');
+  const i = msg.parts.findIndex((p) => p.type === 'text' && (p.text === 'Answer the question in this voice message.' || p.text.startsWith('Spoken question (written down by the app')));
   const note = `Spoken question (written down by the app; it may have small mistakes): "${text}"`;
   if (i >= 0) msg.parts[i] = { type: 'text', text: note };
   else msg.parts.push({ type: 'text', text: note });

@@ -27,6 +27,7 @@ const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
 const { WakeWord } = require('./lib/wake');
 const { Templates, noteFor, maxTokensFor } = require('./lib/templates');
+const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
 const { NetGuard, blockRenderers, electronTransport } = require('./lib/netguard');
@@ -980,7 +981,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
   const reply = (msg) => {
     if (!gate || msg.type === 'status') { send(msg); return; }
     if (msg.type === 'delta') { gate.held.push(msg); return; }
-    if (msg.type === 'sources') { gate.held.push(msg); return; }
+    if (msg.type === 'sources' || msg.type === 'heard') { gate.held.push(msg); return; }
     gate.held.forEach(send);
     gate = null;
     send(msg);
@@ -1042,7 +1043,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const canAct = local && Boolean(settings.get().computerActions);
     const canCalendar = canAct && gcal.connected;
     const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences });
-    const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '', byWake ? WAKE_NOTE : ''].filter(Boolean).join('\n\n');
+    // A voice question the model hears: it writes down what it heard first (lib/heard.js).
+    const lastMsg = history[history.length - 1];
+    const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false
+      && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
+    const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '', byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
       system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote,
@@ -1073,6 +1078,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           if (d.tokensPerSecond) tokensPerSecond = d.tokensPerSecond;
           if (!prompt && d.promptMs != null) prompt = { tokens: d.promptTokens, ms: d.promptMs };
           let content = d.content || '';
+          if (heardFilter && round === 0 && content) {
+            content = heardFilter.push(content);
+            if (heardFilter.heard && !heardFilter.sent) { heardFilter.sent = true; reply({ type: 'heard', text: heardFilter.heard }); }
+          }
           if (content && (canSearch || canAct) && round < MAX_SEARCHES) {
             found = canSearch ? SearchTags.find(text + content) : null;
             const look = canAct ? DoTags.findLookup(text + content) : null;
@@ -1090,6 +1099,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       } finally {
         controller.signal.removeEventListener('abort', pass);
         req.abort(); // stops the engine writing the rest of a cut-off round
+      }
+      if (heardFilter && round === 0 && !ignored && !found) {
+        const rest = heardFilter.end();
+        if (rest) { reply({ type: 'delta', content: rest }); text += rest; }
       }
       full += text;
       if (ignored) break;

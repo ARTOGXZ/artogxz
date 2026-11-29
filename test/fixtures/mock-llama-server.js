@@ -121,6 +121,10 @@ http.createServer((req, res) => {
         const bytes = Buffer.from(audio.input_audio.data, 'base64');
         text += ` (audio: ${((bytes.length - 44) / 32000).toFixed(1)} s)`;
       }
+      // What happened to the previous answer's actions (renderer/dotags.js forModel).
+      if (/What happened to the computer actions in your previous answer/.test(said)) text += ` (outcomes: ${(said.match(/: FAILED \(/g) || []).length} failed)`;
+      // A voice question: asked to write down what it heard first (lib/heard.js).
+      if (audio && /Start your answer with <heard>/.test(said)) text = `<heard>stand-in transcript of ${((Buffer.from(audio.input_audio.data, 'base64').length - 44) / 32000).toFixed(1)} s</heard>\n${text}`;
       // Wake word: told to answer <ignore/> when nobody was talking to it. MOCK_WAKE_IGNORE decides.
       if (/picked up by the wake word/.test(said)) text = process.env.MOCK_WAKE_IGNORE ? '<ignore/>' : `Yes? I heard you.${audio ? text.slice(text.indexOf(' (audio')) : ''}`;
       // Long documents: notes for each part, then the answer from the notes.
@@ -162,6 +166,8 @@ http.createServer((req, res) => {
         const broken = asked.match(/^open broken (\w+)/i);
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
         if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';
+        // An email "opened" as a file outside the home folder: the action fails.
+        if (/^open the email/i.test(asked)) text = 'Opening the email. <do action="open_file" path="/Ticket.eml"/>';
         if (/^find/i.test(asked) || /\[File search added by the app/.test(said)) {
           const found = said.match(/\[File search added by the app[^\]]*\]\n1\. ([^\n]+)/);
           if (found) text = `Found it: ${found[1].split('/').pop()}. <do action="open_file" path="${found[1]}"/>`;

@@ -54,9 +54,15 @@ function actionRules(platform) {
     '<do action="cancel_timer" label="Tea"/>  cancel a timer or reminder (no label: all)',
     '<do action="media" command="play"/>  music: play, pause, toggle, next or previous',
     '<do action="volume" level="40"/>  sound volume 0-100; or change="up" / change="down"; or mute="true" / mute="false"',
-    'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked: the app reports the result. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked.',
+    'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked: the app reports the result, and tells you at the start of the next message what happened to each action. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked.',
   ].join('\n');
 }
+
+// The chat model never gets the user's mail (the morning summary is made separately, in
+// lib/brief.js). Without this, a small model "finds" emails and makes up their details.
+const NO_MAIL_RULE = 'You cannot read the user\'s email, messages, contacts or other accounts in this chat, and nothing here gives you their contents. '
+  + 'Never say you found, read or opened an email or message, and never describe one you have not been shown. If asked, say you cannot read mail here: '
+  + 'the user can paste the text, attach a screenshot, or open the morning summary with the sunrise button at the top of the chat if Gmail is connected there.';
 
 // Google Calendar (only when it is connected). Changes wait for the user to confirm.
 const CALENDAR_RULES = [
@@ -79,6 +85,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     'Answer in the language the user writes in. Be clear and direct. Use Markdown for lists, tables and code.',
     'The app adds a [Live info] note in front of the user\'s latest message with the current local time, their approximate location and the weather forecast. Use it for questions about the time, date, weather or their area, and for anything time-sensitive. Do not mention the note otherwise.',
     canSearch ? SEARCH_RULES : 'You cannot browse the internet. For news, prices, sports results or anything else not in the live info, say you cannot check it and answer from what you know.',
+    NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ];
   if (canAct) lines.push(actionRules(platform));
@@ -179,4 +186,4 @@ function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMe
   return [{ role: 'system', content: system }, ...picked];
 }
 
-module.exports = { actionRules, DEFAULT_PREFERENCES, MAX_PREFERENCES, SOURCES_RULE, withSourcesRule, keepFrom, estimateTokens, systemPrompt, toApiContent, stripMedia, buildMessages, withNote };
+module.exports = { NO_MAIL_RULE, actionRules, DEFAULT_PREFERENCES, MAX_PREFERENCES, SOURCES_RULE, withSourcesRule, keepFrom, estimateTokens, systemPrompt, toApiContent, stripMedia, buildMessages, withNote };

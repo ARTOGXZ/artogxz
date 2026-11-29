@@ -1,0 +1,377 @@
+'use strict';
+// What the assistant remembers and the notes it saves. Everything lives inside the
+// encrypted vault (lib/vault.js), as Markdown files under these vault paths:
+//
+//   About me.md                 facts it remembers about the user, by section
+//   Notes/<Folder>/<Title>.md   notes it saved when asked, one folder per topic
+//   Chats/YYYY-MM/<...>.md      text copies of finished chats
+//   Files/...                   the user's own documents (added by the user, not the AI)
+//   .versions/...               earlier versions of notes it replaced
+//
+// The assistant can only reach the vault while the user has unlocked it.
+
+const ABOUT = 'About me.md';
+const NOTES = 'Notes';
+const CHATS = 'Chats';
+const VECTORS = '.app/note-vectors.json'; // encrypted like everything in the vault
+
+function normalise(v) {
+  let n = 0;
+  for (const x of v) n += x * x;
+  n = Math.sqrt(n) || 1;
+  return v.map((x) => x / n);
+}
+function dot(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length && i < b.length; i++) s += a[i] * b[i];
+  return s;
+}
+const FILES = 'Files';
+const VERSIONS = '.versions';
+const SECTIONS = ['Personal', 'Preferences', 'Work and projects', 'People', 'Other'];
+const LIMITS = {
+  basic: { aboutChars: 800, indexEntries: 20, relevantChars: 600 },
+  standard: { aboutChars: 2000, indexEntries: 50, relevantChars: 2500 },
+  full: { aboutChars: 4000, indexEntries: 100, relevantChars: 6000 },
+};
+const MAX_ACTIONS = { remember: 10, forget: 10, save: 5 };
+const SAVED_SUFFIX = /\s*\(saved \d{4}-\d{2}-\d{2}\)\s*$/;
+const STOP = new Set(('the and for are but not you your with this that what when where which who how can could would should '
+  + 'will about from have has had was were been into them they their there here then than also just like some any all its '
+  + 'please tell show give make find open note notes save saved remember want need know does did get got').split(' '));
+
+const pad = (n) => String(n).padStart(2, '0');
+const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const localStamp = (d) => `${localDate(d)} ${pad(d.getHours())}-${pad(d.getMinutes())}`;
+const humanDate = (d) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
+
+// A name that is safe as one part of a path, on every system.
+function safeName(s, max = 60) {
+  let n = String(s || '').normalize('NFC')
+    .replace(/[\u0000-\u001f<>:"/\\|?*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(n)) n = `_${n}`;
+  return n.slice(0, max).trim();
+}
+
+const norm = (s) => String(s).replace(SAVED_SUFFIX, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const words = (s) => (String(s).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter((w) => !STOP.has(w));
+
+function parseAbout(text) {
+  const sections = [];
+  let current = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const h = line.match(/^##\s+(.+?)\s*$/);
+    if (h) {
+      current = { name: h[1], facts: [] };
+      sections.push(current);
+      continue;
+    }
+    const b = line.match(/^\s*[-*]\s+(.+?)\s*$/);
+    if (b) {
+      if (!current) { current = { name: 'Other', facts: [] }; sections.push(current); }
+      current.facts.push(b[1]);
+    }
+  }
+  return sections;
+}
+
+function renderAbout(sections) {
+  const body = sections.filter((s) => s.facts.length).map((s) => `## ${s.name}\n${s.facts.map((f) => `- ${f}`).join('\n')}\n`).join('\n');
+  return `# About me\n\nWhat Aeva remembers about you. You can edit or delete anything here.\n\n${body || '_Nothing yet._\n'}`;
+}
+
+class Memory {
+  constructor({ vault, now = () => new Date() }) {
+    this.vault = vault;
+    this.now = now;
+    this.embedder = null; // set by setEmbedder: finds notes by meaning, not only by words
+    this.vectors = null;  // rel -> { mtime, v }, loaded from the vault while it is unlocked
+    this.indexing = null;
+    if (typeof vault.onLock === 'function') vault.onLock(() => { this.vectors = null; });
+  }
+
+  // embedder: { ready(): bool, embed(texts): Promise<number[][]>, queryPrefix, documentPrefix, minSimilarity }
+  setEmbedder(embedder) {
+    this.embedder = embedder;
+  }
+
+  // ---------- finding notes by meaning ----------
+  // Each note gets a vector from a small embedding model; a question's vector is compared
+  // with them (cosine similarity). The vectors are kept in the vault (encrypted), and in
+  // memory only while it is unlocked.
+
+  async loadVectors() {
+    if (this.vectors) return this.vectors;
+    this.vectors = new Map();
+    try {
+      const saved = JSON.parse((await this.vault.readText(VECTORS)) || '{}');
+      if (saved.model === this.embedder.model) for (const [rel, x] of Object.entries(saved.notes || {})) this.vectors.set(rel, x);
+    } catch { /* none yet */ }
+    return this.vectors;
+  }
+
+  async saveVectors() {
+    const notes = Object.fromEntries(this.vectors);
+    await this.vault.writeText(VECTORS, JSON.stringify({ model: this.embedder.model, notes }), 'application/json');
+  }
+
+  // Adds vectors for new or changed notes (at most `limit` now) and drops deleted ones.
+  async indexNotes(limit = Infinity) {
+    if (!this.available || !this.embedder || !this.embedder.ready()) return 0;
+    const vectors = await this.loadVectors();
+    const notes = this.listNotes();
+    const live = new Set(notes.map((n) => n.rel));
+    let changed = false;
+    for (const rel of [...vectors.keys()]) if (!live.has(rel)) { vectors.delete(rel); changed = true; }
+    const todo = notes.filter((n) => !vectors.has(n.rel) || vectors.get(n.rel).mtime !== n.mtime).slice(0, limit);
+    for (let i = 0; i < todo.length; i += 8) {
+      const batch = todo.slice(i, i + 8);
+      const texts = [];
+      for (const n of batch) {
+        let body = '';
+        try { body = await this.readNote(n.rel); } catch { /* unreadable: title only */ }
+        texts.push(`${this.embedder.documentPrefix}${n.folder} ${n.title}\n${body.slice(0, 4000)}`);
+      }
+      const vs = await this.embedder.embed(texts);
+      batch.forEach((n, k) => vectors.set(n.rel, { mtime: n.mtime, v: normalise(vs[k]) }));
+      changed = true;
+    }
+    if (changed && this.available) await this.saveVectors();
+    return todo.length;
+  }
+
+  // rel -> similarity to the question, or null when the embedding model isn't ready.
+  async similarities(question) {
+    if (!this.embedder || !this.embedder.ready() || !String(question || '').trim()) return null;
+    try {
+      await this.indexNotes(24); // a few now; the rest in the background
+      if (!this.indexing) this.indexing = this.indexNotes().catch(() => 0).finally(() => { this.indexing = null; });
+      const [q] = await this.embedder.embed([`${this.embedder.queryPrefix}${String(question).slice(0, 2000)}`]);
+      const qv = normalise(q);
+      const out = new Map();
+      for (const [rel, x] of this.vectors || []) out.set(rel, dot(qv, x.v));
+      return out;
+    } catch {
+      return null; // fall back to words only
+    }
+  }
+
+  get available() { return this.vault.unlocked; }
+
+  // ---------- About me ----------
+
+  async readAbout() { return parseAbout(await this.vault.readText(ABOUT)); }
+
+  async remember(section, text) {
+    const fact = String(text).replace(/^[-*\s]+/, '').replace(/\s+/g, ' ').trim();
+    if (!fact) return { kind: 'remember', ok: false, error: 'empty' };
+    const sections = await this.readAbout();
+    if (sections.some((s) => s.facts.some((f) => norm(f) === norm(fact)))) return { kind: 'remember', ok: true, duplicate: true, rel: ABOUT, text: fact };
+    const wanted = safeName(section, 40) || 'Other';
+    const name = SECTIONS.find((s) => s.toLowerCase() === wanted.toLowerCase())
+      || (sections.find((s) => s.name.toLowerCase() === wanted.toLowerCase()) || {}).name
+      || wanted;
+    let target = sections.find((s) => s.name === name);
+    if (!target) {
+      target = { name, facts: [] };
+      sections.push(target);
+      sections.sort((a, b) => (SECTIONS.indexOf(a.name) + 1 || 99) - (SECTIONS.indexOf(b.name) + 1 || 99));
+    }
+    target.facts.push(`${fact} (saved ${localDate(this.now())})`);
+    await this.vault.writeText(ABOUT, renderAbout(sections));
+    return { kind: 'remember', ok: true, rel: ABOUT, section: name, text: fact };
+  }
+
+  async forget(text) {
+    const target = norm(text);
+    if (!target) return { kind: 'forget', ok: false, error: 'empty' };
+    const sections = await this.readAbout();
+    let removed = 0;
+    for (const s of sections) {
+      s.facts = s.facts.filter((f) => {
+        const n = norm(f);
+        const match = n === target || (target.length >= 8 && n.includes(target));
+        if (match) removed++;
+        return !match;
+      });
+    }
+    if (removed) await this.vault.writeText(ABOUT, renderAbout(sections));
+    return { kind: 'forget', ok: removed > 0, removed, rel: ABOUT, text, error: removed ? undefined : 'not found' };
+  }
+
+  // ---------- Notes ----------
+
+  folders() {
+    const set = new Set();
+    for (const it of this.vault.list(`${NOTES}/`)) set.add(it.rel.split('/')[1]);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }
+
+  resolveFolder(name) {
+    const safe = safeName(name, 40) || 'Notes';
+    const existing = this.folders().find((f) => f.toLowerCase() === safe.toLowerCase());
+    return existing || safe[0].toUpperCase() + safe.slice(1);
+  }
+
+  static titleFor(title, text) {
+    const first = String(text).split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean);
+    return safeName(title || first || 'Untitled', 80) || 'Untitled';
+  }
+
+  async save(folder, title, text) {
+    const f = this.resolveFolder(folder);
+    const t = Memory.titleFor(title, text);
+    const rel = `${NOTES}/${f}/${t}.md`;
+    let replaced = false;
+    if (this.vault.find(rel)) {
+      await this.vault.copy(rel, `${VERSIONS}/${f}/${t} ${localStamp(this.now())}.md`);
+      replaced = true;
+    }
+    const content = String(text).trim().replace(new RegExp(`^#\\s+${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\n+`), '');
+    await this.vault.writeText(rel, `# ${t}\n\n_Saved by Aeva on ${humanDate(this.now())}. Folder: ${f}._\n\n${content}\n`);
+    return { kind: 'save', ok: true, rel, folder: f, title: t, replaced };
+  }
+
+  listNotes() {
+    return this.vault.list(`${NOTES}/`).map((it) => {
+      const [, folder, file] = it.rel.split('/');
+      return { folder, title: file.replace(/\.md$/i, ''), rel: it.rel, mtime: it.mtime };
+    });
+  }
+
+  async readNote(rel) {
+    const text = (await this.vault.readText(rel)) || '';
+    return text.replace(/^#\s+.*\n+/, '').replace(/^_Saved by (?:Aeva|Portable AI)[^\n]*_\n+/, '').trim();
+  }
+
+  // ---------- what the model sees ----------
+
+  async promptBlock(tierId) {
+    if (!this.available) {
+      return 'Memory: the user\'s private vault (where you keep memories and notes) is locked, so you cannot remember or save anything right now. If the user asks you to remember or save something, tell them to unlock the vault with the lock button at the top of the chat first.';
+    }
+    const lim = LIMITS[tierId] || LIMITS.standard;
+    let about = '';
+    for (const s of await this.readAbout()) {
+      for (const f of s.facts) {
+        const line = `- [${s.name}] ${f.replace(SAVED_SUFFIX, '')}\n`;
+        if (about.length + line.length > lim.aboutChars) { about += '- (more in About me.md)\n'; break; }
+        about += line;
+      }
+    }
+    const notes = this.listNotes().sort((a, b) => b.mtime - a.mtime);
+    const index = notes.slice(0, lim.indexEntries).map((n) => `- ${n.folder} › ${n.title}`);
+    if (notes.length > lim.indexEntries) index.push(`- …and ${notes.length - lim.indexEntries} more`);
+    const folders = this.folders();
+    return [
+      'Memory: you keep memories and notes in the user\'s private, password-protected vault on their drive. The user can open and read it.',
+      '- When the user tells you something worth knowing in future chats (their name, preferences, projects, people, important dates) or asks you to remember something, write <remember section="SECTION">one short fact</remember>. Sections: Personal, Preferences, Work and projects, People, Other. Never remember passwords, card or account numbers, or other secrets, even if asked; say they belong in the vault\'s Files instead. Do not remember things that only matter for this chat.',
+      '- When a remembered fact is wrong or no longer true, write <forget>the fact as listed below</forget>, plus a new <remember> if it changed.',
+      '- When the user asks you to save, keep, note down or write down something longer (a recipe, plan, list, summary, design notes), write <save folder="FOLDER" title="TITLE">the full content in Markdown</save>. Use a short topic folder and reuse an existing one when it fits. Saving with the title of an existing note replaces it (the old version is kept).',
+      '- Say briefly that you remembered or saved it. Relevant saved notes are added to the user\'s message when they seem related. You cannot see the user\'s own files in the vault unless they share one with you.',
+      `What you remember about the user:\n${about || '(nothing yet)\n'}`,
+      `Saved notes (folder › title):\n${index.length ? index.join('\n') : '(none yet)'}`,
+      folders.length ? `Existing note folders: ${folders.join(', ')}` : '',
+    ].filter(Boolean).join('\n');
+  }
+
+  async relevantBlock(question, tierId) {
+    if (!this.available) return '';
+    const lim = LIMITS[tierId] || LIMITS.standard;
+    const q = new Set(words(question));
+    const sims = await this.similarities(question);
+    if (!q.size && !sims) return '';
+    const minSim = (this.embedder && this.embedder.minSimilarity) || 0.6;
+    const scored = [];
+    for (const n of this.listNotes().sort((a, b) => b.mtime - a.mtime).slice(0, 300)) {
+      const sim = sims ? sims.get(n.rel) || 0 : 0;
+      const t = new Set(words(n.title));
+      const f = new Set(words(n.folder));
+      let words2 = 0;
+      for (const w of q) words2 += (t.has(w) ? 3 : 0) + (f.has(w) ? 2 : 0);
+      // Read the note when the title, the folder or its meaning might match.
+      let body = null;
+      if (words2 >= 2 || sim >= minSim || q.size) {
+        try { body = await this.readNote(n.rel); } catch { continue; }
+      }
+      let score = words2;
+      if (body) { const b = new Set(words(body)); for (const w of q) score += b.has(w) ? 1 : 0; }
+      // A close match in meaning counts for more than shared words.
+      const rank = (sim >= minSim ? 10 * sim : 0) + (score >= 2 ? score : 0);
+      if (rank > 0) scored.push({ ...n, body: body || '', score: rank });
+    }
+    scored.sort((a, b) => b.score - a.score || b.mtime - a.mtime);
+    let budget = lim.relevantChars;
+    const parts = [];
+    for (const n of scored.slice(0, 3)) {
+      if (budget < 200) break;
+      const body = n.body.length > budget ? `${n.body.slice(0, budget)}\n…(cut short)` : n.body;
+      budget -= body.length;
+      parts.push(`### ${n.folder} › ${n.title}\n${body}`);
+    }
+    return parts.length ? `[Saved notes from the vault that may be relevant]\n${parts.join('\n\n')}` : '';
+  }
+
+  // ---------- carrying out the model's actions ----------
+
+  async apply(actions) {
+    const counts = { remember: 0, forget: 0, save: 0 };
+    const results = [];
+    for (const a of actions) {
+      if (!this.available) { results.push({ kind: a.kind, ok: false, error: 'locked' }); continue; }
+      if (++counts[a.kind] > MAX_ACTIONS[a.kind]) { results.push({ kind: a.kind, ok: false, error: 'too many in one answer' }); continue; }
+      try {
+        if (a.kind === 'remember') results.push(await this.remember(a.section, a.text));
+        else if (a.kind === 'forget') results.push(await this.forget(a.text));
+        else results.push(await this.save(a.folder, a.title, a.text));
+      } catch (e) {
+        results.push({ kind: a.kind, ok: false, error: e.message });
+      }
+    }
+    return results;
+  }
+
+  // ---------- chats ----------
+
+  async archiveChat(history, render) {
+    const turns = history.filter((m) => m && (m.role === 'user' || m.role === 'assistant'));
+    if (!turns.some((m) => m.role === 'assistant')) return null;
+    const now = this.now();
+    const firstQ = turns.find((m) => m.role === 'user' && m.display && m.display.text);
+    let title = safeName(firstQ ? firstQ.display.text : 'Chat', 200) || 'Chat';
+    if (title.length > 50) title = `${title.slice(0, 50).replace(/\s+\S*$/, '')}…`;
+    const rel = `${CHATS}/${localDate(now).slice(0, 7)}/${localStamp(now)} ${title}.md`;
+    const lines = [`# ${title}`, '', `_Chat with Aeva, saved ${humanDate(now)}._`, ''];
+    for (const m of turns) {
+      const d = m.display || {};
+      if (m.role === 'user') {
+        const extras = [...(d.chips || []), ...(d.thumbs && d.thumbs.length ? [`${d.thumbs.length} image${d.thumbs.length > 1 ? 's' : ''}`] : [])];
+        lines.push(`**You:** ${d.text || ''}${extras.length ? ` _(attached: ${extras.join(', ')})_` : ''}`, '');
+      } else {
+        lines.push(`**Aeva:** ${render ? render(d.text || '') : d.text || ''}`, '');
+      }
+    }
+    await this.vault.writeText(rel, lines.join('\n'));
+    return rel;
+  }
+
+  // ---------- for the vault panel ----------
+
+  async overview() {
+    const about = (await this.readAbout()).map((s) => ({ name: s.name, facts: s.facts.map((f) => f.replace(SAVED_SUFFIX, '')) }));
+    const notes = this.listNotes();
+    const folders = this.folders().map((name) => ({
+      name,
+      notes: notes.filter((n) => n.folder === name).sort((a, b) => b.mtime - a.mtime).map((n) => ({ title: n.title, rel: n.rel })),
+    }));
+    const chats = this.vault.list(`${CHATS}/`).sort((a, b) => b.mtime - a.mtime)
+      .map((c) => ({ rel: c.rel, title: c.rel.split('/').pop().replace(/\.md$/, '') }));
+    const files = this.vault.list(`${FILES}/`).map((f) => ({ rel: f.rel, size: f.size, type: f.type, mtime: f.mtime }));
+    return { about, folders, chats, files };
+  }
+}
+
+module.exports = { Memory, normalise, dot, VECTORS, safeName, parseAbout, renderAbout, LIMITS, ABOUT, NOTES, CHATS, FILES };

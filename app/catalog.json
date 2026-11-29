@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "engine": {
+    "repo": "ggml-org/llama.cpp",
+    "tag": "b12822"
+  },
+  "electron": "45.5.0",
+  "voice": {
+    "name": "Kokoro 82M (speech)",
+    "repo": "ggml-org/Kokoro-82M-GGUF",
+    "file": "Kokoro-82M-F32.gguf",
+    "mmproj": "mmproj-Kokoro-82M-F16.gguf",
+    "sizeGB": 0.27,
+    "license": "Apache-2.0",
+    "defaultVoice": "af_heart"
+  },
+  "embed": {
+    "name": "nomic-embed-text v1.5 (note search)",
+    "repo": "nomic-ai/nomic-embed-text-v1.5-GGUF",
+    "file": "nomic-embed-text-v1.5.Q8_0.gguf",
+    "sizeGB": 0.15,
+    "license": "Apache-2.0",
+    "queryPrefix": "search_query: ",
+    "documentPrefix": "search_document: ",
+    "minSimilarity": 0.6
+  },
+  "stt": {
+    "name": "Moonshine tiny (speech-to-text)",
+    "repo": "csukuangfj/sherpa-onnx-moonshine-tiny-en-int8",
+    "files": ["preprocess.onnx", "encode.int8.onnx", "uncached_decode.int8.onnx", "cached_decode.int8.onnx", "tokens.txt"],
+    "sizeGB": 0.12,
+    "license": "MIT"
+  },
+  "wake": {
+    "name": "Wake word runtime (sherpa-onnx WebAssembly)",
+    "npm": "sherpa-onnx",
+    "version": "2.0.3",
+    "integrity": "sha512-Tt3XNk58RwSleBw5oX5SOqsuT04uQcOb2OxpxynjJE0oRGpUUjLlIegRygJVhnsLtGRKpEtkacsOnNrjj5txyA==",
+    "files": ["sherpa-onnx-wasm-nodejs.js", "sherpa-onnx-wasm-nodejs.wasm", "sherpa-onnx-kws.js", "sherpa-onnx-asr.js"],
+    "sizeGB": 0.02,
+    "license": "Apache-2.0"
+  },
+  "tiers": {
+    "basic": {
+      "label": "Basic",
+      "summary": "Quick answers and short chat. No images, voice or video.",
+      "contextTokens": 4096,
+      "maxAnswerTokens": 600,
+      "videoFrames": 0
+    },
+    "standard": {
+      "label": "Standard",
+      "summary": "Chat and writing, plus questions about images, your screen, voice and short videos.",
+      "contextTokens": 8192,
+      "maxAnswerTokens": 1200,
+      "videoFrames": 12
+    },
+    "full": {
+      "label": "Full",
+      "summary": "Everything, with a larger model, longer conversations, longer answers and longer videos.",
+      "contextTokens": 16384,
+      "maxAnswerTokens": 3000,
+      "videoFrames": 32
+    }
+  },
+  "models": [
+    {
+      "id": "gemma4-26b-a4b",
+      "name": "Gemma 4 26B-A4B",
+      "tier": "full",
+      "repo": "ggml-org/gemma-4-26B-A4B-it-GGUF",
+      "file": "gemma-4-26B-A4B-it-Q4_0.gguf",
+      "mmproj": "mmproj-gemma-4-26B-A4B-it-Q8_0.gguf",
+      "sizeGB": 15.43,
+      "needGB": 17,
+      "activeParamsB": 4,
+      "license": "Apache-2.0",
+      "optional": true
+    },
+    {
+      "id": "gemma4-12b",
+      "name": "Gemma 4 12B",
+      "tier": "full",
+      "repo": "ggml-org/gemma-4-12B-it-GGUF",
+      "file": "gemma-4-12B-it-Q4_0.gguf",
+      "mmproj": "mmproj-gemma-4-12B-it-Q8_0.gguf",
+      "sizeGB": 7.38,
+      "needGB": 9,
+      "activeParamsB": 12,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "gemma4-e4b",
+      "name": "Gemma 4 E4B",
+      "tier": "standard",
+      "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+      "file": "gemma-4-E4B-it-Q4_0.gguf",
+      "mmproj": "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+      "sizeGB": 5.15,
+      "needGB": 6,
+      "activeParamsB": 4,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "gemma4-e2b",
+      "name": "Gemma 4 E2B",
+      "tier": "standard",
+      "repo": "ggml-org/gemma-4-E2B-it-GGUF",
+      "file": "gemma-4-E2B-it-Q4_0.gguf",
+      "mmproj": "mmproj-gemma-4-E2B-it-Q8_0.gguf",
+      "sizeGB": 3.4,
+      "needGB": 4,
+      "activeParamsB": 2,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "qwen3vl-2b",
+      "name": "Qwen3-VL 2B (text only)",
+      "tier": "basic",
+      "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+      "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+      "mmproj": null,
+      "sizeGB": 1.11,
+      "needGB": 2,
+      "activeParamsB": 2,
+      "license": "Apache-2.0"
+    }
+  ]
+}

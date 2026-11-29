@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Aeva">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="apple-touch-icon" href="/static/icon.png">
+  <link rel="icon" href="/static/icon.png">
+  <link rel="stylesheet" href="/static/remote.css">
+  <title>Aeva</title>
+</head>
+<body>
+  <!-- Pairing: shown until this phone has been paired with the computer -->
+  <main id="pair" class="pair" hidden>
+    <img class="pair-icon" src="/static/icon.png" alt="">
+    <h1>Aeva</h1>
+    <p class="pair-text">To use Aeva on this device, open <b>Settings → Phone &amp; iPad</b> in Aeva on your computer and scan the code, or type it here.</p>
+    <form id="pair-form" autocomplete="off">
+      <input id="pair-code" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" placeholder="ABCD-2345" aria-label="Pairing code">
+      <button type="submit" id="pair-btn">Pair</button>
+    </form>
+    <p class="pair-error" id="pair-error" role="alert"></p>
+  </main>
+
+  <!-- Chat -->
+  <div id="chat" class="chat" hidden>
+    <header class="top">
+      <div class="who">
+        <div class="title"><span class="dot" id="dot"></span><strong>Aeva</strong></div>
+        <div class="sub" id="sub"></div>
+      </div>
+      <button class="icon" id="btn-brief" aria-label="Morning summary" hidden><svg viewBox="0 0 24 24"><path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/></svg></button>
+      <button class="icon" id="btn-speak" aria-label="Read answers aloud" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4V5.5l-4.5 4H4z"/><path class="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+      </button>
+      <button class="icon" id="btn-new" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="icon" id="btn-menu" aria-label="More"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg></button>
+    </header>
+    <div class="banner" id="banner" hidden></div>
+    <section class="messages" id="messages" aria-live="polite"></section>
+    <footer class="composer">
+      <div class="attachments" id="attachments" hidden></div>
+      <div class="row">
+        <button class="round" id="btn-photo" aria-label="Add a photo" hidden><svg viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="13" rx="2.5"/><circle cx="12" cy="12.5" r="3.3"/><path d="M9 6l1.3-2h3.4L15 6"/></svg></button>
+        <input type="file" id="file" accept="image/*" multiple hidden>
+        <textarea id="input" rows="1" placeholder="Ask Aeva" enterkeyhint="send" aria-label="Message"></textarea>
+        <button class="round" id="btn-mic" aria-label="Ask by voice" hidden><svg viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg></button>
+        <button class="round primary" id="btn-send" aria-label="Send" disabled><svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/></svg><svg class="i-stop" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="2"/></svg></button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Menu -->
+  <div class="sheet-bg" id="menu" hidden>
+    <div class="sheet" role="dialog" aria-label="Options">
+      <div class="group">
+        <label class="cell"><span>Read answers aloud</span><input type="checkbox" id="set-speak" class="switch"></label>
+      </div>
+      <div class="group info">
+        <div class="cell"><span>Computer</span><span class="value" id="menu-computer"></span></div>
+        <div class="cell"><span>Model</span><span class="value" id="menu-model"></span></div>
+        <div class="cell"><span>This device</span><span class="value" id="menu-device"></span></div>
+        <div class="cell"><span>Vault (memories)</span><span class="value" id="menu-vault"></span></div>
+      </div>
+      <div class="group">
+        <button class="cell danger" id="btn-unpair">Forget this device</button>
+      </div>
+      <div class="group">
+        <button class="cell" id="btn-close">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Morning summary (text only; "Open in Gmail" opens Gmail's own address) -->
+  <div class="sheet-bg" id="brief" hidden>
+    <div class="sheet brief-sheet" role="dialog" aria-label="Morning summary">
+      <div class="brief-head"><strong>Morning summary</strong><button class="icon" id="brief-close" aria-label="Close">✕</button></div>
+      <div id="brief-body"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="/static/marked.js"></script>
+  <script src="/static/purify.js"></script>
+  <script src="/static/points.js"></script>
+  <script src="/static/memtags.js"></script>
+  <script src="/static/searchtags.js"></script>
+  <script src="/static/speech.js"></script>
+  <script src="/static/remote.js"></script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "name": "portable-ai",
+  "productName": "Aeva",
+  "version": "1.0.0",
+  "description": "Portable offline AI assistant",
+  "main": "main.js",
+  "private": true,
+  "license": "MIT"
+}

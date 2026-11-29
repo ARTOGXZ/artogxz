@@ -1,0 +1,341 @@
+# Aeva
+
+A private AI assistant that lives on a USB drive. Plug the drive into a Mac, Windows PC or Linux computer, start it, and it:
+
+- checks the computer's memory, processor and graphics card,
+- picks the largest AI model that runs well there (**Basic**, **Standard** or **Full** mode),
+- runs that model on the computer's own processor and graphics chip with [llama.cpp](https://github.com/ggml-org/llama.cpp), fully offline,
+- shows a small orb that stays on top of every window and opens into a chat panel.
+
+Nothing is installed on the computer. Settings and logs are stored on the drive; chats, memories and private files go in an encrypted vault on the drive. The AI and its voice run offline. Only the optional weather and location lookup, web searches the AI makes when a question needs them, and Gmail and Google Calendar once you connect them use the internet, and every connection goes through a fixed list of allowed sites (see Security).
+
+## Set up a drive
+
+You need a USB drive with about 20 GB free (64 GB or larger recommended), formatted as **exFAT**, because some models are larger than FAT32's 4 GB file limit.
+
+**On a Mac:** download this project, plug in the drive, open Terminal in the project folder and run:
+
+```bash
+bash SETUP-DRIVE-MAC.command
+```
+
+**On Windows:** double-click `SETUP-DRIVE-WINDOWS.bat`.
+
+The setup finds the drive, gets Node.js if the computer doesn't have it, and downloads the app, the AI engine for Windows, macOS and Linux, and the models (about 18 GB). Re-running it resumes interrupted downloads and skips finished files. To include the largest model (Gemma 4 26B-A4B, 15 GB), add `--models all`.
+
+Developers can run the builder directly: `npm install` and then `node scripts/make-drive.js <drive-path> --help`. Behind a proxy, set `NODE_USE_ENV_PROXY=1`.
+
+## Use it
+
+| System  | Start it by                                  |
+|---------|----------------------------------------------|
+| Mac     | double-clicking **Aeva (Mac)**                |
+| Windows | double-clicking **Aeva (Windows)**            |
+| Linux   | running `bash "Aeva System/launchers/start-linux.sh"` |
+
+Operating systems no longer allow programs to start automatically when a USB drive is plugged in, so one double-click is needed.
+
+- **Ctrl+Shift+Space** (Cmd+Shift+Space on a Mac) shows or hides the assistant. **Esc** shrinks it back to the orb.
+- **Ctrl+Shift+S** takes a screenshot and asks about it.
+- The paperclip attaches images, videos, audio clips and text or code files. You can also paste or drag them in.
+- **Alt+Space** (Option+Space on a Mac) is push-to-talk, from any app: press it, ask, and the question is sent when you stop talking (or press it again). The microphone button does the same. A question can be up to 30 s.
+- The screen icon in the header shows what was detected and lets you pick another model.
+
+### Show me where (pointing)
+
+Take a screenshot (screen button or Ctrl+Shift+S) and ask, for example: *"Where is auto layout?"* or *"How do I add a component in Figma?"*. In Standard and Full mode the model marks each step on your real screen with a pulsing circle and a dot at the exact spot, labelled with the step number and name. The marker is click-through, so you click the spot yourself. It fades after about 14 seconds, and you can click a 📍 marker in the answer to show it again. If a point is under the chat panel, the panel shrinks to the orb.
+
+The model is asked for `<point x="…" y="…">label</point>` on a 0–1000 scale. The parser (`app/renderer/points.js`) also accepts pixel coordinates, fractions and the `{"point": [y, x]}` style, because small models don't always follow the format. How precisely Gemma 4 points on real screens hasn't been measured yet.
+
+### Private vault (password protected)
+
+The **AI Vault** folder on the drive is encrypted. Open it with the lock button in the chat window.
+
+- **What it holds:** your own private files (passports, contracts, statements…), what the AI remembers about you, the notes it saves for you, and your chats.
+- **Encryption:** AES-256-GCM with a random data key. The key is stored twice, sealed by your password and by a one-time recovery code (scrypt, N=2^17). File names and folders are encrypted too. Anyone who plugs in the drive sees only `vault.key`, `index.enc` and `items/<random>.pav`.
+- **Locking:** after 5, 15, 30 or 60 minutes without use, when the computer locks or sleeps, and when the app quits. Locking wipes the key from memory, removes the chat from the screen, and deletes any temporary decrypted copies.
+- **What the AI can see:** only while the vault is unlocked, and only its memories and notes. It sees one of your own files only if you choose "Ask the AI about this file". While locked, it can't remember or save anything and says so.
+- **Opening other file types:** images and text open inside the app. Other files (PDF, Word…) open in another app from a temporary decrypted copy on that computer, which is deleted when the vault locks. Saving a copy is explicit and warns that the copy isn't protected.
+- **If you forget:** the recovery code resets the password. Without both, the data can't be recovered by anyone.
+- **Backup:** copy the whole `AI Vault` folder; it stays encrypted.
+
+The AI keeps memories by writing `<remember section="…">fact</remember>`, `<forget>…</forget>` and `<save folder="…" title="…">content</save>` in its answer. The app carries these out (`app/lib/memory.js`), at most 5 notes and 10 facts per answer.
+
+### Voice
+
+Answers can be spoken by **Kokoro** (82M, Apache-2.0), a natural-sounding offline voice run by a second llama.cpp process. The default is **Heart**, a female American English voice. Other female voices include Bella, Nicole and Emma (British). Speech starts with the first finished sentence while the answer is still being written. Replies to voice questions are spoken by default, and every answer has a Read aloud button. Kokoro reads English only; other languages, or a drive set up with `--no-voice`, use the computer's built-in voice. Facts the AI remembers or forgets are shown in the chat but not read aloud, and a saved note is only mentioned.
+
+### Talking to Aeva (Settings → Voice)
+
+Voice questions need Standard or Full mode, because the model itself listens to the recording (there is no separate speech-to-text).
+
+- **Push-to-talk:** Alt+Space (Option+Space on a Mac), changeable under Keyboard shortcuts. Recording stops after about 0.9 s of silence. Esc cancels.
+- **Conversation mode** (on by default): after a spoken answer to a spoken question, Aeva listens for a reply for 7 seconds. If you say nothing, she stops listening.
+- **Interrupting** (on by default): talking over Aeva while she speaks stops her and records the new question. Pressing push-to-talk does the same. The microphone uses the browser engine's echo cancellation, and only sound clearly louder than the voice leaking back counts. This hasn't been tested on real speakers yet, so with loudspeakers she may stop herself; headphones avoid that.
+- **Speech-to-text** (on by default, Settings → Voice → "Write down what I say"): spoken questions are written down offline by **Moonshine tiny** (Useful Sensors, MIT, 123 MB, English), run by the same sherpa-onnx runtime as the wake word (`app/lib/stt.js`). The chat shows what you said, and later questions keep it (older recordings aren't sent again, so before this the model lost what was asked). Models that can hear still get the recording too, so names and tone come through; the text follows without delaying the answer. In Basic mode, where the model can't hear, the written-down question is sent instead, so voice questions now work there too.
+  - On test sentences from five synthetic voices, 0.9% of words were wrong (5 of 545), against 2.0% for Moonshine base, which is also twice as slow. Real voices in a room will have more mistakes, and names come out wrong often ("Aeva" became "Eva", "Iva", "either").
+  - In this sandbox, 4.4 s of speech took 1.5 to 1.9 s to write down. Quiet at the start and end is cut first: the model returned nothing for a recording that began with 1.5 s of silence.
+- **Wake word "Aeva"** (off by default): say "Aeva" or "Hey Aeva" and your question. A small keyword spotter (sherpa-onnx, Apache-2.0, a 3.3M-parameter model trained on 10,000 hours of English) runs offline and only gets sound while the microphone hears something. The microphone stays on while this is turned on (a Mac shows its orange dot), and nothing leaves the computer.
+  - Measured on test sentences from five synthetic Piper voices, the spotter alone heard the wake phrase 27 times out of 35, and fired by mistake on 10 of 50 ordinary sentences, on words like "available", "evaluate", "average" and "vague". So a detection is only a first step: the clip goes to the model with a note to answer `<ignore/>` if nobody was talking to Aeva, and then nothing is shown or said. How well that works with real voices and rooms is not measured yet.
+  - The sensitivity setting trades missed names against mistaken ones (Fewer mistakes, Balanced, Hears more).
+  - The detector used about 6% of one processor core while sound was present (measured in the build machine's sandbox). In a quiet room it does almost nothing.
+  - The model files (5 MB) are in `app/lib/vendor/kws`; the runtime (sherpa-onnx's WebAssembly build, 16 MB) is downloaded by the setup into `models/wake` (`--no-wake` skips it).
+
+### Doing things on the computer (Settings → Answers)
+
+Aeva can carry out a fixed list of actions when you ask (on by default). The model writes a tag such as `<do action="open_app" name="Safari"/>`; the app (`app/lib/actions.js`) carries it out after the answer and shows each action with ✓ or ✗. If one fails, the reason is shown under the answer and spoken.
+
+| Action | Mac | Windows | Linux |
+|---|---|---|---|
+| Open an app | `open -a` | Start-Process, a Start menu shortcut, or a Store app with that name | `gtk-launch` |
+| Open a web page | default browser (http/https only) | same | same |
+| Find files by name, then open one | Spotlight (`mdfind`) in the home folder | search of Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive | `find` in the home folder |
+| Timers and reminders | kept by the app while it runs; a sound, a notification and the voice when due | same | same |
+| Music: play, pause, next, previous | Spotify if it is running, otherwise Music (AppleScript) | the media keys (play and pause both toggle) | `playerctl` |
+| Volume: level, up, down, mute | exact level | volume keys, 2% per press (levels are approximate; mute toggles) | `pactl` |
+
+- Nothing else exists: Aeva can't run other commands, delete or change files, or send anything. Only files inside your home folder are opened, and programs and scripts (`.app`, `.exe`, `.command`, `.sh` and similar) are refused. Commands run without a shell; names reach PowerShell through an environment variable, so a name can't become a command.
+- Actions are only offered on the computer itself, not from a paired phone.
+- Calendar changes are actions too, but always wait for Confirm (see Mail & Calendar).
+- Timers and reminders are lost if Aeva quits. Reminders can be up to 7 days ahead.
+- **Mac, music control:** macOS only lets an app control Music or Spotify if its Info.plist says why, and Electron's doesn't. The Mac launcher adds that line when it prepares Aeva on a Mac, and signs the app again on that Mac (ad hoc). The first time, macOS asks whether "Electron" may control Music; the answer can be changed in System Settings → Privacy & Security → Automation. Because the app is signed again, macOS also asks once more for the microphone and screen recording.
+- How reliably the model picks the right action has not been measured. The actions themselves were tested on Linux with a stand-in model; the Mac and Windows commands have not been run on those systems yet.
+
+### Templates
+
+Saved prompts you pick for a question: type **/** in the message box, or use the template button next to it, and the chosen one shows as a chip. It applies to the next question, typed or spoken. A template has short instructions, an optional example (what you give it and the answer you want; small models follow an example better than a list of rules), an answer length, and whether to take a screenshot when chosen. Five starter templates are included; **Settings → Templates** adds, edits and deletes them. The template's text goes in front of that one question, so the system prompt stays the same and the engine keeps its cache. Stored in `data/templates.json` on the drive (not encrypted). There is no per-template model choice: changing the model means loading another file from the drive, which takes long enough to cancel out the gain.
+
+### Long documents
+
+A text file longer than the mode takes at once (about 40,000 characters in Full mode, 12,000 in Standard) is read in parts instead of being cut off (`app/lib/workflows.js`). The model writes short notes for your question from each part, then answers from the notes. The chat shows "Reading … part 3 of 5", and keeps the notes rather than the whole file, so follow-up questions stay quick. Up to 300,000 characters are read; how long that takes depends on the computer and hasn't been measured on real hardware. When the computer is hot it pauses between parts.
+
+**PDF and Word files** (`app/renderer/docs.js`) are attached like text files: their text is read in the app, page by page for PDFs (pdf.js 6.4.299, Mozilla, Apache-2.0, in `app/renderer/vendor/pdfjs`), and long ones go through the same reading in parts. Not read: scanned PDFs (pictures of pages; there is no text recognition), password-protected PDFs, and old `.doc` files. Aeva says which of these it is.
+
+### Finding notes by meaning
+
+Notes in the vault were found only when they shared words with the question. A small embedding model (**nomic-embed-text v1.5**, Apache-2.0, 146 MB, run by a third llama-server with `--embedding`) now also finds them by meaning: "how do I make that citrus spaghetti" finds the note "Lemon pasta". The note vectors are stored in the vault (encrypted) and wiped from memory when it locks. Without the model (`--no-embed`) or if it fails, notes are found by words as before.
+
+- The cut-off (cosine similarity 0.6) comes from a small test with this model in ONNX form: 7 questions about 7 notes. Every right note scored 0.636 to 0.751; unrelated pairs mostly scored below 0.55, with two at 0.625 and 0.641. A small sample, so expect some misses and extras.
+- The model is mainly English; questions in other languages are matched less well.
+
+### Computer actions: broken tags
+
+If the model writes an action tag the app can't use (a misspelt action, a missing name, an empty timer), it is not dropped silently: the model is asked once to restate it with `response_format` set to a JSON schema, which llama-server turns into a grammar, so the reply can only be one of the known actions with valid values, or "none".
+
+### Temperature protection
+
+Aeva checks the computer's temperature while it works:
+
+| Signal | Where |
+|---|---|
+| System thermal state (nominal → critical) | macOS |
+| CPU speed limit (falls when the system slows the CPU to cool it) | macOS, Windows |
+| Thermal zone sensors | Windows (when the computer offers them to normal apps) |
+| Processor and graphics sensors | Linux (`/sys/class/hwmon`, `/sys/class/thermal`) |
+| Graphics card temperature | NVIDIA, via `nvidia-smi` |
+
+- **Warm:** 5-second breaks between answers.
+- **Hot:** 20-second breaks, answers 40% shorter, no "think longer". After 3 minutes, a lighter model is used until restart.
+- **Too hot:** the answer stops, both models unload, and the app waits. It resumes by itself once the computer has stayed cool.
+
+Levels rise at once and fall only after 45 s of cooler readings. A chip next to the clock shows Warm, Hot or Too hot, and Settings → This device shows the readings. Computers also protect themselves (throttling, then shutdown); this adds an earlier, gentler step.
+
+### Design
+
+The UI follows Apple's conventions:
+- **Colors and type:** system colors, light and dark mode.
+- **Settings:** grouped lists with icons, each topic on its own page.
+- **Text box:** the microphone turns into the send button as you type.
+- **Notifications:** short banners instead of system messages in the chat.
+- **Under each answer** (shown on hover): **Waited** is the time from sending the question to the first word; **tokens/s** is how fast the answer was written after that. Hovering over "Waited" shows how many tokens the model read first (its instructions, notes and the chat) and how long that took, from llama-server's own timings. The first message of a new chat waits longest, because the model reads its instructions then; later messages reuse them.
+
+Animation depends on the device. Full mode gets spring animations, the glowing orb and message entrances; Standard gets short fades; Basic gets none, which keeps weak devices fast. Change it in Settings → Appearance. The computer's "reduce motion" setting is respected.
+
+### Time, location and weather
+
+Every question carries a short note with the local time from the computer and, when internet use is on, the approximate location and the 3-day forecast. The clock, location and current weather also show under the header.
+
+- **Location:** detected from the internet address (city level) via get.geojs.io, falling back to ipapi.co. You can set a city in Settings instead.
+- **Weather:** from Open-Meteo, a free service with no account, refreshed every 30 minutes. When offline, the last weather is used for up to 12 hours, marked as old. Questions never wait for the weather; it updates in the background.
+- **Privacy:** only the approximate location goes to these services. Chats never leave the computer (web search, below, sends only its search words). Turn off "Use the internet for weather and location" in Settings to stay fully offline; the clock still works.
+
+### Phone & iPad
+
+Use Aeva from a phone or iPad on the same Wi-Fi. The model keeps running on the computer, so answers are as good and as fast as on the computer, and nothing is installed on the phone.
+
+1. On the computer: Settings → **Phone & iPad** → turn on **Use Aeva from my phone or iPad**. If the computer asks whether Aeva may accept incoming connections, choose **Allow**.
+2. Scan the QR code with the phone's camera and tap the link. Or open the address shown (for example `http://192.168.1.20:8765`) in Safari or Chrome and type the 8-character code.
+3. Optional: in Safari, Share → **Add to Home Screen**, to open Aeva like an app.
+
+On the phone you can chat, send photos (in Standard and Full mode), hear answers in the same voice, read the morning summary (sunrise button), and use web search, your preferences and, while the vault is unlocked on the computer, your memories. Chats from the phone are kept only in that browser tab.
+
+#### From anywhere: Tailscale from the drive (recommended)
+
+The drive carries its own Tailscale (`app/bin/<platform>/aeva-tailnet`, built from `tailnet/main.go` with Tailscale's tsnet library, v1.106.1). It joins your Tailscale network as its own device, **aeva**, and serves `https://aeva.<your-tailnet>.ts.net` for the phone page. Nothing is installed on the computer and no admin rights are needed, so the same address works on any computer you plug the drive into, and paired phones keep working.
+
+1. A free Tailscale account, and the Tailscale app on each phone, signed in.
+2. In the Tailscale admin console (login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS Certificates**.
+3. In Aeva: Settings → Phone & iPad → **Use Tailscale from the drive**, then **Sign in to Tailscale** (Tailscale's page opens in the browser; approve the device "aeva"). Pair each phone through the QR code.
+
+- **The drive's keys are encrypted with the vault:** the device's Tailscale keys and its HTTPS certificate are kept in one file, `data/tailnet.enc` (AES-256-GCM), with a key derived from the vault's data key (HKDF-SHA256, `vault.deriveKey`). Someone with only the drive can't join your network. So it starts after the vault is unlocked; it then keeps running while Aeva is open, even when the vault locks again. The key is passed to the helper on its standard input, never on the command line.
+- **Nothing left on the computer:** Tailscale's working folder is a temporary folder on the computer, removed when the helper stops; the HTTPS certificate is copied back into the encrypted file (requesting a new certificate each time would run into Let's Encrypt's limits). On a Mac the helper runs from a copy in the temporary folder, because programs started from a USB drive can be refused. The Apple Silicon build carries the ad hoc signature macOS needs.
+- **Left out of the build:** log uploading to Tailscale (`ts_omit_logtail`), and features Aeva doesn't use (SSH, Taildrop, exit nodes, subnet routes, cloud and Kubernetes integrations, and others; see `tailnet/build-tags.txt`).
+- **Its network traffic** (Tailscale's coordination servers and, when a direct connection isn't possible, its encrypted relays) comes from the helper, not from Aeva itself, so it isn't in Aeva's network guard list.
+- **If you lose the drive:** remove the device "aeva" in the Tailscale admin console. **Forget this drive's Tailscale sign-in** deletes the file.
+- A firewall may ask once whether the helper may accept connections; if it isn't allowed, traffic goes through Tailscale's relays (slower, still encrypted).
+- Rebuild the helpers with `bash scripts/build-tailnet.sh` (needs Go; the built files are committed).
+- **Tested:** the helper's encrypted store and certificate handling (Go tests); the real helper starting, reporting "needs login", stopping and cleaning up (Linux); and the whole flow in the app with a stand-in helper and an emulated phone (sign-in, address, pairing and chat, still running after the vault locks, stopped on quit, waiting for the vault after a restart, the same identity after a restart). **Not tested:** signing in to real Tailscale (its servers can't be reached from the test machine), and running on a Mac or Windows PC.
+
+#### From anywhere: Tailscale installed on the computer
+
+To use Aeva while away from home, with the computer (for example a Mac mini) left on at home:
+
+1. Install **Tailscale** on the computer (tailscale.com/download or the Mac App Store) and on each phone, signed in with the same account. Tailscale makes an encrypted private network between your own devices.
+2. In the Tailscale admin console (login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS Certificates**.
+3. In Aeva: Settings → Phone & iPad → **Use Aeva from anywhere**. Aeva runs `tailscale serve --bg http://127.0.0.1:<port>`, which gives it a private HTTPS address such as `https://mac-mini.tail1234.ts.net`. The QR code then uses that address. Pair each phone once through it (a phone paired over Wi-Fi pairs again, because the address is different).
+
+- Only devices signed in to your Tailscale account can open the address; phones still need a pairing code. Tailscale **Funnel** (public internet access) is never used. Settings says what is missing (Tailscale not installed, not signed in, HTTPS off) and how to fix it. **Stop using from anywhere** runs `tailscale serve --https=443 off`.
+- Over the HTTPS address the phone can **ask by voice**: tap the microphone, speak (30 s at most), tap again. The recording is sent to the computer as 16 kHz sound and written down there by the speech-to-text model (Settings → Voice → "Write down what I say" must be on), then asked as a question.
+- The traffic between the phone and the computer is end-to-end encrypted by Tailscale; Tailscale's servers help devices find each other and may relay encrypted traffic they can't read.
+- The computer must stay on and awake with Aeva running. On a Mac: System Settings → Energy → "Prevent automatic sleeping when the display is off".
+- On another computer (the drive plugged in somewhere else) this works only if Tailscale is installed and signed in there; otherwise use the same Wi-Fi as that computer.
+- **Tested** with a stand-in for the `tailscale` command and an HTTPS proxy playing Tailscale Serve (both ways of passing the host name on), with an emulated iPhone. **Not yet run with real Tailscale or a real phone**, and the microphone recording has not been tried on a real phone.
+
+- **Pairing:** each code pairs one device and expires after 10 minutes; 5 wrong tries replace it. A paired device keeps a random key in a cookie; the drive stores only its hash (`data/remote-devices.json`). Remove a device in the same settings page, or with **Forget this device** on the phone.
+- **Security:** off by default. Only paired devices get answers. The server refuses requests addressed to anything but an IP address, `localhost`, a `.local` name or this computer's own Tailscale name, and requests sent from other websites. On the local network the connection is plain HTTP, so use it on networks you trust, such as your home Wi-Fi; from anywhere, use the Tailscale address.
+- **Not available on the phone:** voice questions over plain HTTP on Wi-Fi (phone browsers only allow the microphone on encrypted connections: use the Tailscale address), screenshots and pointing, video and audio files, the vault's files, and computer actions (including calendar changes).
+- The computer must be on, awake, with the drive plugged in. The port is 8765.
+
+### Mail & Calendar (Settings → Mail & Calendar)
+
+A **morning summary** of your Gmail and today's Google Calendar, ready at a time you choose (7:00 by default). The start screen shows a card for it (Set up, Making…, the counts with Open, or Make now), and the sunrise button at the top opens it at any time; a blue dot on it means a new one is ready, and a notification says so (counts only, never mail content, since it can show on a locked screen). With the calendar connected, the start screen suggests "What's on my calendar today?". Settings shows what is connected on the Mail & Calendar row.
+
+| Section | What goes there |
+|---|---|
+| Be careful | Mail whose sender Gmail couldn't confirm (DMARC failed, or SPF failed without DKIM), or that claims to be a brand (Amazon, PayPal, …) from another domain. Never summarized, so its text can't steer the AI. |
+| Important | Mail the local model judges needs you (people, work, money, deadlines, bookings, account security), one line each. Newsletters and notices are dropped. |
+| Today | Today's calendar events. |
+| Jobs | Job alerts and job mail (LinkedIn, Naukri, Indeed, …): role, company, place. "Jobs I'm looking for" narrows the list. |
+| Orders & deliveries | Order, shipping and delivery mail (Amazon, Flipkart, Myntra, couriers, …): item and status. |
+
+Promotions, Social and Forums are left out by Gmail's own search and are never downloaded. Each entry has **Open in Gmail**, which opens that mail in Gmail itself (an address Aeva makes from the mail's ID, never a link from the mail).
+
+- **When:** checked every 30 s and after the computer wakes. If the computer was off or asleep at that time, or Aeva wasn't open, the summary is made the next time Aeva runs that day. A summary whose mail check failed (no internet) is tried again every 15 minutes. "Make the summary now" makes one at any time.
+- **How long it takes:** one model request per 10 mails per section. Not measured on real hardware yet.
+- **Gmail** is connected with an app password (Google Account → Security → 2-Step Verification on, then myaccount.google.com/apppasswords). Access is read-only: the inbox is opened with IMAP `EXAMINE` and mail is fetched with `BODY.PEEK`, so nothing is marked read, moved, deleted or sent; there is no code that could. Only the first 150 KB of each mail is downloaded (`app/lib/imap.js`).
+- **LinkedIn** can't be signed into: LinkedIn has no job-search access for individuals and its rules forbid automated browsing. Set up job alerts on LinkedIn instead; they arrive by mail and are listed under Jobs. To look at a page you have open, ask about your screen.
+- **Google Calendar** needs a free Google Cloud project of your own (steps in the app): enable the Calendar API, set the consent screen to External, add yourself as a test user, then **Publish app** (in "Testing", Google ends access after 7 days), and create an OAuth client of type **Desktop app**. "Sign in with Google" opens Google's page in your normal browser (OAuth with PKCE; Google sends a one-time code to `127.0.0.1` on a random port). The access asked for is `calendar.events` only: no mail, contacts or files.
+- **Calendar in the chat:** "what's on tomorrow?", "add dentist Friday 3pm", "move the stand-up to 11". The model reads events with `calendar_list` (after which web search is off for that answer, so calendar details can't end up in a search), and writes `calendar_add`, `calendar_move` or `calendar_delete`. **Nothing changes until you press Confirm** on the card under the answer; a move or delete shows the real event from Google, not the model's description of it. A request expires after 30 minutes. Only on the computer, not from a phone.
+- **Where the passwords are:** the app password, the calendar client and tokens, and the summary itself are encrypted with the computer's key store (macOS Keychain, Windows DPAPI, Linux keyring) and stored on the drive as `data/accounts-<computer>.enc` and `data/brief-<computer>.enc`. They are not in the vault because the vault locks itself, and the summary has to be made at 7 AM. Someone with only the drive can't read them; on another computer, connect the accounts again. On Linux without a keyring nothing is stored. The first time on a Mac, macOS may ask whether Electron may use its keychain item: choose Always Allow.
+
+### Security
+
+- **Network guard** (`app/lib/netguard.js`): every internet connection has a purpose with a fixed list of hosts: weather and location (`get.geojs.io`, `ipapi.co`, `api.open-meteo.com`, `geocoding-api.open-meteo.com`), web search (`html.duckduckgo.com`, `en.wikipedia.org`, then the result pages, which may be any public `https` site but never an address inside your home network), Google Calendar (`oauth2.googleapis.com`, `www.googleapis.com`) and Gmail (`imap.gmail.com`, TLS, certificate checked). Anything else is refused. Redirects are checked one by one. Only encrypted connections are allowed.
+- **Windows can't reach the internet:** the chat window and the other windows may only load the app's own files and talk to the local engine. Even if a mail or web page slipped something into a window, it couldn't send data out.
+- **Network activity:** Settings → Mail & Calendar → Network activity lists recent connections; `logs/network.log` on the drive has all of them, with the time, purpose and site name only (never the address path, query or content).
+- **Mail is treated as untrusted:** HTML mail is turned into text and never rendered (no remote images or tracking pixels); every link is removed; text hidden from the reader (`display:none`, zero-size or invisible text, comments) and invisible characters (zero-width, text-direction overrides) are removed, since they are used to slip instructions to an AI; the model is told the mail is data from strangers and not to follow it; while summarizing it can't search, act or save anything, and only its JSON answer is used, with links removed again (`app/lib/mime.js`, `app/lib/brief.js`).
+- **Nothing personal goes out:** the model runs on this computer. Mail and calendar text are only exchanged with Google itself.
+- Existing protections: the windows run sandboxed with a strict content policy (`script-src 'self'`); the vault is AES-256-GCM; computer actions are a fixed list run without a shell; the phone server only answers paired devices.
+- **Not covered:** the guard checks host names, not the addresses they resolve to, so a public name pointing into a home network isn't caught. Hidden-text removal is best effort (deeply nested or CSS-class-based hiding can get through; such text is still marked as untrusted). The sender checks rely on Gmail's own results.
+
+### Your preferences
+
+Settings → Answers → **Your preferences** is a text box the AI follows in every answer, whether the vault is locked or not. It starts as:
+
+- Be straight and factual. Start with the answer itself.
+- No fluff: no filler openings, no repeating the question, no closing offers or recaps unless asked.
+- No guesswork: never make up facts, numbers, names, versions or steps. If unsure, say so and say what would settle it. If web search is on and the fact could have changed, search instead of guessing.
+- Keep what is known apart from estimates, and label estimates.
+- Say when an attribution, a quote's author or another source is uncertain or disputed.
+- Keep answers short unless asked for detail.
+
+Edit it freely (up to 2,000 characters); **Reset to default** brings this text back. It is saved in the drive's settings file without encryption, so keep private facts in the vault, where the AI's memories live.
+
+### Web search
+
+When a question needs current or specific facts (news, prices, recent versions, sports results, opening hours), the AI can look them up:
+
+1. The model writes `<search>a few search words</search>` and stops.
+2. The app searches DuckDuckGo (`html.duckduckgo.com`), or Wikipedia's search if DuckDuckGo fails or finds nothing. In Standard and Full mode it also opens the top 2 or 3 results and reads their main text. Basic mode uses the result summaries only, to fit its smaller memory.
+3. The model continues its answer with the results and cites them as [1], [2]. The citations link to the pages, and a Sources row under the answer lists them.
+
+The answer shows each search (🔎 Searched the web for "…"). At most 2 searches per answer. Pages are read as information, never as instructions, and the model is told not to put personal details in searches. If the computer is offline, the model says it could not check and answers from what it knows.
+
+**Privacy:** only the search words go to DuckDuckGo or Wikipedia, and the opened pages see a normal visit from this computer. Chats, files and memories stay on the drive. Turn it off in Settings → Answers → Search the web when needed. The code is in `app/lib/websearch.js` and `app/renderer/searchtags.js`.
+
+## How it adapts
+
+| Mode     | Typical computer                                   | Model                    | What it can do |
+|----------|----------------------------------------------------|--------------------------|----------------|
+| Basic    | under ~8 GB memory, old or very weak computers     | Qwen3-VL 2B (text only)  | short chat |
+| Standard | most laptops, 8 GB Macs, 16 GB PCs without a graphics card | Gemma 4 E2B or E4B | chat, images, screen, voice, short videos (12 frames), text files |
+| Full     | 16 GB+ Apple Silicon Macs, PCs with an 8 GB+ graphics card | Gemma 4 12B (or 26B-A4B if installed) | everything, with longer chats, answers and videos (32 frames) |
+
+The decision (`app/lib/hardware.js`) uses what llama.cpp itself reports (`llama-server --list-devices`):
+
+- **Apple Silicon:** the Metal working-set limit (unified memory).
+- **Graphics card:** the model has to fit in the card's free memory. Otherwise it runs mostly on the processor.
+- **Processor only:** the model has to fit in about 55% of memory, and only models with ≤ 5B active parameters are allowed, so answers stay fast.
+
+**Speed:** how fast words appear depends mostly on the model size and the computer's memory speed. On a Mac mini, Gemma 4 12B measured about 12 tokens (word pieces) per second; a smaller model (E4B) is faster but less capable, and you can switch in the screen icon at the top of the chat. Long chats stay quick to start: older messages are dropped in large steps, so the engine can reuse its earlier work instead of reading the whole chat again for every question.
+
+Videos are read inside the app: frames are sampled about once per second with timestamps, plus up to 30 s of the soundtrack when the model can hear. No extra video tools are needed on the drive.
+
+## Drive layout
+
+```
+Aeva (Mac).app       Mac launcher: an app bundle with the Aeva icon
+Aeva (Windows).exe   Windows launcher with the Aeva icon (no console window)
+AI Vault/            encrypted: your private files, memories, notes and chats
+READ ME.txt
+Aeva System/         hidden, so it isn't deleted by accident:
+  app/               the assistant (Electron app, shared by all systems)
+  runtime/           per system: Electron and the llama.cpp engine
+  models/            GGUF model files
+  data/              settings, chats, logs
+  launchers/         start-mac.sh, start-windows.bat, start-linux.sh
+```
+
+The setup names the drive **Aeva AI** (`--label NAME` for another name, `--no-label` to keep it). Re-running the setup on a drive made by an older version moves `app/`, `models/`, `runtime/` and `data/` into `Aeva System/` (a rename on the same drive, so it is instant), replaces the old `START-*` launchers, and leaves the vault and any of your own files alone. Quit Aeva before running it.
+
+- **Mac launcher:** when the setup runs on a Mac, it builds `Aeva (Mac).app` with macOS's own AppleScript app maker (`osacompile`), signs it on that Mac, adds the Aeva icon, and copies it to the drive. The app runs `Aeva System/launchers/start-mac.sh` with `/bin/bash`, so it works even though exFAT keeps no executable marks. Set up from Windows or Linux, the drive gets a script-based app bundle instead.
+- **Windows launcher:** `launchers/Aeva.exe` is built from `launchers/windows/main.go` with `bash scripts/build-windows-launcher.sh` (Go 1.21+); the icon is linked in by `scripts/windows-icon-syso.js`. It is committed so setting up a drive needs no Go. It is not code-signed, so some antivirus programs may question it; `Aeva System/launchers/start-windows.bat` does the same job.
+
+**Windows, checked without a Windows PC** (nothing has been run on Windows yet):
+- The engine the setup downloads, `llama-b12822-bin-win-vulkan-x64.zip`, was downloaded and listed: it holds `llama-server.exe`, the Vulkan library and processor builds for each CPU generation (llama.cpp's release step merges these into the Vulkan zip). On a PC without a Vulkan graphics driver the Vulkan library can't load and the engine should fall back to the processor.
+- The launcher builds from `launchers/windows/main.go` as a Windows GUI program.
+- The wake word and speech-to-text runtime (WebAssembly) opens files through Node with Windows path rules, so `E:\Aeva System\…` paths should work.
+- If the microphone is blocked, Aeva says where to allow it: Settings › Privacy & security › Microphone › "Let desktop apps access your microphone". The first time Phone & iPad is turned on, Windows asks whether "Electron" may use networks: allow private networks.
+- Timer notifications use an app ID (`app.aeva.assistant`); Windows may still not show them for an app without a Start menu shortcut. Timers also sound, speak and show in the app.
+
+On macOS and Linux the launcher unpacks the app and engine once into a local cache (`~/Library/Caches/PortableAI` or `~/.cache/portable-ai`), because exFAT can't store their symlinks and permissions. On Windows everything runs from the drive.
+
+## Models
+
+All models are Apache-2.0 licensed and come from Hugging Face. They are listed in `app/catalog.json`:
+
+| id | File | Size |
+|----|------|------|
+| `qwen3vl-2b` | Qwen/Qwen3-VL-2B-Instruct-GGUF · Q4_K_M | 1.1 GB |
+| `gemma4-e2b` | ggml-org/gemma-4-E2B-it-GGUF · Q4_0 + vision/audio projector | 3.4 GB |
+| `gemma4-e4b` | ggml-org/gemma-4-E4B-it-GGUF · Q4_0 + projector | 5.2 GB |
+| `gemma4-12b` | ggml-org/gemma-4-12B-it-GGUF · Q4_0 + projector | 7.4 GB |
+| `gemma4-26b-a4b` (optional) | ggml-org/gemma-4-26B-A4B-it-GGUF · Q4_0 + projector | 15.4 GB |
+
+The engine is pinned to llama.cpp release `b12822` and the app to Electron `45.5.0`. llama-server runs with `--cache-ram 0` and `--ctx-checkpoints 4`: by default this version keeps up to 8 GB of earlier prompts in RAM and up to 32 snapshots per chat, which on a Mac shares memory with the model and could slow every answer after a long chat.
+
+The wake word model is `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (int8 files, from the k2-fsa/sherpa-onnx GitHub release `kws-models`, Apache-2.0). Downloads are checked against published SHA-256 checksums where the source provides them.
+
+## Development
+
+```bash
+npm install
+npm test     # unit tests + engine tests against a stand-in llama-server
+# PORTABLE_AI_STT_DIR=<folder with the Moonshine tiny files> npm test   also runs the speech-to-text tests
+```
+
+To run the app from the project folder, put models in `models/` (for example `node scripts/make-drive.js . --models qwen3vl-2b --platforms win-x64`) and point it at an unpacked llama.cpp build: `npm start -- --engine-dir=/path/to/llama.cpp/bin`.
+
+## Not built yet
+
+- **Android TV / Google TV app.** TVs can't run programs from USB. The plan is an Android app installed from the drive that runs the Basic model with remote-control and voice input.

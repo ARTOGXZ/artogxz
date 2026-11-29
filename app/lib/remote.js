@@ -1,0 +1,369 @@
+'use strict';
+// Phone & iPad access: a small web server on the local network that serves a
+// mobile chat page and passes questions to the model running on this computer.
+//
+// Off unless the user turns it on. A phone gets in only by pairing: the user
+// scans a QR code (or types its 8-character code) shown in Settings on this
+// computer. The phone then keeps a random device key in a cookie; only a hash
+// of it is stored on the drive, and each device can be removed.
+//
+// On the local network the connection is plain HTTP, so it is meant for trusted networks
+// such as a home Wi-Fi. From anywhere else, Tailscale Serve (lib/tailscale.js) passes
+// HTTPS requests for this computer's tailnet name (https://<name>.ts.net) on to this
+// server; that works only for the user's own devices on their tailnet.
+// Requests whose Host is not an IP address, localhost, a .local name or this computer's
+// own tailnet name are refused (protects against DNS rebinding), and POSTs from another
+// origin are refused.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const { readJson, writeJson } = require('./store');
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I
+const CODE_TTL = 10 * 60 * 1000;
+const CODE_TRIES = 5;
+const COOKIE = 'aeva_device';
+const MAX_BODY = 24 * 1024 * 1024;
+const MAX_DEVICES = 20;
+
+const STATIC = {
+  '/': ['remote.html', 'text/html; charset=utf-8'],
+  '/pair': ['remote.html', 'text/html; charset=utf-8'],
+  '/static/remote.js': ['remote.js', 'text/javascript; charset=utf-8'],
+  '/static/remote.css': ['remote.css', 'text/css; charset=utf-8'],
+  '/static/speech.js': ['speech.js', 'text/javascript; charset=utf-8'],
+  '/static/memtags.js': ['memtags.js', 'text/javascript; charset=utf-8'],
+  '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
+  '/static/points.js': ['points.js', 'text/javascript; charset=utf-8'],
+  '/static/marked.js': ['vendor/marked.umd.js', 'text/javascript; charset=utf-8'],
+  '/static/purify.js': ['vendor/purify.min.js', 'text/javascript; charset=utf-8'],
+  '/static/icon.png': ['../assets/icon.png', 'image/png'],
+};
+
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+};
+
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+function newCode() {
+  const bytes = crypto.randomBytes(8);
+  return [...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+}
+const normCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const prettyCode = (c) => `${c.slice(0, 4)}-${c.slice(4)}`;
+
+// The computer's addresses on the local network, best first (Wi-Fi/Ethernet, private ranges).
+function lanAddresses(ifaces = os.networkInterfaces()) {
+  const out = [];
+  for (const [name, list] of Object.entries(ifaces || {})) {
+    for (const a of list || []) {
+      if (a.internal || (a.family !== 'IPv4' && a.family !== 4)) continue;
+      if (/^169\.254\./.test(a.address)) continue; // no network configured
+      const priv = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address);
+      const virtual = /^(docker|br-|veth|vmnet|vboxnet|utun|tun|tap|bridge|awdl|llw|zt|tailscale)/i.test(name);
+      out.push({ name, address: a.address, score: (priv ? 2 : 0) + (virtual ? -3 : 0) + (/^(en0|wlan|wl|eth0|en1|Wi-?Fi|Ethernet)/i.test(name) ? 1 : 0) });
+    }
+  }
+  return out.sort((a, b) => b.score - a.score).map(({ name, address }) => ({ name, address }));
+}
+
+// Only IP literals, localhost and .local names: a web page on another site cannot
+// point its own domain at this computer and talk to the server (DNS rebinding).
+// tailnetName: this computer's own Tailscale name, when Tailscale Serve is on. ts.net
+// names are given out by Tailscale only, so no web page can point one at this computer.
+function allowedHost(host, tailnetName = '') {
+  const h = String(host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  if (!h) return false;
+  if (tailnetName && h === tailnetName) return true;
+  if (h === 'localhost' || /\.local$/.test(h)) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
+  return /^[0-9a-f:]+$/.test(h) && h.includes(':');
+}
+
+// Behind Tailscale Serve the request arrives from 127.0.0.1, possibly with the local
+// address as Host, while the page's origin is https://<tailnet name>: that one is accepted.
+function sameOrigin(req, tailnetName = '') {
+  const origin = req.headers.origin;
+  if (!origin) return true; // same-origin GETs and some browsers' POSTs omit it
+  if (tailnetName && origin.toLowerCase() === `https://${tailnetName}`) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
+}
+
+function cookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function deviceName(ua = '') {
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'Android phone' : 'Android tablet';
+  if (/Macintosh/.test(ua)) return 'Mac (or iPad)'; // iPads ask for desktop sites by default
+  if (/Windows/.test(ua)) return 'Windows PC';
+  return 'Device';
+}
+
+function readBody(req, limit = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('That is too large to send.'), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+// What a phone may send as a conversation: text and photos only, within limits.
+function cleanHistory(history) {
+  if (!Array.isArray(history) || !history.length || history.length > 200) throw Object.assign(new Error('Bad conversation.'), { status: 400 });
+  let images = 0;
+  const out = history.map((m) => {
+    if (!m || !['user', 'assistant'].includes(m.role) || !Array.isArray(m.parts)) throw Object.assign(new Error('Bad message.'), { status: 400 });
+    const parts = m.parts.slice(0, 12).map((p) => {
+      if (p && p.type === 'text') return { type: 'text', text: String(p.text || '').slice(0, 40000) };
+      if (p && p.type === 'image' && m.role === 'user' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(p.url || '')) && p.url.length < 12 * 1024 * 1024) {
+        images++;
+        return { type: 'image', url: p.url };
+      }
+      return null;
+    }).filter(Boolean);
+    return { role: m.role, parts: parts.length ? parts : [{ type: 'text', text: '' }] };
+  });
+  if (out[out.length - 1].role !== 'user') throw Object.assign(new Error('The last message must be a question.'), { status: 400 });
+  if (images > 8) throw Object.assign(new Error('Too many photos in this chat. Start a new chat.'), { status: 400 });
+  return out;
+}
+
+class RemoteServer {
+  // handlers: { state(): object, chat({ history, thinking, reply, signal }), tts({ text, voice, speed }) }
+  constructor({ dataDir, staticDir, handlers, log = () => {}, now = () => Date.now() }) {
+    this.file = path.join(dataDir, 'remote-devices.json');
+    this.staticDir = staticDir;
+    this.handlers = handlers;
+    this.log = log;
+    this.now = now;
+    this.server = null;
+    this.port = null;
+    this.error = '';
+    this.code = null;
+    this.devices = readJson(this.file, []).filter((d) => d && d.hash);
+    this.onChange = () => {};
+    // Set by main.js when Tailscale Serve sends https://<name> here: { name, url }.
+    this.tailnet = null;
+  }
+
+  get running() { return Boolean(this.server && this.server.listening); }
+
+  // A fresh pairing code; the old one stops working.
+  newCode() {
+    this.code = { value: newCode(), expires: this.now() + CODE_TTL, tries: 0 };
+    return this.code;
+  }
+
+  currentCode() {
+    if (!this.code || this.code.expires < this.now() || this.code.tries >= CODE_TRIES) this.newCode();
+    return this.code;
+  }
+
+  info({ withCode = false } = {}) {
+    const addrs = this.running ? lanAddresses() : [];
+    // Tailscale addresses (100.x) are reached through the HTTPS address instead.
+    const urls = addrs.filter((a) => !/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)).map((a) => `http://${a.address}:${this.port}`);
+    const anywhere = this.running && this.tailnet ? this.tailnet.url : '';
+    const out = {
+      on: this.running,
+      port: this.port,
+      error: this.error,
+      urls,
+      anywhere, // https://<name>.ts.net when Tailscale Serve is on
+      localName: this.running ? `http://${os.hostname().replace(/\.local$/i, '')}.local:${this.port}` : '',
+      devices: this.devices.map(({ id, name, added, lastSeen }) => ({ id, name, added, lastSeen })),
+    };
+    if (withCode && this.running) {
+      const c = this.currentCode();
+      out.code = prettyCode(c.value);
+      out.codeExpires = c.expires;
+      // Pair through the address that works everywhere, when there is one.
+      const base = anywhere || urls[0];
+      out.pairUrl = base ? `${base}/pair#${c.value}` : '';
+    }
+    return out;
+  }
+
+  save() {
+    writeJson(this.file, this.devices);
+    this.onChange();
+  }
+
+  removeDevice(id) {
+    this.devices = id ? this.devices.filter((d) => d.id !== id) : [];
+    this.save();
+  }
+
+  deviceFor(req) {
+    const token = cookies(req)[COOKIE];
+    if (!token) return null;
+    const hash = sha(token);
+    return this.devices.find((d) => d.hash === hash) || null;
+  }
+
+  async start(port) {
+    await this.stop();
+    this.error = '';
+    const server = http.createServer((req, res) => {
+      this.handle(req, res).catch((err) => {
+        this.log(`[remote] ${err.message}`);
+        if (!res.headersSent) this.json(res, err.status || 500, { error: err.status ? err.message : 'Something went wrong on the computer.' });
+        else res.end();
+      });
+    });
+    server.requestTimeout = 0; // answers can take minutes
+    server.headersTimeout = 30000;
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, '0.0.0.0', () => { server.off('error', reject); resolve(); });
+    }).catch((err) => {
+      this.error = err.code === 'EADDRINUSE' ? `Port ${port} is used by another program.` : err.message;
+      throw err;
+    });
+    this.server = server;
+    this.port = server.address().port;
+    this.newCode();
+    this.log(`[remote] listening on port ${this.port}`);
+    return this.port;
+  }
+
+  async stop() {
+    const s = this.server;
+    this.server = null;
+    if (!s) return;
+    await new Promise((r) => { s.close(() => r()); if (s.closeAllConnections) s.closeAllConnections(); });
+  }
+
+  json(res, status, body, headers = {}) {
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', ...headers });
+    res.end(JSON.stringify(body));
+  }
+
+  async handle(req, res) {
+    const tailnetName = this.tailnet ? this.tailnet.name : '';
+    if (!allowedHost(req.headers.host, tailnetName)) { res.writeHead(421, SECURITY_HEADERS); res.end('Open Aeva with the address shown in its settings.'); return; }
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+
+    if (req.method === 'GET' && STATIC[p]) {
+      const [file, type] = STATIC[p];
+      const body = fs.readFileSync(path.join(this.staticDir, file));
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type });
+      res.end(body);
+      return;
+    }
+    if (!p.startsWith('/api/')) { res.writeHead(404, SECURITY_HEADERS); res.end('Not found'); return; }
+    if (req.method === 'POST' && !sameOrigin(req, tailnetName)) { this.json(res, 403, { error: 'Refused: request from another site.' }); return; }
+
+    if (p === '/api/pair' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      const c = this.currentCode();
+      if (normCode(body.code) !== c.value) {
+        c.tries++;
+        const left = Math.max(0, CODE_TRIES - c.tries);
+        this.json(res, 401, { error: left ? 'That code is not right. Check the code in Aeva\'s settings on your computer.' : 'Too many wrong codes. Open Phone & iPad in Aeva\'s settings for a new code.' });
+        this.onChange();
+        return;
+      }
+      const token = crypto.randomBytes(32).toString('base64url');
+      const device = { id: crypto.randomBytes(6).toString('hex'), name: deviceName(req.headers['user-agent']), hash: sha(token), added: this.now(), lastSeen: this.now() };
+      this.devices = [...this.devices, device].slice(-MAX_DEVICES);
+      this.newCode(); // each code pairs one device
+      this.save();
+      this.log(`[remote] paired ${device.name}`);
+      this.json(res, 200, { ok: true, name: device.name }, {
+        'Set-Cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${400 * 24 * 3600}`,
+      });
+      return;
+    }
+
+    const device = this.deviceFor(req);
+    if (!device) { this.json(res, 401, { error: 'not paired' }); return; }
+    if (this.now() - (device.lastSeen || 0) > 60000) { device.lastSeen = this.now(); this.save(); }
+
+    if (p === '/api/state' && req.method === 'GET') { this.json(res, 200, { ...this.handlers.state(), device: device.name }); return; }
+
+    if (p === '/api/unpair' && req.method === 'POST') {
+      this.removeDevice(device.id);
+      this.json(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` });
+      return;
+    }
+
+    if (p === '/api/tts' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req, 64 * 1024)) || '{}');
+      const r = await this.handlers.tts({ text: String(body.text || '').slice(0, 2000), voice: body.voice, speed: body.speed });
+      if (r && r.wav) {
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'audio/wav' });
+        res.end(Buffer.from(r.wav));
+      } else {
+        this.json(res, 200, { fallback: true, error: (r && r.error) || '' });
+      }
+      return;
+    }
+
+    // The morning summary (lib/brief.js), for paired devices only.
+    if (p === '/api/brief' && req.method === 'GET') {
+      const b = this.handlers.brief ? await this.handlers.brief() : null;
+      this.json(res, 200, { brief: b || null });
+      return;
+    }
+
+    // A spoken question: 16 kHz mono 16-bit PCM, base64, at most 31 s. Written down on this computer.
+    if (p === '/api/transcribe' && req.method === 'POST') {
+      if (!this.handlers.transcribe) { this.json(res, 404, { error: 'Speech-to-text is not available.' }); return; }
+      const body = JSON.parse((await readBody(req, 1.5 * 1024 * 1024)) || '{}');
+      const pcm = Buffer.from(String(body.pcm || ''), 'base64');
+      const n = Math.floor(pcm.length / 2);
+      if (n < 1600 || n > 16000 * 31) { this.json(res, 400, { error: n < 1600 ? 'That was too short.' : 'That was too long (30 s at most).' }); return; }
+      const samples = new Float32Array(n);
+      for (let i = 0; i < n; i++) samples[i] = pcm.readInt16LE(i * 2) / 32768;
+      const r = await this.handlers.transcribe(samples);
+      this.json(res, 200, r && r.error ? { error: r.error } : { text: String((r && r.text) || '') });
+      return;
+    }
+
+    if (p === '/api/chat' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      const history = cleanHistory(body.history);
+      const controller = new AbortController();
+      res.on('close', () => { if (!res.writableFinished) controller.abort(); });
+      res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write(': start\n\n');
+      const reply = (msg) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(msg)}\n\n`); };
+      const ping = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000);
+      try {
+        await this.handlers.chat({ history, thinking: Boolean(body.thinking), reply, signal: controller.signal, device: device.name });
+      } finally {
+        clearInterval(ping);
+        res.end();
+      }
+      return;
+    }
+
+    this.json(res, 404, { error: 'Not found' });
+  }
+}
+
+module.exports = { RemoteServer, lanAddresses, allowedHost, sameOrigin, cleanHistory, deviceName, normCode, prettyCode, COOKIE };

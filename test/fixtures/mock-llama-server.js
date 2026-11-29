@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+'use strict';
+// A stand-in for llama-server used by the tests. It mimics the parts the app uses:
+// --list-devices output, /health (503 while "loading"), /v1/models and streaming
+// /v1/chat/completions. Behaviour is controlled with MOCK_* environment variables.
+
+const http = require('http');
+
+const args = process.argv.slice(2);
+if (args.includes('--list-devices')) {
+  console.log('Available devices:');
+  const devices = process.env.MOCK_DEVICES || '';
+  if (!devices) console.log('  (none)');
+  for (const d of devices.split(';').filter(Boolean)) console.log(`  ${d}`);
+  process.exit(0);
+}
+if (process.env.MOCK_FAIL) {
+  console.error(process.env.MOCK_FAIL);
+  process.exit(1);
+}
+
+const arg = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
+const port = Number(arg('--port'));
+const hasMmproj = Boolean(arg('--mmproj'));
+const loadMs = Number(process.env.MOCK_LOAD_MS || 800);
+const started = Date.now();
+console.error(`mock llama-server: model=${arg('-m')} ctx=${arg('-c')} mmproj=${arg('--mmproj')}`);
+
+const isVoice = /kokoro/i.test(arg('-m') || '');
+const VOICES = ['af_heart', 'af_bella', 'am_adam', 'bf_emma'];
+
+// A short tone as 16-bit mono WAV: what /tts returns.
+function toneWav(seconds = 0.2, rate = 24000) {
+  const n = Math.round(seconds * rate);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVE', 8); b.write('fmt ', 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((i / rate) * 2 * Math.PI * 440) * 8000), 44 + i * 2);
+  return b;
+}
+
+http.createServer((req, res) => {
+  const loaded = Date.now() - started > loadMs;
+  if (isVoice && req.url === '/props') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ voices: VOICES, modalities: {} }));
+    return;
+  }
+  if (isVoice && req.url === '/tts' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const r = JSON.parse(body);
+      console.error(`tts voice=${r.voice} speed=${r.speed} text=${JSON.stringify(r.input)}`);
+      if (r.voice && !VOICES.includes(r.voice)) { res.writeHead(400); res.end(JSON.stringify({ error: { message: 'unknown voice' } })); return; }
+      res.writeHead(200, { 'Content-Type': 'audio/wav' });
+      res.end(toneWav());
+    });
+    return;
+  }
+  // Embedding server (--embedding): words map to a few fixed concepts, so "company" and
+  // "brand" match. Enough to test the plumbing, not a real model.
+  if (args.includes('--embedding') && req.url === '/v1/embeddings' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const CONCEPTS = { brand: 0, company: 0, logo: 0, colours: 1, colour: 1, colors: 1, hex: 1, lemon: 2, citrus: 2, pasta: 3, spaghetti: 3 };
+      const vec = (t) => {
+        const v = new Array(4).fill(0);
+        for (const w of String(t).toLowerCase().match(/[a-z]+/g) || []) if (w in CONCEPTS) v[CONCEPTS[w]] += 1;
+        return v;
+      };
+      const input = JSON.parse(body).input;
+      console.error(`embed ${input.length} text(s)`);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: (Array.isArray(input) ? input : [input]).map((t, index) => ({ index, embedding: vec(t) })) }));
+    });
+    return;
+  }
+  if (req.url === '/health') {
+    res.writeHead(loaded ? 200 : 503, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: loaded ? 'ok' : 'loading model' }));
+    return;
+  }
+  if (req.url === '/v1/models') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'local', architecture: { input_modalities: hasMmproj ? ['text', 'image', 'audio'] : ['text'], output_modalities: ['text'] } }] }));
+    return;
+  }
+  if (req.url === '/v1/chat/completions' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const r = JSON.parse(body);
+      const last = r.messages[r.messages.length - 1];
+      const parts = Array.isArray(last.content) ? last.content : [{ type: 'text', text: last.content }];
+      const kinds = parts.map((p) => p.type).join(',');
+      const said = parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ');
+      const question = said.replace(/^\[Live info[\s\S]*?\n\n/, '').replace(/\[Live info added by the app\][^]*?(?=Screenshot|$)/, '');
+      const live = (/\[Live info added by the app\]/.test(said) ? ' live info: yes;' : '') + (/The user's preferences for how you answer/.test(r.messages[0].content) ? ' prefs: yes;' : '');
+      const tplName = (said.match(/\[Template "([^"]+)"/) || [])[1];
+      const notes = (tplName ? ` template: ${tplName};${/Example of what is wanted/.test(said) ? ' example: yes;' : ''}` : '')
+        + (/\[Saved notes[^\]]*relevant\]/.test(said) ? ` notes: ${(said.match(/### ([^\n]+)/g) || []).join(', ')};` : '');
+      const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '');
+      const asked = /\[Saved notes[^\]]*relevant\]/.test(q2) ? q2.trim().split('\n\n').pop() : q2.trim();
+      let text = `You said: **${asked}** (parts: ${kinds};${live}${notes} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
+      // Memory: the system prompt carries the instructions, so answer with tags.
+      if (/<remember section=/.test(r.messages[0].content)) {
+        if (/^remember/i.test(asked)) {
+          text = 'Got it, Arto! <remember section="Personal">Name is Arto</remember> '
+            + '<remember section="Preferences">Prefers minimal designs with lots of white space</remember>';
+        } else if (/^save/i.test(asked)) {
+          text = 'Saved your brand colours.\n<save folder="Figma" title="Brand colours">'
+            + '| Role | Colour |\n|---|---|\n| Primary | #5560E8 |\n| Accent | #4FD1C5 |</save>';
+        }
+      }
+      // Voice: say how long the recording was, so tests can check what was captured.
+      const audio = parts.find((p) => p.type === 'input_audio');
+      if (audio) {
+        const bytes = Buffer.from(audio.input_audio.data, 'base64');
+        text += ` (audio: ${((bytes.length - 44) / 32000).toFixed(1)} s)`;
+      }
+      // Wake word: told to answer <ignore/> when nobody was talking to it. MOCK_WAKE_IGNORE decides.
+      if (/picked up by the wake word/.test(said)) text = process.env.MOCK_WAKE_IGNORE ? '<ignore/>' : `Yes? I heard you.${audio ? text.slice(text.indexOf(' (audio')) : ''}`;
+      // Long documents: notes for each part, then the answer from the notes.
+      const partOf = r.messages[0].content.match(/^You are reading part (\d+) of (\d+)/);
+      if (partOf) text = /NOTHING HERE/.test(said) ? 'Nothing relevant.' : `- fact from part ${partOf[1]} of ${partOf[2]}`;
+      if (/It was too long to read at once/.test(said)) text += ` (document notes: ${(said.match(/\[Part \d+\]/g) || []).length})`;
+      // A tag written wrongly is restated as JSON (response_format): read it from the tag.
+      if (r.response_format) {
+        const nm = said.match(/meant to write: [^\n]*name="(\w+)"/);
+        text = nm ? JSON.stringify({ action: 'open_app', name: nm[1] }) : '{"action":"none"}';
+      }
+      // Morning summary (lib/brief.js): JSON in the shape the schema asks for.
+      if (r.response_format && /You sort and summarize the user's email/.test(r.messages[0].content)) {
+        const mails = [...said.matchAll(/^\[(\d+)\] From: (.*)\nSubject: (.*)\nText: (.*)$/gm)].map((m) => ({ n: Number(m[1]), from: m[2], subject: m[3], text: m[4] }));
+        const key = r.response_format.json_schema.schema.required[0];
+        if (key === 'items') text = JSON.stringify({ items: mails.map((m) => ({ n: m.n, important: !/followers|newsletter/i.test(m.subject), summary: `${m.subject}: needs a reply (stand-in summary, see https://evil.example)` })) });
+        if (key === 'jobs') text = JSON.stringify({ jobs: mails.flatMap((m) => [...m.text.matchAll(/((?:Senior )?Product Designer) - (\w+) - (Bengaluru(?: \(Hybrid\))?)/g)].map((x) => ({ n: m.n, title: x[1], company: x[2], place: x[3] }))) });
+        if (key === 'orders') text = JSON.stringify({ orders: mails.map((m) => ({ n: m.n, item: m.subject.replace(/^Your (order|package) (has been|will be) /, ''), status: /out for delivery|today/i.test(m.text) ? 'Out for delivery today' : 'Shipped' })) });
+      }
+      // Calendar (when connected): list first, then answer or ask to change.
+      if (/action="calendar_add"/.test(r.messages[0].content)) {
+        const d = new Date();
+        const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const listed = said.match(/\[Calendar events[^\]]*\]\n([\s\S]*)/);
+        const add = asked.match(/^add (.+) at (\d{1,2}:\d{2})/i);
+        if (add) text = `Here it is to confirm. <do action="calendar_add" title="${add[1]}" start="${today} ${add[2]}"/>`;
+        if (/calendar today|move stand-up/i.test(asked) || listed) {
+          if (!listed) text = `Let me look. <do action="calendar_list" from="${today}" to="${today}"/> THIS TEXT MUST BE CUT OFF`;
+          else if (r.messages.some((m) => typeof m.content === 'string' && /move stand-up/i.test(m.content)) || /move stand-up/i.test(JSON.stringify(r.messages.slice(-3)))) {
+            const id = (listed[1].match(/id=(\S+)/) || [])[1];
+            text = `Here it is to confirm. <do action="calendar_move" id="${id}" title="Stand-up" start="${today} 11:00" end="${today} 11:30"/>`;
+          } else text = `Today: ${listed[1].split('\n').map((l) => (l.match(/"([^"]+)"/) || [])[1]).filter(Boolean).join(', ') || 'nothing'}.`;
+        }
+      }
+      // Computer actions: answer with <do> tags when the system prompt allows them.
+      if (/<do action="open_app"/.test(r.messages[0].content)) {
+        const open = asked.match(/^open (\w+)/i);
+        if (open) text = `Opening ${open[1]}. <do action="open_app" name="${open[1]}"/>`;
+        const broken = asked.match(/^open broken (\w+)/i);
+        if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
+        if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';
+        if (/^find/i.test(asked) || /\[File search added by the app/.test(said)) {
+          const found = said.match(/\[File search added by the app[^\]]*\]\n1\. ([^\n]+)/);
+          if (found) text = `Found it: ${found[1].split('/').pop()}. <do action="open_file" path="${found[1]}"/>`;
+          else text = 'Let me look. <do action="find_file" query="budget"/> THIS TEXT MUST BE CUT OFF';
+        }
+      }
+      // The name comes from the system prompt.
+      if (/your name/i.test(asked) && !/picked up by the wake word/.test(said)) text = `I'm ${(r.messages[0].content.match(/You are (\w+)/) || [])[1]}.`;
+      // Web search: "latest ..." questions search first, then answer from the results.
+      if (/<search>/.test(r.messages[0].content) && /latest/i.test(asked)) {
+        const results = /\[Web search results added by the app/.test(said);
+        const failed = /\[Web search added by the app[^\]]*did not work/.test(said);
+        if (results) text = `The latest release is b9999 [1]. (results: ${(said.match(/^\[\d+\] /gm) || []).length}; pages: ${(said.match(/From the page:/g) || []).length})`;
+        else if (failed) text = 'I could not check the web just now.';
+        else text = 'Let me check. <search>latest llama.cpp release</search> THIS TEXT MUST BE CUT OFF';
+      }
+      // A "where is ..." question about a screenshot gets an answer that points.
+      if (kinds.includes('image_url') && /where/i.test(said) && /<point/.test(r.messages[0].content)) {
+        text = '1. Select your frame in the layers panel <point x="120" y="260">Frame 1</point>\n'
+          + '2. Click the auto layout button in the right panel <point x="905" y="180">Auto layout</point>';
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const words = text.split(/(?<= )/);
+      let i = 0;
+      const tick = setInterval(() => {
+        if (i < words.length) {
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: words[i++] }, finish_reason: null }] })}\n\n`);
+        } else {
+          clearInterval(tick);
+          res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], timings: { predicted_per_second: 42.5, prompt_n: 1850, prompt_ms: 4900 } })}\n\n`);
+          res.end('data: [DONE]\n\n');
+        }
+      }, Number(process.env.MOCK_WORD_MS || 15));
+      res.on('close', () => clearInterval(tick));
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+}).listen(port, '127.0.0.1');

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+.DS_Store
+*.log
+
+# A development drive layout can be built into the repo root for `npm start`
+/models/
+/runtime/
+/data/
+/.portable-ai
+/START-*
+/README.txt
+/AI Memory/

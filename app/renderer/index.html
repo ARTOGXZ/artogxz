@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Aeva</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="mode-orb motion-reduced">
+  <!-- Collapsed: a small orb that stays on top of everything -->
+  <div id="orb" role="button" aria-label="Open Aeva" tabindex="0">
+    <div class="orb-glow"></div>
+    <div class="orb-core"></div>
+    <div class="orb-ring"></div>
+    <svg class="orb-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.6 4.6 1.7-4.6 1.7L12 16.1l-1.7-4.6-4.6-1.7 4.6-1.7z"/><path d="M18.2 14.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></svg>
+  </div>
+
+  <!-- Expanded: the assistant -->
+  <div id="panel" aria-label="Aeva">
+    <header id="titlebar">
+      <div class="brand">
+        <span id="status-dot" class="dot" aria-hidden="true"></span>
+        <div class="brand-text">
+          <strong>Aeva</strong>
+          <button id="mode-line" class="subtle-link" title="About this device">Starting…</button>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="icon" id="btn-brief" aria-label="Morning summary" title="Morning summary"><svg viewBox="0 0 24 24"><path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/></svg><span class="brief-dot" id="brief-badge" hidden></span></button>
+        <button class="icon" id="btn-vault" aria-label="Private vault"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path class="shackle" d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></button>
+        <button class="icon" id="btn-new" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12.5 4.5H7a2.5 2.5 0 0 0-2.5 2.5v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-5.5"/><path d="M17.8 3.7a1.6 1.6 0 0 1 2.3 2.3L12.6 13.5 9.5 14.5l1-3.1z"/></svg></button>
+        <button class="icon" id="btn-settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+        <button class="icon" id="btn-collapse" aria-label="Minimise (Esc)"><svg viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
+      </div>
+    </header>
+
+    <div id="liveline" hidden></div>
+    <main id="messages" aria-live="polite"></main>
+    <div id="toasts" aria-live="polite"></div>
+
+    <div id="loading" class="overlay">
+      <div class="loader"><span></span><span></span><span></span></div>
+      <p id="loading-text" class="title">Starting…</p>
+      <p id="loading-sub" class="muted"></p>
+      <div id="loading-bar" class="progress" hidden><div></div></div>
+      <pre id="error-text" hidden></pre>
+      <div id="error-actions" hidden>
+        <button class="btn" id="btn-retry">Try again</button>
+        <button class="btn ghost" id="btn-logs">Open logs</button>
+      </div>
+    </div>
+
+    <footer id="dock">
+      <button id="btn-hush" hidden aria-label="Stop speaking (Esc)"><span class="bars"><i></i><i></i><i></i></span>Stop speaking</button>
+      <div id="tpl-menu" role="listbox" aria-label="Templates" hidden></div>
+      <div id="attachments"></div>
+      <div id="composer">
+        <button class="icon tool" id="btn-screen" aria-label="Ask about my screen"><svg viewBox="0 0 24 24"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="2.6"/></svg></button>
+        <button class="icon tool" id="btn-template" aria-label="Templates" title="Templates (or type / )"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg></button>
+        <button class="icon tool" id="btn-attach" aria-label="Attach a file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="icon tool" id="btn-speak" aria-pressed="false" aria-label="Speak answers"><svg class="i-on" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="i-off" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+        <div class="field-wrap">
+          <textarea id="input" rows="1" placeholder="Ask anything" spellcheck="true" aria-label="Message"></textarea>
+          <button class="round" id="btn-mic" aria-label="Ask by voice"><svg viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg></button>
+          <button class="round primary" id="btn-send" aria-label="Send"><svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/></svg><svg class="i-stop" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="2"/></svg></button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Settings: a list of topics, each opening its own page -->
+    <section id="sheet-settings" class="sheet" hidden>
+      <div class="nav">
+        <button class="nav-back" id="nav-back" style="visibility: hidden"><svg viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></svg><span>Settings</span></button>
+        <h2 class="nav-title" id="nav-title">Settings</h2>
+        <button class="nav-done" data-close>Done</button>
+      </div>
+      <div class="pages">
+        <div class="page" data-page="root" data-title="Settings">
+          <div class="group">
+            <button class="cell link" data-goto="device"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6"/></svg></span><span class="label">This device</span><span class="value" id="v-device"></span></button>
+            <button class="cell link" id="row-vault"><span class="tile t-green"><svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg></span><span class="label">Private vault</span><span class="value" id="v-vault"></span></button>
+          </div>
+          <div class="group">
+            <button class="cell link" data-goto="remote"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/></svg></span><span class="label">Phone &amp; iPad</span><span class="value" id="v-remote"></span></button>
+            <button class="cell link" data-goto="accounts"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></svg></span><span class="label">Mail &amp; Calendar</span><span class="value" id="v-accounts"></span></button>
+            <button class="cell link" data-goto="voice"><span class="tile t-pink"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg></span><span class="label">Voice</span><span class="value" id="v-voice"></span></button>
+            <button class="cell link" data-goto="location"><span class="tile t-orange"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="label">Location &amp; weather</span><span class="value" id="v-location"></span></button>
+            <button class="cell link" data-goto="templates"><span class="tile t-orange"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg></span><span class="label">Templates</span><span class="value" id="v-templates"></span></button>
+            <button class="cell link" data-goto="answers"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M4.5 6.5h15M4.5 12h10M4.5 17.5h12"/></svg></span><span class="label">Answers</span><span class="value" id="v-answers"></span></button>
+            <button class="cell link" data-goto="shortcuts"><span class="tile t-gray"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17 10.5h.01M8 14h8"/></svg></span><span class="label">Keyboard shortcuts</span><span class="value" id="v-shortcuts"></span></button>
+            <button class="cell link" data-goto="appearance"><span class="tile t-teal"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v15a7.5 7.5 0 0 0 0-15z" fill="currentColor"/></svg></span><span class="label">Appearance</span><span class="value" id="v-appearance"></span></button>
+          </div>
+          <div class="group">
+            <button class="cell" id="btn-open-logs"><span class="label">Open logs</span></button>
+            <button class="cell danger" id="btn-quit"><span class="label">Quit Aeva</span></button>
+          </div>
+          <p class="footnote">Everything you set here, and your chats, stay on the drive. Nothing is saved on this computer.</p>
+        </div>
+
+        <div class="page" data-page="device" data-title="This device">
+          <div id="device-body"></div>
+        </div>
+
+        <div class="page" data-page="accounts" data-title="Mail &amp; Calendar">
+          <div id="accounts-body"></div>
+        </div>
+
+        <div class="page" data-page="network" data-title="Network activity">
+          <div id="network-body"></div>
+        </div>
+
+        <div class="page" data-page="voice" data-title="Voice">
+          <div class="group">
+            <label class="cell"><span class="label">Voice</span><select id="set-voice"></select></label>
+            <label class="cell"><span class="label">Speed</span><input id="set-voice-speed" type="range" min="0.8" max="1.3" step="0.05"></label>
+            <button class="cell accent" id="btn-voice-test"><span class="label">Play a sample</span></button>
+          </div>
+          <p class="footnote" id="voice-status"></p>
+          <div class="group">
+            <label class="cell"><span class="label">Answer out loud when I ask by voice</span><input id="set-voicereply" type="checkbox" class="switch"></label>
+            <label class="cell"><span class="label">Read every answer aloud</span><input id="set-speak" type="checkbox" class="switch"></label>
+          </div>
+          <p class="group-title">Talking to Aeva</p>
+          <div class="group">
+            <label class="cell"><span class="label">Write down what I say</span><input id="set-stt" type="checkbox" class="switch"></label>
+          </div>
+          <p class="footnote" id="stt-note"></p>
+          <div class="group">
+            <label class="cell"><span class="label">Keep listening after each spoken answer</span><input id="set-conversation" type="checkbox" class="switch"></label>
+            <label class="cell"><span class="label">Stop Aeva by talking over her</span><input id="set-bargein" type="checkbox" class="switch"></label>
+          </div>
+          <p class="footnote" id="talk-note"></p>
+          <div class="group">
+            <label class="cell"><span class="label">Listen for &ldquo;Aeva&rdquo;</span><input id="set-wake" type="checkbox" class="switch"></label>
+          </div>
+          <div class="segmented" id="set-wake-sens" role="radiogroup" aria-label="How easily the name is heard">
+            <button data-value="low">Fewer mistakes</button><button data-value="normal">Balanced</button><button data-value="high">Hears more</button>
+          </div>
+          <p class="footnote" id="wake-status"></p>
+        </div>
+
+        <div class="page" data-page="remote" data-title="Phone &amp; iPad">
+          <div class="group">
+            <label class="cell"><span class="label">Use Aeva from my phone or iPad</span><input id="set-remote" type="checkbox" class="switch"></label>
+          </div>
+          <p class="footnote">Your phone uses the AI on this computer, over your Wi-Fi or from anywhere with Tailscale (below). This computer has to be on and awake, with the drive plugged in.</p>
+          <div id="remote-body"></div>
+        </div>
+
+        <div class="page" data-page="location" data-title="Location &amp; weather">
+          <div class="group">
+            <label class="cell"><span class="label">Use the internet for weather and location</span><input id="set-live" type="checkbox" class="switch"></label>
+          </div>
+          <p class="group-title">Location</p>
+          <div class="group">
+            <div class="cell stack"><span class="label" id="loc-current"></span></div>
+            <div class="cell"><input id="loc-query" class="field bare" type="text" placeholder="Search for a city"><button class="pill" id="btn-loc-search">Search</button></div>
+            <div id="loc-results"></div>
+            <button class="cell accent" id="btn-loc-auto" hidden><span class="label">Detect automatically</span></button>
+          </div>
+          <p class="group-title">Temperature</p>
+          <div class="segmented" id="set-unit" role="radiogroup">
+            <button data-value="auto">Automatic</button><button data-value="C">°C</button><button data-value="F">°F</button>
+          </div>
+          <p class="footnote">The time always comes from this computer. With internet on, your approximate city is looked up from your internet address (geojs.io or ipapi.co) and the weather comes from Open-Meteo. Your questions and chats are never sent anywhere.</p>
+        </div>
+
+        <div class="page" data-page="answers" data-title="Answers">
+          <div class="group">
+            <label class="cell" id="row-thinking"><span class="label">Think longer before answering</span><input id="set-thinking" type="checkbox" class="switch"></label>
+          </div>
+          <p class="footnote" id="thinking-note">Better answers to hard questions, but slower. Available in Full mode.</p>
+          <div class="group">
+            <label class="cell"><span class="label">Search the web when needed</span><input id="set-websearch" type="checkbox" class="switch"></label>
+          </div>
+          <div class="group">
+            <label class="cell"><span class="label">Let Aeva do things on this computer</span><input id="set-actions" type="checkbox" class="switch"></label>
+          </div>
+          <p class="footnote">Open apps, web pages and files in your home folder, find files by name, set timers and reminders, play or pause music and change the volume. Nothing else: Aeva can't run other commands, delete or change files, or send anything. Each action is shown in the answer. Timers last while Aeva is running.</p>
+          <p class="footnote">For news, prices and other current facts, the AI can look things up. Only the search words go to DuckDuckGo (or Wikipedia), and the top pages are opened to read them. Your chats, files and memories stay on the drive. Each search is shown in the answer, with its sources.</p>
+          <p class="group-title">Your preferences</p>
+          <div class="group">
+            <div class="cell stack"><textarea id="set-prefs" class="field prefs" rows="7" maxlength="2000" spellcheck="true" aria-label="Your preferences"></textarea></div>
+            <button class="cell accent" id="btn-prefs-reset"><span class="label">Reset to default</span></button>
+          </div>
+          <p class="footnote">The AI follows these in every answer. They are saved on the drive without encryption, so keep private facts in the vault.</p>
+        </div>
+
+        <div class="page" data-page="templates" data-title="Templates">
+          <div id="tpl-body"></div>
+        </div>
+
+        <div class="page" data-page="shortcuts" data-title="Keyboard shortcuts">
+          <div class="group">
+            <label class="cell stack"><span class="label">Show or hide the assistant</span><input id="set-toggle" class="field mono" placeholder="CommandOrControl+Shift+Space"></label>
+            <label class="cell stack"><span class="label">Ask about my screen</span><input id="set-screen" class="field mono" placeholder="CommandOrControl+Shift+S"></label>
+            <label class="cell stack"><span class="label">Talk to Aeva (press, speak, it sends when you stop)</span><input id="set-talk" class="field mono" placeholder="Alt+Space"></label>
+          </div>
+          <p class="footnote" id="hotkey-status"></p>
+        </div>
+
+        <div class="page" data-page="appearance" data-title="Appearance">
+          <p class="group-title">Animations</p>
+          <div class="segmented" id="set-motion" role="radiogroup">
+            <button data-value="auto">Automatic</button><button data-value="full">Full</button><button data-value="reduced">Subtle</button><button data-value="off">Off</button>
+          </div>
+          <p class="footnote" id="motion-note"></p>
+          <div class="group">
+            <label class="cell"><span class="label">Window opacity</span><input id="set-opacity" type="range" min="0.6" max="1" step="0.01"></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="sheet-brief" class="sheet" hidden>
+      <div class="nav">
+        <span></span>
+        <h2 class="nav-title">Morning summary</h2>
+        <button class="nav-done" data-close>Done</button>
+      </div>
+      <div class="sheet-body" id="brief-body"></div>
+    </section>
+
+    <section id="sheet-vault" class="sheet" hidden>
+      <div class="nav">
+        <span></span>
+        <h2 class="nav-title">Private vault</h2>
+        <button class="nav-done" data-close>Done</button>
+      </div>
+      <div class="sheet-body" id="vault-body"></div>
+      <div id="vault-viewer" class="viewer" hidden>
+        <div class="nav">
+          <button class="nav-back" id="viewer-close"><svg viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></svg><span>Vault</span></button>
+          <h2 class="nav-title" id="viewer-name"></h2>
+          <div id="viewer-actions"></div>
+        </div>
+        <div class="viewer-body" id="viewer-body"></div>
+      </div>
+    </section>
+  </div>
+
+  <input type="file" id="file-input" hidden multiple
+    accept="image/*,video/*,audio/*,.pdf,.docx,.txt,.md,.csv,.json,.log,.xml,.html,.css,.js,.ts,.py,.java,.c,.cpp,.h,.cs,.go,.rs,.rb,.php,.sh,.yaml,.yml,.ini,.toml,.sql">
+
+  <script src="vendor/marked.umd.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="media.js"></script>
+  <script src="docs.js"></script>
+  <script src="points.js"></script>
+  <script src="memtags.js"></script>
+  <script src="searchtags.js"></script>
+  <script src="dotags.js"></script>
+  <script src="speech.js"></script>
+  <script src="listen.js"></script>
+  <script src="app.js"></script>
+  <script src="vault-ui.js"></script>
+  <script src="templates-ui.js"></script>
+  <script src="voice.js"></script>
+  <script src="mail-ui.js"></script>
+</body>
+</html>

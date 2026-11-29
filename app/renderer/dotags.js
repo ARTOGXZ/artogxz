@@ -1,0 +1,129 @@
+'use strict';
+// The tag the model writes to do something on the computer:
+//   <do action="open_app" name="Safari"/>
+//   <do action="timer" minutes="10" label="Tea"/>
+// parse() lists them, findLookup() finds the first one whose result the model needs
+// before it can go on (find_file), display() turns them into a readable line for the
+// chat, and strip() removes them for speech. What each action does is in app/lib/actions.js.
+(function (root) {
+  const TAG = /<do\b([^>]*?)\/?>(?:\s*<\/do\s*>)?/gi;
+  const PARTIAL_END = /<\/?(d|do)?$/i;           // a tag name still being typed
+  const OPEN_END = /<do\b[^>]*$/i;               // a tag opened but not finished yet
+
+  const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
+    'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete'];
+  const LOOKUPS = ['find_file', 'calendar_list'];
+  // Calendar changes are never carried out straight away: the user confirms each one.
+  const CONFIRM = ['calendar_add', 'calendar_move', 'calendar_delete'];
+
+  function readAttrs(s) {
+    const out = {};
+    String(s || '').replace(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+))/g, (_m, k, a, b, c) => {
+      out[k.toLowerCase()] = (a != null ? a : b != null ? b : c).trim();
+      return '';
+    });
+    return out;
+  }
+
+  function toAction(attrs) {
+    const a = readAttrs(attrs);
+    const action = String(a.action || '').toLowerCase();
+    if (!ACTIONS.includes(action)) return null;
+    delete a.action;
+    return { action, ...a };
+  }
+
+  // Usable actions only (see malformed() for the rest).
+  function parse(text) {
+    const bad = new Set(malformed(text).map((x) => x.index));
+    const out = [];
+    for (const m of String(text || '').matchAll(TAG)) {
+      const a = toAction(m[1]);
+      if (a && !bad.has(m.index)) out.push(a);
+    }
+    return out;
+  }
+
+  // Tags that look like actions but can't be used as written (a misspelt action, a
+  // missing name, a broken attribute). The app asks the model to restate each one in a
+  // fixed JSON format instead of dropping it silently.
+  const REQUIRED = { open_app: ['name'], open_url: ['url'], open_file: ['path'], find_file: ['query'], remind: ['at'], media: ['command'],
+    calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'] };
+  const RAW = /<do\b[^>]*>/gi;
+  function malformed(text) {
+    const out = [];
+    for (const m of String(text || '').matchAll(RAW)) {
+      const raw = m[0];
+      const a = toAction(raw.replace(/^<do\b/i, '').replace(/\/?>$/, ''));
+      const missing = a && (REQUIRED[a.action] || []).some((k) => !a[k]);
+      const emptyTimer = a && a.action === 'timer' && !(Number(a.hours) || Number(a.minutes) || Number(a.seconds));
+      const emptyVolume = a && a.action === 'volume' && a.level == null && a.change == null && a.mute == null;
+      if (!a || missing || emptyTimer || emptyVolume) out.push({ raw, index: m.index });
+    }
+    return out;
+  }
+
+  // The first lookup tag: the app runs it and gives the model the result.
+  function findLookup(text) {
+    for (const m of String(text || '').matchAll(TAG)) {
+      const a = toAction(m[1]);
+      if (a && LOOKUPS.includes(a.action)) return { action: a, index: m.index, end: m.index + m[0].length };
+    }
+    return null;
+  }
+
+  const plural = (n, w) => `${n} ${w}${Number(n) === 1 ? '' : 's'}`;
+
+  // A short description, for the chat and for the results.
+  function describe(a) {
+    switch (a.action) {
+      case 'open_app': return `Open ${a.name || 'an app'}`;
+      case 'open_url': return `Open ${String(a.url || '').replace(/^https?:\/\//, '').slice(0, 60)}`;
+      case 'open_file': return `Open ${String(a.path || '').split(/[\\/]/).pop()}`;
+      case 'find_file': return `Find files named “${a.query || ''}”`;
+      case 'timer': {
+        const parts = [];
+        if (Number(a.hours)) parts.push(plural(Number(a.hours), 'hour'));
+        if (Number(a.minutes)) parts.push(plural(Number(a.minutes), 'minute'));
+        if (Number(a.seconds)) parts.push(plural(Number(a.seconds), 'second'));
+        return `Timer${a.label ? ` “${a.label}”` : ''}: ${parts.join(' ') || '?'}`;
+      }
+      case 'remind': return `Reminder at ${a.at || '?'}${a.text ? `: ${a.text}` : ''}`;
+      case 'cancel_timer': return a.label ? `Cancel the “${a.label}” timer` : 'Cancel timers';
+      case 'media': return { play: 'Play music', pause: 'Pause music', toggle: 'Play or pause music', next: 'Next track', previous: 'Previous track' }[a.command] || 'Music';
+      case 'calendar_list': return `Check the calendar: ${a.from || ''}${a.to && a.to !== a.from ? ` to ${a.to}` : ''}`;
+      case 'calendar_add': return `Add to calendar: “${a.title || ''}”, ${a.start || ''}`;
+      case 'calendar_move': return `Move${a.title ? ` “${a.title}”` : ' an event'} to ${a.start || ''}`;
+      case 'calendar_delete': return `Delete${a.title ? ` “${a.title}”` : ' an event'} from the calendar`;
+      case 'volume': return a.level != null ? `Volume ${a.level}%` : a.mute != null ? (/^(true|1|yes|on)$/i.test(a.mute) ? 'Mute' : 'Unmute') : a.change === 'down' ? 'Volume down' : 'Volume up';
+      default: return a.action;
+    }
+  }
+
+  const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
+    calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅' };
+  const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
+
+  // results: what happened to each action, in order (after the answer is done).
+  function display(text, { streaming = false, results = null } = {}) {
+    let i = 0;
+    let out = String(text || '').replace(TAG, (_m, attrs) => {
+      const r = results ? results[i++] : null; // one result per tag, usable or not
+      const a = toAction(attrs);
+      if (!a && !r) return '';
+      const mark = r ? (r.pending ? ' (confirm below)' : r.ok ? ' ✓' : ' ✗') : '';
+      const label = r && r.label ? r.label : a ? describe(a) : 'An action';
+      return `\n\n*${ICON[(r && r.action) || (a && a.action)] || '⚙️'} ${esc(label)}${mark}*\n\n`;
+    });
+    if (streaming) out = out.replace(OPEN_END, '').replace(PARTIAL_END, '');
+    return out;
+  }
+
+  function strip(text) {
+    return String(text || '').replace(TAG, ' ').replace(OPEN_END, '').replace(PARTIAL_END, '');
+  }
+
+  const api = { parse, malformed, findLookup, display, strip, describe, readAttrs, toAction, ACTIONS, LOOKUPS, CONFIRM, REQUIRED };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.PaiDoTags = api;
+})(typeof self !== 'undefined' ? self : this);

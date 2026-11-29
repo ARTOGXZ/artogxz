@@ -1,0 +1,54 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { buildMessages, keepFrom } = require('../app/lib/prompt');
+
+test('a long chat keeps the same start between questions, so the engine can reuse its work', () => {
+  const history = [];
+  let lastFirst = null;
+  let changes = 0;
+  let asked = 0;
+  for (let turn = 0; turn < 60; turn++) {
+    history.push({ role: 'user', parts: [{ type: 'text', text: `question ${turn} ${'q'.repeat(300)}` }] });
+    const msgs = buildMessages({ system: 'sys', history, contextTokens: 4096, maxAnswerTokens: 600, liveNote: 'note' });
+    const first = msgs[1].content;
+    assert.strictEqual(msgs[1].role, 'user');
+    if (lastFirst !== null && first !== lastFirst) changes++;
+    lastFirst = first;
+    asked++;
+    history.push({ role: 'assistant', parts: [{ type: 'text', text: `answer ${turn} ${'a'.repeat(900)}` }] });
+  }
+  // Here the chat fills up after about 8 questions. Before, the start then changed on
+  // every question (51 times); now old messages go a third of the room at a time.
+  assert.ok(changes <= 20, `start changed ${changes} times in ${asked} questions`);
+});
+
+test('what is sent always fits, and the newest question is always included', () => {
+  const costs = [500, 500, 500, 500, 500, 500, 500];
+  const start = keepFrom(costs, 1800);
+  assert.ok(costs.slice(start).reduce((a, b) => a + b, 0) <= 1800);
+  assert.strictEqual(keepFrom([100, 200], 1000), 0);
+  assert.strictEqual(keepFrom([100, 5000], 1000), 1);
+  const big = buildMessages({ system: 's', history: [{ role: 'user', parts: [{ type: 'text', text: 'x'.repeat(40000) }] }], contextTokens: 4096, maxAnswerTokens: 600 });
+  assert.strictEqual(big.length, 2);
+});
+
+test('the engine does not keep old chats in RAM (it made new chats slow after a long one)', () => {
+  const { serverArgs } = require('../app/lib/engine');
+  const args = serverArgs({ modelPath: 'm.gguf', mmprojPath: 'p.gguf', contextTokens: 16384, port: 1234 });
+  const val = (name) => args[args.indexOf(name) + 1];
+  assert.strictEqual(val('--cache-ram'), '0');
+  assert.strictEqual(val('--ctx-checkpoints'), '4');
+  assert.strictEqual(val('-np'), '1');
+  assert.strictEqual(val('--mmproj'), 'p.gguf');
+  assert.ok(!serverArgs({ modelPath: 'm', contextTokens: 2048, port: 1 }).includes('--mmproj'));
+});
+
+test('the note search engine runs as an embedding server, one batch per text', () => {
+  const { serverArgs } = require('../app/lib/engine');
+  const args = serverArgs({ modelPath: 'e.gguf', contextTokens: 2048, port: 1, embedding: true });
+  assert.ok(args.includes('--embedding'));
+  assert.strictEqual(args[args.indexOf('-ub') + 1], '2048');
+  assert.ok(!args.includes('--jinja'));
+  assert.ok(serverArgs({ modelPath: 'm', contextTokens: 2048, port: 1 }).includes('--jinja'));
+});

@@ -1,0 +1,205 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { RemoteServer, lanAddresses, allowedHost, cleanHistory, deviceName } = require('../app/lib/remote');
+
+const STATIC = path.join(__dirname, '..', 'app', 'renderer');
+
+async function setup(handlers = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-remote-'));
+  const chats = [];
+  const srv = new RemoteServer({
+    dataDir: dir,
+    staticDir: STATIC,
+    handlers: {
+      state: () => ({ phase: 'ready', model: 'Gemma' }),
+      chat: async ({ history, reply, signal }) => {
+        chats.push(history);
+        reply({ type: 'delta', content: 'Hello ' });
+        if (handlers.slow) await new Promise((r) => { const t = setTimeout(r, 5000); signal.addEventListener('abort', () => { clearTimeout(t); handlers.aborted = true; r(); }); });
+        reply({ type: 'delta', content: 'there.' });
+        reply({ type: 'done', tokensPerSecond: 10 });
+      },
+      tts: async () => ({ wav: Buffer.from('RIFFxxxxWAVE') }),
+    },
+  });
+  const port = await srv.start(0);
+  const base = `http://127.0.0.1:${port}`;
+  return { srv, dir, chats, base };
+}
+
+const post = (base, p, body, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+
+async function paired(base, srv) {
+  const code = srv.currentCode().value;
+  const res = await post(base, '/api/pair', { code: `${code.slice(0, 4)}-${code.slice(4).toLowerCase()}` }, { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' });
+  assert.strictEqual(res.status, 200);
+  const cookie = res.headers.get('set-cookie');
+  assert.match(cookie, /aeva_device=[\w-]{40,}; Path=\/; HttpOnly; SameSite=Strict/);
+  return cookie.split(';')[0];
+}
+
+test('pairing: a code pairs one device; the cookie unlocks the API; only a hash is stored', async () => {
+  const { srv, dir, base } = await setup();
+  try {
+    assert.strictEqual((await fetch(`${base}/api/state`)).status, 401);
+    const code = srv.currentCode().value;
+    const cookie = await paired(base, srv);
+    assert.notStrictEqual(srv.currentCode().value, code); // used codes are replaced
+    const state = await (await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).json();
+    assert.deepStrictEqual(state, { phase: 'ready', model: 'Gemma', device: 'iPhone' });
+    const saved = fs.readFileSync(path.join(dir, 'remote-devices.json'), 'utf8');
+    assert.doesNotMatch(saved, new RegExp(cookie.split('=')[1]));
+    assert.strictEqual(srv.info().devices[0].name, 'iPhone');
+    // Removing the device on the computer locks it out.
+    srv.removeDevice(srv.info().devices[0].id);
+    assert.strictEqual((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 401);
+  } finally { await srv.stop(); }
+});
+
+test('pairing: 5 wrong codes replace the code', async () => {
+  const { srv, base } = await setup();
+  try {
+    const code = srv.currentCode().value;
+    for (let i = 0; i < 5; i++) assert.strictEqual((await post(base, '/api/pair', { code: 'WRONG123' })).status, 401);
+    const res = await post(base, '/api/pair', { code });
+    assert.strictEqual(res.status, 401);
+    assert.notStrictEqual(srv.currentCode().value, code);
+  } finally { await srv.stop(); }
+});
+
+test('refuses other host names and requests from other sites', async () => {
+  const { srv, base } = await setup();
+  try {
+    const cookie = await paired(base, srv);
+    const http = require('http');
+    const status = await new Promise((resolve) => {
+      http.get({ host: '127.0.0.1', port: srv.port, path: '/api/state', headers: { Host: 'evil.example.com', Cookie: cookie } }, (r) => { r.resume(); resolve(r.statusCode); });
+    });
+    assert.strictEqual(status, 421);
+    const cross = await post(base, '/api/chat', { history: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }, { Cookie: cookie, Origin: 'http://evil.example.com' });
+    assert.strictEqual(cross.status, 403);
+    assert.ok(['192.168.1.5:8765', 'localhost', 'mac-mini.local:8765', '[fe80::1]:8765'].every(allowedHost));
+    assert.ok(!['example.com', 'attacker.net:8765', ''].some(allowedHost));
+  } finally { await srv.stop(); }
+});
+
+test('chat streams events; closing the connection stops the answer', async () => {
+  const h = { slow: false };
+  const { srv, base, chats } = await setup(h);
+  try {
+    const cookie = await paired(base, srv);
+    const res = await post(base, '/api/chat', { history: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }, { type: 'image', url: 'data:image/jpeg;base64,AAAA' }, { type: 'audio', data: 'x' }] }] }, { Cookie: cookie, Origin: base });
+    assert.match(res.headers.get('content-type'), /text\/event-stream/);
+    const text = await res.text();
+    const events = text.split('\n\n').filter((b) => b.startsWith('data:')).map((b) => JSON.parse(b.slice(5)));
+    assert.deepStrictEqual(events.map((e) => e.type), ['delta', 'delta', 'done']);
+    assert.deepStrictEqual(chats[0][0].parts.map((p) => p.type), ['text', 'image']); // audio is not accepted from phones
+
+    h.slow = true;
+    const controller = new AbortController();
+    const r2 = await post(base, '/api/chat', { history: [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }, { Cookie: cookie });
+    const reader = r2.body.getReader();
+    await reader.read();
+    await reader.cancel();
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.strictEqual(h.aborted, true);
+  } finally { await srv.stop(); }
+});
+
+test('voice, unpairing, static files and the page itself', async () => {
+  const { srv, base } = await setup();
+  try {
+    const cookie = await paired(base, srv);
+    const wav = await post(base, '/api/tts', { text: 'Hello.' }, { Cookie: cookie });
+    assert.strictEqual(wav.headers.get('content-type'), 'audio/wav');
+    const page = await fetch(`${base}/pair`);
+    assert.match(page.headers.get('content-security-policy'), /default-src 'self'/);
+    assert.match(await page.text(), /<title>Aeva<\/title>/);
+    assert.strictEqual((await fetch(`${base}/static/remote.js`)).status, 200);
+    assert.strictEqual((await fetch(`${base}/static/../main.js`)).status, 404);
+    assert.strictEqual((await fetch(`${base}/main.js`)).status, 404);
+    const out = await post(base, '/api/unpair', {}, { Cookie: cookie });
+    assert.match(out.headers.get('set-cookie'), /Max-Age=0/);
+    assert.strictEqual((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 401);
+  } finally { await srv.stop(); }
+});
+
+test('history checks, device names and network addresses', () => {
+  assert.throws(() => cleanHistory([]), /Bad conversation/);
+  assert.throws(() => cleanHistory([{ role: 'system', parts: [] }]), /Bad message/);
+  assert.throws(() => cleanHistory([{ role: 'assistant', parts: [{ type: 'text', text: 'x' }] }]), /last message/);
+  const h = cleanHistory([{ role: 'user', parts: [{ type: 'image', url: 'data:image/svg+xml;base64,AAAA' }, { type: 'text', text: 'hi' }] }]);
+  assert.deepStrictEqual(h[0].parts, [{ type: 'text', text: 'hi' }]); // SVG is not accepted
+  assert.strictEqual(deviceName('Mozilla/5.0 (iPad; CPU OS 18_0)'), 'iPad');
+  assert.strictEqual(deviceName('Mozilla/5.0 (Linux; Android 15; Pixel 9) Mobile'), 'Android phone');
+  const addrs = lanAddresses({
+    lo0: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    utun3: [{ address: '10.8.0.2', family: 'IPv4', internal: false }],
+    en0: [{ address: '192.168.1.20', family: 'IPv4', internal: false }, { address: 'fe80::1', family: 'IPv6', internal: false }],
+    en5: [{ address: '169.254.3.3', family: 'IPv4', internal: false }],
+  });
+  assert.deepStrictEqual(addrs.map((a) => a.address), ['192.168.1.20', '10.8.0.2']);
+});
+
+test('Tailscale: this computer\'s tailnet name is accepted, other ts.net names are not', async () => {
+  assert.ok(allowedHost('mac-mini.tail1234.ts.net', 'mac-mini.tail1234.ts.net'));
+  assert.ok(!allowedHost('mac-mini.tail1234.ts.net'));
+  assert.ok(!allowedHost('other.tail9999.ts.net', 'mac-mini.tail1234.ts.net'));
+  const { srv, base } = await setup();
+  try {
+    const cookie = await paired(base, srv);
+    // fetch() ignores a Host header, so use http directly.
+    const asHost = (h) => new Promise((resolve, reject) => {
+      require('http').get(`${base}/api/state`, { headers: { Cookie: cookie, Host: h } }, (r) => { r.resume(); resolve({ status: r.statusCode }); }).on('error', reject);
+    });
+    assert.strictEqual((await asHost('mac-mini.tail1234.ts.net')).status, 421);
+    srv.tailnet = { name: 'mac-mini.tail1234.ts.net', url: 'https://mac-mini.tail1234.ts.net' };
+    assert.strictEqual((await asHost('mac-mini.tail1234.ts.net')).status, 200);
+    assert.strictEqual((await asHost('evil.tail9999.ts.net')).status, 421);
+    // Through Tailscale Serve the origin is the https address, the host may be local.
+    const viaServe = await post(base, '/api/tts', { text: 'hi' }, { Cookie: cookie, Origin: 'https://mac-mini.tail1234.ts.net' });
+    assert.strictEqual(viaServe.status, 200);
+    const other = await post(base, '/api/tts', { text: 'hi' }, { Cookie: cookie, Origin: 'https://evil.tail9999.ts.net' });
+    assert.strictEqual(other.status, 403);
+    // The pairing QR uses the address that works everywhere.
+    const info = srv.info({ withCode: true });
+    assert.strictEqual(info.anywhere, 'https://mac-mini.tail1234.ts.net');
+    assert.match(info.pairUrl, /^https:\/\/mac-mini\.tail1234\.ts\.net\/pair#[A-Z2-9]{8}$/);
+  } finally { await srv.stop(); }
+});
+
+test('morning summary and spoken questions for paired phones only', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-remote-'));
+  let heard = null;
+  const srv = new RemoteServer({
+    dataDir: dir, staticDir: STATIC,
+    handlers: {
+      state: () => ({ phase: 'ready' }),
+      chat: async () => {},
+      brief: async () => ({ important: [{ subject: 'Contract' }] }),
+      transcribe: async (samples) => { heard = samples; return { text: 'what is on today' }; },
+    },
+  });
+  const base = `http://127.0.0.1:${await srv.start(0)}`;
+  try {
+    assert.strictEqual((await fetch(`${base}/api/brief`)).status, 401);
+    const cookie = await paired(base, srv);
+    const b = await (await fetch(`${base}/api/brief`, { headers: { Cookie: cookie } })).json();
+    assert.strictEqual(b.brief.important[0].subject, 'Contract');
+    const pcm = Buffer.alloc(16000 * 2); // 1 s
+    pcm.writeInt16LE(16384, 0);
+    const t = await (await post(base, '/api/transcribe', { pcm: pcm.toString('base64') }, { Cookie: cookie })).json();
+    assert.strictEqual(t.text, 'what is on today');
+    assert.strictEqual(heard.length, 16000);
+    assert.strictEqual(heard[0], 0.5);
+    const short = await post(base, '/api/transcribe', { pcm: Buffer.alloc(100).toString('base64') }, { Cookie: cookie });
+    assert.strictEqual(short.status, 400);
+    const long = await post(base, '/api/transcribe', { pcm: Buffer.alloc(16000 * 2 * 32).toString('base64') }, { Cookie: cookie });
+    assert.ok([400, 413].includes(long.status));
+  } finally { await srv.stop(); }
+});

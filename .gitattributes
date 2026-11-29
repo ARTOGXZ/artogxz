@@ -1,0 +1,10 @@
+*.bat text eol=crlf
+*.sh text eol=lf
+*.command text eol=lf
+*.png binary
+*.exe binary
+*.ico binary
+*.icns binary
+*.onnx binary
+*.wav binary
+app/bin/** binary

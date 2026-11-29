@@ -1,0 +1,237 @@
+'use strict';
+// Runs llama-server from the drive and talks to it over localhost.
+
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { spawn } = require('child_process');
+const { EventEmitter } = require('events');
+const { engineBinary } = require('./paths');
+const { engineEnv } = require('./hardware');
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// llama-server's command line. Two of its memory defaults are turned down:
+// --cache-ram: by default it keeps up to 8 GB of earlier prompts in RAM (for example the
+//   whole previous chat when a new one starts). On a Mac that RAM is shared with the model,
+//   so a long chat followed by a new one could push the computer into swapping, and every
+//   answer after that was slow. Aeva has one chat at a time, so this cache is off; the
+//   current chat is still reused from the engine's own memory.
+// --ctx-checkpoints: snapshots that let models with sliding-window attention (Gemma)
+//   reuse the start of a chat. The default keeps up to 32 per chat; a few are enough here.
+// embedding: a server that only turns text into vectors (/v1/embeddings); the whole
+// text is one batch, which models that read in both directions need.
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false }) {
+  const args = ['-m', modelPath, '--host', '127.0.0.1', '--port', String(port),
+    '-c', String(contextTokens), '-np', '1', '--no-webui', '--alias', 'local',
+    '--cache-ram', '0', '--ctx-checkpoints', '4'];
+  if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
+  else args.push('--jinja');
+  if (mmprojPath) args.push('--mmproj', mmprojPath);
+  return args;
+}
+
+class Engine extends EventEmitter {
+  constructor(logDir, logName = 'engine.log') {
+    super();
+    this.logDir = logDir;
+    this.logName = logName;
+    this.proc = null;
+    this.port = null;
+    this.logTail = [];
+    this.inputs = ['text'];
+  }
+
+  get running() {
+    return Boolean(this.proc && this.proc.exitCode === null);
+  }
+
+  // Resolves when the model is loaded; rejects with the engine's last log lines if it fails.
+  async start({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false }) {
+    await this.stop();
+    const port = await freePort();
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding });
+
+    fs.mkdirSync(this.logDir, { recursive: true });
+    const log = fs.createWriteStream(path.join(this.logDir, this.logName));
+    log.write(`$ ${engineBinary(engineDir)} ${args.join(' ')}\n`);
+    this.logTail = [];
+    const proc = spawn(engineBinary(engineDir), args, {
+      cwd: engineDir, env: engineEnv(engineDir), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    this.proc = proc;
+    this.port = port;
+    const onData = (buf) => {
+      log.write(buf);
+      for (const line of String(buf).split(/\r?\n/)) if (line.trim()) this.logTail.push(line);
+      if (this.logTail.length > 40) this.logTail.splice(0, this.logTail.length - 40);
+    };
+    proc.stdout.on('data', onData);
+    proc.stderr.on('data', onData);
+    let exited = null;
+    proc.on('error', (err) => { exited = err.message; });
+    proc.on('exit', (code, signal) => {
+      exited = exited || `engine exited (code ${code}${signal ? `, ${signal}` : ''})`;
+      log.end();
+      if (this.proc === proc) {
+        this.proc = null;
+        this.emit('exit', exited);
+      }
+    });
+
+    const started = Date.now();
+    while (true) {
+      if (exited) throw new Error(`${exited}\n${this.logTail.slice(-8).join('\n')}`);
+      if (Date.now() - started > timeoutMs) {
+        await this.stop();
+        throw new Error('The model took too long to load.');
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/health`);
+        if (res.ok) break;
+      } catch { /* not listening yet */ }
+      this.emit('loading', Math.round((Date.now() - started) / 1000));
+      await sleep(500);
+    }
+    this.inputs = await this.readInputs();
+    return { port, inputs: this.inputs };
+  }
+
+  async readInputs() {
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.port}/v1/models`);
+      const body = await res.json();
+      const arch = body.data && body.data[0] && body.data[0].architecture;
+      if (arch && Array.isArray(arch.input_modalities)) return arch.input_modalities;
+    } catch { /* older engine */ }
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.port}/props`);
+      const m = (await res.json()).modalities || {};
+      return ['text', ...(m.vision ? ['image'] : []), ...(m.audio ? ['audio'] : [])];
+    } catch {
+      return ['text'];
+    }
+  }
+
+  // For a text-to-speech model: the voices it offers (GET /props).
+  async voices() {
+    try {
+      const props = await (await fetch(`http://127.0.0.1:${this.port}/props`)).json();
+      return Array.isArray(props.voices) ? props.voices : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // Speech for a piece of text, as WAV bytes (POST /tts).
+  async tts({ text, voice, speed = 1, signal }) {
+    const res = await fetch(`http://127.0.0.1:${this.port}/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: text, voice, speed, response_format: 'wav' }),
+      signal,
+    });
+    if (!res.ok) {
+      let detail = await res.text();
+      try { detail = JSON.parse(detail).error.message; } catch { /* keep text */ }
+      throw new Error(detail || `voice engine error ${res.status}`);
+    }
+    return Buffer.from(await res.arrayBuffer());
+  }
+
+  async stop() {
+    const proc = this.proc;
+    if (!proc) return;
+    this.proc = null;
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch { /* gone */ } resolve(); }, 4000);
+      proc.once('exit', () => { clearTimeout(timer); resolve(); });
+      try { proc.kill(); } catch { clearTimeout(timer); resolve(); }
+    });
+  }
+
+  // Streams an OpenAI-style chat completion; yields {content, reasoning}.
+  // Vectors for texts (an embedding server), in the same order.
+  async embed(texts, signal) {
+    const res = await fetch(`http://127.0.0.1:${this.port}/v1/embeddings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'local', input: texts }),
+      signal,
+    });
+    if (!res.ok) throw new Error(`embedding error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    const body = await res.json();
+    return body.data.sort((a, b) => a.index - b.index).map((d) => d.embedding);
+  }
+
+  // responseFormat: an OpenAI-style response_format; the engine then only writes output
+  // that matches it (a JSON schema is turned into a grammar).
+  async *chat({ messages, maxTokens, thinking, signal, responseFormat = null, temperature = null }) {
+    const res = await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'local',
+        messages,
+        stream: true,
+        max_tokens: maxTokens,
+        cache_prompt: true,
+        chat_template_kwargs: { enable_thinking: Boolean(thinking) },
+        ...(responseFormat ? { response_format: responseFormat } : {}),
+        ...(temperature != null ? { temperature } : {}),
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      let detail = await res.text();
+      try { detail = JSON.parse(detail).error.message; } catch { /* keep text */ }
+      throw new Error(detail || `engine error ${res.status}`);
+    }
+    yield* parseSse(res.body);
+  }
+}
+
+async function* parseSse(body) {
+  const decoder = new TextDecoder();
+  let buf = '';
+  for await (const chunk of body) {
+    buf += decoder.decode(chunk, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:') && !line.startsWith('error:')) continue;
+      const data = line.slice(line.indexOf(':') + 1).trim();
+      if (data === '[DONE]') return;
+      let json;
+      try { json = JSON.parse(data); } catch { continue; }
+      if (json.error || line.startsWith('error:')) throw new Error((json.error && json.error.message) || json.message || data);
+      const choice = json.choices && json.choices[0];
+      if (!choice) continue;
+      const d = choice.delta || {};
+      yield {
+        content: d.content || '',
+        reasoning: d.reasoning_content || '',
+        finish: choice.finish_reason || null,
+        tokensPerSecond: json.timings ? json.timings.predicted_per_second : undefined,
+        // How much the model read before writing (instructions, notes, chat) and how long that took.
+        promptTokens: json.timings ? json.timings.prompt_n : undefined,
+        promptMs: json.timings ? json.timings.prompt_ms : undefined,
+      };
+    }
+  }
+}
+
+module.exports = { Engine, parseSse, freePort, serverArgs };

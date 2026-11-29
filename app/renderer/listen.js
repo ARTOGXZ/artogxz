@@ -1,0 +1,370 @@
+'use strict';
+/* global pai */
+// Hands-free voice: one microphone, used for
+//   - questions: recording until you stop talking (push-to-talk, the mic button, the wake word,
+//     and conversation mode, which listens again after each spoken answer)
+//   - the wake word: sound is passed to the keyword spotter only while there is sound
+//   - interrupting: talking over Aeva while she speaks stops her and records the new question
+// The microphone is open only while one of these needs it.
+(function (root) {
+  const RATE = 16000;
+  const FRAME = 320; // 20 ms
+  const FRAME_MS = 20;
+
+  // The room's background level, learned while nobody is talking. It falls quickly
+  // (a quiet moment) and rises slowly (a fan starting), so speech barely moves it.
+  class Floor {
+    constructor(start = 0.003) { this.value = start; }
+    push(rms) {
+      if (rms < this.value) this.value = this.value * 0.9 + rms * 0.1;
+      else this.value = this.value * 0.998 + Math.min(rms, this.value * 4) * 0.002;
+      this.value = Math.max(0.0005, Math.min(this.value, 0.05));
+      return this.value;
+    }
+  }
+
+  // Finds where a spoken question starts and ends, one 20 ms frame at a time.
+  // push(rms) returns 'start', 'end', 'timeout' (nothing was said) or null.
+  class Vad {
+    constructor({ floor = 0.003, startMs = 120, endMs = 900, noSpeechMs = 8000, maxMs = 30000, minRms = 0.006, ratio = 3, heard = false } = {}) {
+      Object.assign(this, { startMs, endMs, noSpeechMs, maxMs, minRms, ratio, heard });
+      this.floor = new Floor(floor);
+      this.speechMs = 0;
+      this.silenceMs = 0;
+      this.elapsed = 0;
+      this.done = false;
+    }
+
+    threshold() {
+      return Math.max(this.minRms, this.floor.value * this.ratio);
+    }
+
+    push(rms) {
+      if (this.done) return null;
+      this.elapsed += FRAME_MS;
+      const loud = rms > this.threshold();
+      if (loud) {
+        this.speechMs += FRAME_MS;
+        this.silenceMs = 0;
+      } else {
+        this.speechMs = Math.max(0, this.speechMs - FRAME_MS);
+        this.silenceMs += FRAME_MS;
+        if (!this.heard) this.floor.push(rms);
+      }
+      if (!this.heard && this.speechMs >= this.startMs) {
+        this.heard = true;
+        return 'start';
+      }
+      if (this.heard && this.silenceMs >= this.endMs) { this.done = true; return 'end'; }
+      if (!this.heard && this.elapsed >= this.noSpeechMs) { this.done = true; return 'timeout'; }
+      if (this.elapsed >= this.maxMs) { this.done = true; return this.heard ? 'end' : 'timeout'; }
+      return null;
+    }
+  }
+
+  // Notices someone talking over Aeva's voice. The level that leaks back from the
+  // speakers (after echo cancellation) is tracked, so only clearly louder sound counts.
+  class BargeIn {
+    constructor({ minRms = 0.02, overEcho = 3, overFloor = 6, needMs = 300 } = {}) {
+      Object.assign(this, { minRms, overEcho, overFloor, needMs });
+      this.echo = 0;
+      this.ms = 0;
+    }
+
+    reset() { this.echo = 0; this.ms = 0; }
+
+    threshold(floor) {
+      return Math.max(this.minRms, this.echo * this.overEcho, floor * this.overFloor);
+    }
+
+    // true once someone has talked over the voice for needMs.
+    push(rms, floor) {
+      const th = this.threshold(floor);
+      if (rms > th) {
+        this.ms += FRAME_MS;
+      } else {
+        this.ms = Math.max(0, this.ms - 2 * FRAME_MS);
+        this.echo = this.echo * 0.97 + rms * 0.03;
+      }
+      if (this.ms >= this.needMs) { this.ms = 0; return true; }
+      return false;
+    }
+  }
+
+  function rmsOf(frame) {
+    let s = 0;
+    for (let i = 0; i < frame.length; i++) s += frame[i] * frame[i];
+    return Math.sqrt(s / frame.length);
+  }
+
+  // The last few seconds of sound, so a question can include what came just before.
+  class Ring {
+    constructor(seconds = 4) {
+      this.buf = new Float32Array(seconds * RATE);
+      this.total = 0; // samples ever pushed
+    }
+    push(frame) {
+      for (let i = 0; i < frame.length; i++) this.buf[(this.total + i) % this.buf.length] = frame[i];
+      this.total += frame.length;
+    }
+    // Samples from absolute position `from` up to now (clipped to what is kept).
+    since(from) {
+      const start = Math.max(from, this.total - this.buf.length, 0);
+      const out = new Float32Array(this.total - start);
+      for (let i = 0; i < out.length; i++) out[i] = this.buf[(start + i) % this.buf.length];
+      return out;
+    }
+  }
+
+  function concat(chunks) {
+    const n = chunks.reduce((a, c) => a + c.length, 0);
+    const out = new Float32Array(n);
+    let o = 0;
+    for (const c of chunks) { out.set(c, o); o += c.length; }
+    return out;
+  }
+
+  // A short, quiet sound when listening starts or ends.
+  let chimeCtx = null;
+  function chime(kind) {
+    try {
+      chimeCtx = chimeCtx || new AudioContext();
+      const t = chimeCtx.currentTime;
+      const notes = kind === 'start' ? [660, 880] : kind === 'end' ? [700, 520] : kind === 'alarm' ? [880, 660, 880, 660, 880, 660] : [520];
+      notes.forEach((f, i) => {
+        const o = chimeCtx.createOscillator();
+        const g = chimeCtx.createGain();
+        o.type = 'sine';
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0, t + i * 0.09);
+        g.gain.linearRampToValueAtTime(kind === 'alarm' ? 0.15 : 0.06, t + i * 0.09 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.09 + 0.12);
+        o.connect(g).connect(chimeCtx.destination);
+        o.start(t + i * 0.09);
+        o.stop(t + i * 0.09 + 0.14);
+      });
+    } catch { /* no sound output */ }
+  }
+
+  class Listener {
+    // hooks: onQuestion(samples, info), onState(state), onBargeIn(), onNoSpeech(info), onError(err),
+    //        wantWake(), bargeIn(), isSpeaking(), wakeAudio(samples, at), wakeReset()
+    constructor(hooks) {
+      this.h = hooks;
+      this.ring = new Ring(4);
+      this.floor = new Floor();
+      this.barge = new BargeIn();
+      this.capture = null; // { vad, chunks, info }
+      this.open = false;
+      this.opening = null;
+      this.feeding = false;
+      this.quiet = 0;
+      this.wakeBuf = [];
+      this.wakeAt = 0;
+      this.closeTimer = null;
+      this.state = 'off';
+      this.bgFailedAt = 0;   // when opening the microphone in the background last failed
+      this.wakeWarned = false;
+    }
+
+    get listening() { return Boolean(this.capture); }
+
+    setState(s) {
+      if (s === this.state) return;
+      this.state = s;
+      if (this.h.onState) this.h.onState(s);
+    }
+
+    // Opens or closes the microphone to match what is needed now. Background uses (the wake
+    // word, interrupting) don't retry for a minute after the microphone failed to open, and
+    // only the wake word reports it (once): a computer without a microphone is normal.
+    async refresh() {
+      const background = !this.capture;
+      const need = Boolean(this.capture || this.h.wantWake() || (this.h.isSpeaking() && this.h.bargeIn()));
+      if (need && background && Date.now() - this.bgFailedAt < 60000) return;
+      if (need) {
+        clearTimeout(this.closeTimer);
+        this.closeTimer = null;
+        if (!this.open) {
+          try {
+            await this.openMic();
+          } catch (err) {
+            if (!background) throw err;
+            this.bgFailedAt = Date.now();
+            if (this.h.wantWake() && !this.wakeWarned && this.h.onError) { this.wakeWarned = true; this.h.onError(err); }
+            return;
+          }
+        }
+      } else if (this.open && !this.closeTimer) {
+        // Wait a moment: the voice often pauses between sentences.
+        this.closeTimer = setTimeout(() => { this.closeTimer = null; if (!this.capture && !this.h.wantWake() && !(this.h.isSpeaking() && this.h.bargeIn())) this.closeMic(); }, 2500);
+      }
+      if (!this.capture) this.setState(this.open ? (this.h.wantWake() ? 'standby' : 'open') : 'off');
+    }
+
+    async openMic() {
+      if (this.opening) return this.opening;
+      this.opening = (async () => {
+        try {
+          await pai.askMic();
+          this.stream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+          });
+          this.ctx = new AudioContext();
+          await this.ctx.audioWorklet.addModule('mic-worklet.js');
+          const src = this.ctx.createMediaStreamSource(this.stream);
+          this.node = new AudioWorkletNode(this.ctx, 'mic-tap');
+          const mute = this.ctx.createGain();
+          mute.gain.value = 0;
+          src.connect(this.node).connect(mute).connect(this.ctx.destination);
+          this.node.port.onmessage = (e) => this.onFrame(e.data);
+          this.open = true;
+        } catch (err) {
+          this.closeMic();
+          throw err;
+        } finally {
+          this.opening = null;
+        }
+      })();
+      return this.opening;
+    }
+
+    closeMic() {
+      if (this.node) this.node.port.onmessage = null;
+      if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+      if (this.ctx) this.ctx.close().catch(() => {});
+      this.stream = null;
+      this.ctx = null;
+      this.node = null;
+      this.open = false;
+      if (this.feeding) { this.feeding = false; this.h.wakeReset(); }
+      if (!this.capture) this.setState('off');
+    }
+
+    // Starts recording a question.
+    // preRollMs: sound from just before (the start of a word); from: an absolute sample
+    // position to start at instead (the wake word); heard: speech is already under way.
+    async listen({ preRollMs = 300, from = null, heard = false, endMs = 900, noSpeechMs = 8000, maxMs = 30000, source = 'button', chimeOn = true } = {}) {
+      if (this.capture) return;
+      const info = { source };
+      this.capture = { vad: null, chunks: [], info, pending: true };
+      this.setState('listening');
+      try {
+        await this.refresh();
+      } catch (err) {
+        this.capture = null;
+        this.setState('off');
+        if (this.h.onError) this.h.onError(err);
+        return;
+      }
+      this.bgFailedAt = 0; // it works now
+      if (!this.capture) return; // cancelled while the microphone opened
+      const start = from != null ? from : this.ring.total - Math.round((preRollMs / 1000) * RATE);
+      this.capture.chunks.push(this.ring.since(start));
+      this.capture.vad = new Vad({ floor: this.floor.value, endMs, noSpeechMs, maxMs, heard });
+      this.capture.pending = false;
+      if (this.feeding) { this.feeding = false; this.h.wakeReset(); }
+      if (chimeOn) chime('start');
+    }
+
+    // Ends the recording now and hands over what was said (push-to-talk pressed again).
+    finish() {
+      const c = this.capture;
+      if (!c) return;
+      this.capture = null;
+      this.deliver(c, c.vad && c.vad.heard ? 'end' : 'manual');
+    }
+
+    cancel() {
+      if (!this.capture) return;
+      this.capture = null;
+      chime('end');
+      this.refresh();
+    }
+
+    deliver(c, how) {
+      const samples = concat(c.chunks);
+      const seconds = samples.length / RATE;
+      const heard = Boolean(c.vad && c.vad.heard);
+      this.refresh();
+      if (how === 'timeout' || (!heard && how !== 'manual') || seconds < 0.4) {
+        chime('end');
+        if (this.h.onNoSpeech) this.h.onNoSpeech(c.info);
+        return;
+      }
+      this.h.onQuestion(samples, { ...c.info, seconds });
+    }
+
+    // The keyword spotter heard the name. at: where it started, in this page's sample count.
+    wake(m) {
+      if (this.capture) return false;
+      const from = Math.max(0, (m.at || this.ring.total) - Math.round(0.3 * RATE));
+      this.listen({ from, heard: true, endMs: 1300, noSpeechMs: 6000, source: 'wake' });
+      return true;
+    }
+
+    onFrame(frame) {
+      this.ring.push(frame);
+      const rms = rmsOf(frame);
+      const speaking = this.h.isSpeaking();
+      const c = this.capture;
+      if (!c) this.floor.push(rms);
+
+      // Talking over Aeva.
+      if (!c && speaking && this.h.bargeIn()) {
+        if (this.barge.push(rms, this.floor.value)) {
+          this.barge.reset();
+          if (this.h.onBargeIn) this.h.onBargeIn();
+          this.listen({ preRollMs: 500, heard: true, endMs: 900, source: 'interrupt', chimeOn: false });
+          return;
+        }
+      } else {
+        this.barge.reset();
+      }
+
+      // The wake word: only while there is sound, not while recording or speaking.
+      if (!c && !speaking && this.h.wantWake()) {
+        const loud = rms > Math.max(0.004, this.floor.value * 2.5);
+        if (loud && !this.feeding) {
+          this.feeding = true;
+          this.quiet = 0;
+          const pre = this.ring.since(this.ring.total - Math.round(0.6 * RATE));
+          this.wakeAt = this.ring.total - pre.length;
+          this.wakeBuf = [pre];
+        } else if (this.feeding) {
+          this.wakeBuf.push(frame);
+          this.quiet = loud ? 0 : this.quiet + 1;
+        }
+        if (this.feeding) {
+          const n = this.wakeBuf.reduce((a, b) => a + b.length, 0);
+          if (n >= 1600 || this.quiet > 75) {
+            this.h.wakeAudio(concat(this.wakeBuf), this.wakeAt);
+            this.wakeAt += n;
+            this.wakeBuf = [];
+          }
+          if (this.quiet > 75) { // 1.5 s of quiet: start fresh next time
+            this.feeding = false;
+            this.h.wakeReset();
+          }
+        }
+      } else if (this.feeding) {
+        this.feeding = false;
+        this.wakeBuf = [];
+        this.h.wakeReset();
+      }
+
+      if (c && !c.pending) {
+        c.chunks.push(frame);
+        const ev = c.vad.push(rms);
+        if (ev === 'end' || ev === 'timeout') {
+          this.capture = null;
+          this.deliver(c, ev);
+        }
+      }
+    }
+  }
+
+  const api = { Floor, Vad, BargeIn, Ring, rmsOf, concat, chime, Listener, RATE, FRAME };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.PaiListen = api;
+})(typeof self !== 'undefined' ? self : this);

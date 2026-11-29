@@ -1,0 +1,1604 @@
+'use strict';
+/* global pai, calendarCards, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+   openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+};
+const ICONS = {
+  speaker: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  screen: '<path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="2.6"/>',
+  cursor: '<path d="M5 3.5l13 7-5.6 1.5L10 18z"/><path d="M13 13l5 5"/>',
+  bookmark: '<path d="M7 3.5h10v17l-5-3.5-5 3.5z"/>',
+  mic: '<rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
+  doc: '<path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h6"/>',
+  pen: '<path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8.5 18.5l-4 1 1-4z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+  warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+  lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  heat: '<path d="M10 4.5a2 2 0 0 1 4 0v9.2a4 4 0 1 1-4 0z"/><path d="M12 10v6"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  sunrise: '<path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/>',
+};
+const svg = (name) => `<svg viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
+
+let app = { phase: 'starting', features: {} };
+let settings = {};
+let history = [];          // [{role, parts, display}]
+let pending = [];          // attachments waiting to be sent
+let current = null;        // the answer being written
+const pointsByLink = new WeakMap(); // message element -> {points, screen}
+const memoryByLink = new WeakMap(); // message element -> results of memory actions
+
+const messagesEl = $('#messages');
+const input = $('#input');
+const isMac = navigator.platform.toLowerCase().includes('mac');
+const prettyKey = (a) => (a || '').replace('CommandOrControl', isMac ? '⌘' : 'Ctrl').replace('Shift', isMac ? '⇧' : 'Shift')
+  .replace('Alt', isMac ? '⌥' : 'Alt').replace(/\+/g, isMac ? '' : '+');
+const cleanErr = (m) => String(m || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+// ---------- motion: richer on capable devices ----------
+// Automatic: Full mode gets springs and glow, Standard gets short fades, Basic gets none.
+// The computer's "reduce motion" setting always wins unless the user picked a level.
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+function motionLevel() {
+  const pick = settings.motion || 'auto';
+  if (pick !== 'auto') return pick;
+  if (reduceMotion.matches) return 'off';
+  const tier = app.plan && app.plan.tierId;
+  if (tier === 'full') return 'full';
+  if (tier === 'basic') return 'off';
+  return 'reduced';
+}
+function applyMotion() {
+  const level = motionLevel();
+  document.body.classList.remove('motion-full', 'motion-reduced', 'motion-off');
+  document.body.classList.add(`motion-${level}`);
+}
+reduceMotion.addEventListener('change', applyMotion);
+const animated = () => !document.body.classList.contains('motion-off');
+
+// ---------- markdown and links ----------
+marked.setOptions({ gfm: true, breaks: true });
+const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text || ''));
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href]');
+  if (!a) return;
+  e.preventDefault();
+  const href = a.getAttribute('href') || '';
+  if (href.startsWith('#point-')) {
+    const info = pointsByLink.get(a.closest('.msg'));
+    if (info) showPointsOnScreen(info.screen, info.points);
+    return;
+  }
+  if (href.startsWith('#mem-')) {
+    const results = memoryByLink.get(a.closest('.msg')) || [];
+    const r = results[Number(href.slice(5))];
+    if (r && r.ok && r.rel) openVaultItem(r.rel);
+    else openVault();
+    return;
+  }
+  if (/^https?:/i.test(href)) window.open(href);
+});
+
+// The model's answer with its tags turned into clickable markers.
+function answerHtml(text, screen, sources, streaming = false, actions = null) {
+  const acted = PaiDoTags.display(text, { streaming, results: actions });
+  const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming }), sources);
+  const shown = PaiMemTags.display(searched).text;
+  const r = PaiPoints.extract(shown, { imageSize: screen && screen.imageSize, linkable: Boolean(screen) });
+  return { html: renderMarkdown(r.text), points: r.points };
+}
+
+function showPointsOnScreen(screen, points) {
+  if (!screen || !points.length) return;
+  pai.showPoints({ display: screen.display, points });
+}
+
+// ---------- toasts: short, transient messages that keep the chat clean ----------
+function toast(text, kind = 'info', ms) {
+  const t = el('div', `toast ${kind}`);
+  t.innerHTML = `<svg class="t-ico" viewBox="0 0 24 24">${ICONS[{ error: 'warn', warn: 'warn', ok: 'check' }[kind] || 'info']}</svg>`;
+  t.append(el('span', null, text));
+  const host = $('#toasts');
+  while (host.children.length >= 3) host.firstChild.remove();
+  host.append(t);
+  const close = () => {
+    if (!t.isConnected) return;
+    if (!animated()) { t.remove(); return; }
+    t.classList.add('out');
+    setTimeout(() => t.remove(), 210);
+  };
+  t.onclick = close;
+  setTimeout(close, ms || (kind === 'error' ? 8000 : 4500));
+}
+// Older code calls notice(); it shows a toast now.
+const notice = (text, kind) => toast(text, kind || (/could not|couldn't|can't|cannot|failed|wrong|error|isn't available/i.test(text) ? 'error' : 'info'));
+
+// ---------- app state ----------
+function applyState(s) {
+  const before = app;
+  app = s;
+  if (typeof briefState === 'function') briefState();
+  // Tailscale from the drive changed (signing in, ready): redraw its settings if open.
+  if (JSON.stringify(before.tailnet || null) !== JSON.stringify(s.tailnet || null) && !$('#sheet-settings').hidden
+    && navStack[navStack.length - 1] === 'remote') renderRemoteSetting();
+  if (before.vault && s.vault && before.vault.unlocked !== s.vault.unlocked) {
+    if (s.vault.unlocked) onVaultUnlocked();
+    else onVaultLocked(s.vault.lockedBecause);
+  }
+  applyMotion();
+  if (s.notice && s.notice.id !== (before.notice && before.notice.id)) toast(s.notice.text, s.notice.kind, 7000);
+  const body = document.body;
+  body.classList.remove('phase-starting', 'phase-detecting', 'phase-loading', 'phase-ready', 'phase-error', 'phase-cooling');
+  body.classList.add(`phase-${s.phase}`);
+  body.classList.remove('thermal-warm', 'thermal-hot', 'thermal-critical');
+  if (s.thermal && ['warm', 'hot', 'critical'].includes(s.thermal.level)) body.classList.add(`thermal-${s.thermal.level}`);
+
+  const p = s.plan;
+  $('#mode-line').textContent = s.phase === 'ready' && p ? `${p.tier.label} mode · ${p.model.name}` : s.message;
+  $('#orb').setAttribute('aria-label', s.phase === 'ready' && p ? `Aeva, ${p.tier.label} mode. Click to open.` : `Aeva: ${s.message}`);
+  $('#orb').title = $('#orb').getAttribute('aria-label');
+
+  // Loading and error screen
+  $('#loading-text').textContent = s.phase === 'error' ? s.message : s.phase === 'loading' && p ? `Loading ${p.model.name}` : s.message;
+  const sub = [];
+  if (s.phase === 'cooling' && s.thermal) sub.push(s.thermal.note);
+  if (s.phase === 'loading' && p) {
+    if (s.hw) sub.push(`${p.tier.label} mode on this ${s.hw.identity.name}`);
+    sub.push(`${p.model.sizeGB} GB from the drive · ${s.loadSeconds || 0} s`);
+  }
+  $('#loading-sub').textContent = sub.join('\n');
+  $('#loading-bar').hidden = s.phase !== 'loading';
+  const err = s.phase === 'error';
+  $('#error-text').hidden = !err;
+  $('#error-actions').hidden = !err;
+  $('#error-text').textContent = s.error || '';
+
+  const f = s.features || {};
+  const ready = s.phase === 'ready';
+  setTool('#btn-screen', ready && f.screen, 'Ask about my screen (it can point things out)', 'Screen questions need Standard or Full mode');
+  setTool('#btn-attach', ready && (f.vision || f.files || f.voice), 'Attach a file: image, video, audio, text or code', 'Attachments need Standard or Full mode');
+  $('#composer').classList.toggle('voice', Boolean(ready && f.voice));
+  updateVaultButton();
+  updateSpeakButton();
+  renderLive();
+  updateSend();
+  // Background updates (clock, temperature, weather) arrive often: only re-draw what changed.
+  const welcomeKey = JSON.stringify([s.phase, s.features, s.vault && [s.vault.exists, s.vault.unlocked], s.live && s.live.internet,
+    s.hotkeys && s.hotkeys.toggle, settings.memoryEnabled, s.hw && s.hw.identity && s.hw.identity.name,
+    s.accounts, s.brief && [s.brief.running, s.brief.progress, s.brief.at]]);
+  if (!history.length && !current && welcomeKey !== lastWelcomeKey) renderWelcome();
+  lastWelcomeKey = welcomeKey;
+  if (!$('#sheet-settings').hidden) refreshSettings(true);
+  if (typeof renderVault === 'function') renderVault({ passive: true });
+  listener.refresh().catch(() => {}); // the wake word may have started or stopped
+}
+let lastWelcomeKey = '';
+
+function setTool(sel, on, title, offTitle) {
+  const b = $(sel);
+  b.disabled = !on;
+  b.title = on ? title : offTitle;
+}
+
+// The speaker button: whether answers are read aloud.
+function updateSpeakButton() {
+  const on = Boolean(settings.speakAnswers);
+  const b = $('#btn-speak');
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Answers are read aloud. Click to turn the voice off.' : 'Voice is off. Click to have answers read aloud.';
+}
+
+function updateVaultButton() {
+  const v = app.vault || {};
+  const b = $('#btn-vault');
+  b.classList.toggle('open', Boolean(v.unlocked));
+  b.title = !v.exists ? 'Private vault: not set up' : v.unlocked ? 'Private vault: unlocked' : 'Private vault: locked';
+}
+
+// ---------- time, place, weather, heat ----------
+const clock = (tz) => new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date());
+
+function renderLive() {
+  const l = app.live;
+  const line = $('#liveline');
+  if (!l) { line.hidden = true; return; }
+  const segs = [el('span', 'seg', clock(l.timeZone))];
+  const add = (node) => { segs.push(el('span', 'sep', '·'), node); };
+  if (l.location) add(el('span', 'seg', l.location.short));
+  if (l.weather) {
+    const w = el('span', `seg${l.weather.stale ? ' warn' : ''}`, l.weather.short);
+    w.title = [l.weather.now, ...l.weather.days].join('\n') + (l.weather.stale ? '\n(Old: no internet connection)' : '');
+    add(w);
+  }
+  const t = app.thermal;
+  if (t && ['warm', 'hot', 'critical'].includes(t.level)) {
+    const chip = el('button', `heat ${t.level}`);
+    chip.innerHTML = svg('heat');
+    chip.append(el('span', null, t.label));
+    chip.title = `${t.detail || ''}\nClick for details.`;
+    chip.onclick = () => openSettings('device');
+    segs.push(el('span', 'seg', ' '), chip);
+  }
+  line.replaceChildren(...segs);
+  line.hidden = false;
+}
+setInterval(() => { if (app.live) renderLive(); }, 30 * 1000);
+
+// ---------- welcome ----------
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+const calendarOn = () => Boolean(app.accounts && app.accounts.calendar && settings.computerActions !== false);
+
+// The start screen's morning summary card: set up, being made, ready, or coming.
+function briefCard() {
+  const acc = app.accounts || {};
+  const b = app.brief || {};
+  const card = el('div', 'brief-card');
+  const ico = el('span', 'ico');
+  ico.innerHTML = svg('sunrise');
+  const text = el('div', 'txt');
+  let button = null;
+  if (!acc.gmail && !acc.calendar) {
+    text.append(el('strong', null, 'Morning summary'), el('span', null, 'Your important mail, jobs, deliveries and calendar, ready each morning.'));
+    button = el('button', 'btn ghost', 'Set up');
+    button.onclick = () => openSettings('accounts');
+  } else if (b.running) {
+    text.append(el('strong', null, 'Making your morning summary…'), el('span', null, b.progress || ''));
+  } else {
+    const today = new Date().toDateString();
+    const fresh = b.at && new Date(b.at).toDateString() === today;
+    const c = b.counts || {};
+    const parts = [[c.important, 'important'], [c.jobs, 'job', 'jobs'], [c.orders, 'delivery', 'deliveries'], [c.events, 'event', 'events'], [c.careful, 'suspicious']]
+      .filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 || !many ? one : many}`);
+    if (fresh) {
+      text.append(el('strong', null, 'Morning summary'), el('span', null, parts.length ? parts.join(' · ') : 'Nothing new today.'));
+      button = el('button', 'btn ghost', 'Open');
+      button.onclick = () => window.openBrief();
+    } else {
+      text.append(el('strong', null, 'Morning summary'), el('span', null, `Ready at ${settings.briefTime || '07:00'} each day.`));
+      button = el('button', 'btn ghost', 'Make now');
+      button.onclick = async () => { const r = await pai.runBrief(); if (r && r.error) toast(r.error, 'error'); };
+    }
+  }
+  card.append(ico, text);
+  if (button) card.append(button);
+  return card;
+}
+
+const SUGGESTIONS = [
+  { icon: 'sun', color: 'var(--orange)', text: 'What\'s the weather like tomorrow?', when: () => app.live && app.live.internet, run: (t) => ask(t) },
+  { icon: 'calendar', color: 'var(--red)', text: 'What\'s on my calendar today?', when: () => calendarOn(), run: (t) => ask(t) },
+  { icon: 'screen', color: 'var(--accent)', text: 'Explain what\'s on my screen', when: (f) => f.screen, run: (t) => askAboutScreen(t) },
+  { icon: 'bookmark', color: 'var(--green)', text: 'Remember that I like minimal designs', when: () => app.vault && app.vault.unlocked && settings.memoryEnabled, run: (t) => ask(t) },
+  { icon: 'mic', color: 'var(--pink)', text: 'Ask by voice', when: (f) => f.voice, run: () => toggleMic() },
+  { icon: 'doc', color: 'var(--teal)', text: 'Summarise a document', when: (f) => f.files, run: () => { input.value = 'Summarise this document in a few bullet points.'; autoSize(); updateSend(); $('#file-input').click(); } },
+  { icon: 'pen', color: 'var(--gray)', text: 'Write a polite email declining a meeting', when: () => true, run: (t) => ask(t) },
+];
+
+function renderWelcome() {
+  lastWelcomeKey = '';
+  messagesEl.replaceChildren();
+  if (app.phase !== 'ready') return;
+  const f = app.features || {};
+  const w = el('div', 'welcome');
+  const hello = el('div', 'hello');
+  hello.append(el('div', 'mini-orb'));
+  hello.append(el('h3', null, greeting()));
+  const sub = el('div', 'sub', `Running privately on this ${app.hw.identity.name}`);
+  hello.append(sub);
+  w.append(hello);
+
+  const grid = el('div', 'suggestions');
+  for (const s of SUGGESTIONS.filter((x) => x.when(f)).slice(0, 4)) {
+    const b = el('button', 'suggestion');
+    const ico = el('span', 'ico');
+    ico.style.background = s.color;
+    ico.innerHTML = svg(s.icon);
+    b.append(ico, el('span', null, s.text));
+    b.onclick = () => s.run(s.text);
+    grid.append(b);
+  }
+  w.append(grid);
+  w.append(briefCard());
+
+  const v = app.vault || {};
+  if (!v.exists || !v.unlocked) {
+    const row = el('div', 'notice-row');
+    row.append(el('span', null, v.exists ? 'Your private vault is locked. Unlock it to use memories and see your last chat.' : 'Keep memories, notes and private files in an encrypted vault.'));
+    const b = el('button', 'btn ghost', v.exists ? 'Unlock' : 'Set up');
+    b.onclick = () => openVault();
+    row.append(b);
+    w.append(row);
+  }
+  const hk = app.hotkeys && app.hotkeys.toggle;
+  if (hk && hk.ok) {
+    const hint = el('div', 'hint');
+    hint.append('Show or hide anytime with ', el('kbd', null, prettyKey(hk.accel)));
+    w.append(hint);
+  }
+  messagesEl.append(w);
+}
+
+function ask(text) {
+  input.value = text;
+  autoSize();
+  send();
+}
+
+async function askAboutScreen(text) {
+  try {
+    addScreenshot(await pai.captureScreen());
+    input.value = text;
+    autoSize();
+    send();
+  } catch (e) { toast(cleanErr(e.message), 'error'); }
+}
+
+// ---------- messages ----------
+function renderMessage(m, animate = false) {
+  const wrap = el('div', `msg ${m.role}${animate ? ' enter' : ''}`);
+  if (m.role === 'user') {
+    const d = m.display || {};
+    if (d.thumbs && d.thumbs.length) {
+      const t = el('div', 'thumbs');
+      for (const src of d.thumbs) { const img = el('img'); img.src = src; img.alt = ''; t.append(img); }
+      wrap.append(t);
+    }
+    if (d.chips && d.chips.length) {
+      const t = el('div', 'thumbs');
+      for (const c of d.chips) t.append(el('span', 'chip', c));
+      wrap.append(t);
+    }
+    if (d.text) wrap.append(el('div', 'bubble', d.text));
+  } else {
+    const b = el('div', 'bubble');
+    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions);
+    b.innerHTML = r.html;
+    if (r.points.length && m.screen) pointsByLink.set(wrap, { points: r.points, screen: m.screen });
+    if (m.memory) memoryByLink.set(wrap, m.memory);
+    wrap.append(b);
+    addMeta(wrap, m);
+  }
+  messagesEl.append(wrap);
+  return wrap;
+}
+
+// Under each answer: read aloud, speed, and any warning (warnings stay visible).
+function addMeta(wrap, m) {
+  if (m.sources && m.sources.length) {
+    // The web pages the answer used, always visible under it.
+    const list = el('div', 'sources');
+    list.append(el('span', 'src-title', 'Sources'));
+    for (const x of m.sources) {
+      let host = x.url;
+      try { host = new URL(x.url).hostname.replace(/^www\./, ''); } catch { /* keep the address */ }
+      const a = el('a', 'src', `${x.n} ${host}`);
+      a.href = x.url;
+      a.title = `${x.title}\n${x.url}`;
+      list.append(a);
+    }
+    wrap.append(list);
+  }
+  const meta = el('div', 'meta');
+  const text = m.display ? m.display.text : '';
+  if (text) {
+    const b = el('button', 'read-aloud');
+    b.innerHTML = svg('speaker');
+    b.append('Read aloud');
+    b.title = 'Read this answer aloud';
+    b.onclick = () => speaker.speakText(text);
+    meta.append(b);
+  }
+  if (m.waitMs != null) {
+    const w = el('span', null, `Waited ${secondsLabel(m.waitMs)}`);
+    w.title = 'Time from sending the question to the first word of the answer.'
+      + (m.promptTokens ? `\nBefore writing, the model read ${m.promptTokens.toLocaleString()} tokens (instructions, notes and the chat) in ${secondsLabel(m.promptMs)}.` : '');
+    meta.append(w);
+  }
+  if (m.tps) meta.append(el('span', null, `${m.tps.toFixed(1)} tokens/s`));
+  if (m.stopped) meta.append(el('span', null, 'Stopped'));
+  if (m.warn) { meta.append(el('span', 'warn', m.warn)); meta.classList.add('show'); }
+  if (m.meta && !m.tps && !m.warn) meta.append(el('span', null, m.meta)); // chats saved by older versions
+  wrap.append(meta);
+  if (typeof calendarCards === 'function') calendarCards(wrap, m); // calendar changes to confirm (mail-ui.js)
+}
+
+// 0.4 s, 6.2 s, 14 s, 1 min 5 s
+function secondsLabel(ms) {
+  const s = Math.max(0, ms) / 1000;
+  if (s < 10) return `${s.toFixed(1)} s`;
+  if (s < 60) return `${Math.round(s)} s`;
+  const r = Math.round(s);
+  return `${Math.floor(r / 60)} min${r % 60 ? ` ${r % 60} s` : ''}`;
+}
+
+function renderHistory() {
+  messagesEl.replaceChildren();
+  if (!history.length) { renderWelcome(); return; }
+  history.forEach((m) => renderMessage(m));
+  scrollDown(true);
+}
+
+function scrollDown(force) {
+  const near = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
+  if (force || near) messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: animated() && !force ? 'smooth' : 'auto' });
+}
+
+// ---------- attachments ----------
+let nextId = 1;
+function addPending(item) {
+  item.id = nextId++;
+  pending.push(item);
+  renderPending();
+  updateSend();
+  return item;
+}
+function removePending(id) {
+  pending = pending.filter((p) => p.id !== id);
+  renderPending();
+  updateSend();
+}
+function renderPending() {
+  const box = $('#attachments');
+  box.replaceChildren();
+  const chip = typeof templateChip === 'function' ? templateChip() : null;
+  if (chip) box.append(chip);
+  for (const p of pending) {
+    const a = el('div', `att${p.busy ? ' pending' : ''}`);
+    if (p.thumb) { const img = el('img'); img.src = p.thumb; img.alt = ''; a.append(img); }
+    a.append(el('span', 'name', p.busy ? `${p.label} · reading…` : p.label));
+    const x = el('button', null, '×');
+    x.setAttribute('aria-label', `Remove ${p.label}`);
+    x.onclick = () => removePending(p.id);
+    a.append(x);
+    box.append(a);
+  }
+}
+
+function deny(what) {
+  toast(`${what} ${app.phase === 'ready' ? `aren't available in ${app.plan.tier.label} mode on this device.` : 'will be available once the model has loaded.'}`, 'warn');
+}
+
+function addScreenshot(shot) {
+  if (!app.features.screen) return deny('Screen questions');
+  pending = pending.filter((p) => p.kind !== 'screen'); // one at a time, so points refer to it
+  addPending({
+    label: 'Screenshot', thumb: shot.url, kind: 'screen',
+    screen: { display: shot.display, imageSize: shot.imageSize },
+    parts: [{ type: 'text', text: 'Screenshot of my screen:' }, { type: 'image', url: shot.url }],
+  });
+  openPanelAndFocus();
+}
+
+// A file's text: in the question as it is, or (too long for one go) read in parts.
+function addTextFile(name, text, what = '') {
+  const f = app.features;
+  const desc = what ? ` (${what})` : '';
+  if (text.length > f.maxFileChars) {
+    addPending({
+      kind: 'file', label: `📄 ${name} · read in parts`,
+      parts: [{ type: 'text', text: `File "${name}"${desc}, long, read in parts:` }, { type: 'document', name, text: text.slice(0, 1000000) }],
+    });
+  } else {
+    addPending({ kind: 'file', label: `📄 ${name}`, parts: [{ type: 'text', text: `File "${name}"${desc}:\n\`\`\`\n${text}\n\`\`\`` }] });
+  }
+}
+
+async function addFile(file) {
+  const f = app.features;
+  const type = file.type || '';
+  const name = file.name || 'file';
+  if (type.startsWith('image/')) {
+    if (!f.vision) return deny('Images');
+    const item = addPending({ label: name, busy: true });
+    try {
+      const url = await PaiMedia.imageToJpeg(file);
+      Object.assign(item, { busy: false, thumb: url, kind: 'image', parts: [{ type: 'text', text: `Image "${name}":` }, { type: 'image', url }] });
+    } catch (e) { removePending(item.id); toast(`Couldn't read ${name}: ${e.message}`, 'error'); return; }
+  } else if (type.startsWith('video/')) {
+    if (!f.video) return deny('Videos');
+    const item = addPending({ label: name, busy: true });
+    try {
+      const { duration, frames } = await PaiMedia.videoFrames(file, f.videoFrames);
+      let audio = null;
+      if (f.voice && file.size < 300 * 1024 * 1024) {
+        try { audio = await PaiMedia.audioToWav(file, 30); } catch { /* no soundtrack */ }
+      }
+      const parts = [{ type: 'text', text: `Video "${name}" (${PaiMedia.fmtTime(duration)} long). ${frames.length} frames sampled evenly${audio ? `, followed by ${audio.seconds < duration ? `the first ${Math.round(audio.seconds)} s of` : ''} its sound` : ''}:` }];
+      for (const fr of frames) parts.push({ type: 'text', text: `[${PaiMedia.fmtTime(fr.t)}]` }, { type: 'image', url: fr.url });
+      if (audio) parts.push({ type: 'audio', data: audio.data });
+      Object.assign(item, { busy: false, thumb: frames[0] && frames[0].url, kind: 'video', frames: frames.map((x) => x.url), label: `${name} · ${frames.length} frames${audio ? ' + sound' : ''}`, parts });
+    } catch (e) { removePending(item.id); toast(`Couldn't read ${name}: ${e.message}`, 'error'); return; }
+  } else if (type.startsWith('audio/')) {
+    if (!f.voice) return deny('Audio clips');
+    const item = addPending({ label: name, busy: true });
+    try {
+      const a = await PaiMedia.audioToWav(file, 30);
+      const cut = a.totalSeconds > a.seconds ? ` (first ${Math.round(a.seconds)} s of ${Math.round(a.totalSeconds)} s)` : '';
+      Object.assign(item, { busy: false, kind: 'audio', label: `🔊 ${name}${cut}`, parts: [{ type: 'text', text: `Audio clip "${name}"${cut}:` }, { type: 'audio', data: a.data }] });
+    } catch (e) { removePending(item.id); toast(`Couldn't read ${name}: ${e.message}`, 'error'); return; }
+  } else if (PaiDocs.kindOf(name, type)) {
+    // PDF and Word: their text is read here, then handled like a text file.
+    if (!f.files) return deny('Files');
+    const kind = PaiDocs.kindOf(name, type);
+    const item = addPending({ label: `📄 ${name}`, busy: true });
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let text;
+      let what;
+      if (kind === 'pdf') {
+        const r = await PaiDocs.readPdf(bytes);
+        if (!r.pagesWithText) throw new Error('it has no text to read (probably scanned pages; Aeva can\'t read pictures of text in PDFs yet)');
+        text = r.text;
+        what = `PDF, ${r.pages} page${r.pages === 1 ? '' : 's'}${r.pagesWithText < r.pages ? `, ${r.pages - r.pagesWithText} without text` : ''}`;
+      } else {
+        text = await PaiDocs.readDocx(bytes, PaiDocs.browserInflateRaw);
+        if (!text.trim()) throw new Error('it has no text');
+        what = 'Word document';
+      }
+      removePending(item.id);
+      addTextFile(name, text, what);
+    } catch (e) {
+      removePending(item.id);
+      toast(`Couldn't read ${name}: ${e.message}`, 'error');
+      return;
+    }
+  } else {
+    if (!f.files) return deny('Files');
+    let text = await file.text();
+    if (/\u0000/.test(text.slice(0, 2000))) return toast(`${name} doesn't look like a text file.`, 'error');
+    addTextFile(name, text);
+  }
+  renderPending();
+  updateSend();
+}
+
+// ---------- composer ----------
+// The round button is the microphone while the field is empty, the send arrow once
+// there's something to send, and a stop button while an answer is being written.
+function updateSend() {
+  const composer = $('#composer');
+  const btn = $('#btn-send');
+  const hasContent = Boolean(input.value.trim() || pending.length);
+  composer.classList.toggle('has-text', hasContent);
+  composer.classList.toggle('generating', Boolean(current));
+  if (current) {
+    btn.classList.add('stop');
+    btn.setAttribute('aria-label', 'Stop');
+    btn.title = 'Stop';
+    btn.disabled = false;
+    return;
+  }
+  btn.classList.remove('stop');
+  btn.setAttribute('aria-label', 'Send');
+  btn.title = 'Send (Enter)';
+  btn.disabled = app.phase !== 'ready' || pending.some((p) => p.busy) || !hasContent;
+}
+
+// spoken: a voice question already written down; it is sent as the question's text and
+// the message box is left alone.
+function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken = null) {
+  if (current || app.phase !== 'ready') return null;
+  if (pending.some((p) => p.busy)) return null;
+  const text = spoken != null ? spoken : input.value.trim();
+  if (!text && !pending.length && !extraParts) return null;
+
+  const parts = [];
+  const thumbs = [];
+  const chips = [];
+  const shot = pending.find((p) => p.kind === 'screen');
+  const screen = shot ? shot.screen : null;
+  for (const p of pending) {
+    parts.push(...p.parts);
+    if (p.kind === 'video') { thumbs.push(...p.frames.slice(0, 4)); chips.push(`🎬 ${p.label}`); }
+    else if (p.thumb) thumbs.push(p.thumb);
+    else chips.push(p.label);
+  }
+  if (extraParts) parts.push(...extraParts);
+  if (extraDisplay) chips.push(extraDisplay);
+  const tpl = takeTemplate();
+  if (tpl) chips.unshift(`${tpl.icon} ${tpl.name}`);
+  parts.push({ type: 'text', text: text || (extraParts ? 'Answer the question in this voice message.' : 'Describe what you see and anything notable.') });
+
+  const userMsg = { role: 'user', parts, display: { text, thumbs: thumbs.slice(0, 8), chips }, screen };
+  if (!history.length) messagesEl.replaceChildren();
+  history.push(userMsg);
+  const userEl = renderMessage(userMsg, true);
+  const restore = { text: spoken != null ? '' : input.value, pending };
+  if (spoken == null) {
+    input.value = '';
+    autoSize();
+  }
+  pending = [];
+  renderPending();
+
+  const wrap = el('div', 'msg assistant enter');
+  const thinkEl = el('div', 'thinking');
+  thinkEl.hidden = true;
+  const bubble = el('div', 'bubble');
+  bubble.innerHTML = '<span class="typing" aria-label="Writing"><i></i><i></i><i></i></span>';
+  wrap.append(thinkEl, bubble);
+  messagesEl.append(wrap);
+  scrollDown(true);
+
+  const id = `r${Date.now()}`;
+  current = { id, text: '', reasoning: '', wrap, bubble, thinkEl, restore, userEl, screen, frame: 0, sources: [], byVoice, byWake };
+  // Speak this answer if every answer is read aloud, or the question was asked by voice.
+  current.speak = Boolean(settings.speakAnswers || (byVoice && settings.speakVoiceReplies !== false));
+  if (current.speak) speaker.begin(); else speaker.stop();
+  document.body.classList.add('busy');
+  updateSend();
+  pai.send(id, history.map(({ role, parts: p }) => ({ role, parts: p })), Boolean(settings.thinking), byWake, tpl && tpl.id);
+  return { msg: userMsg, el: userEl };
+}
+
+function paint() {
+  if (!current) return;
+  current.frame = 0;
+  if (current.text) current.bubble.innerHTML = answerHtml(current.text, current.screen, current.sources, true).html;
+  if (current.reasoning) { current.thinkEl.hidden = false; current.thinkEl.textContent = current.reasoning; }
+  scrollDown(false);
+}
+
+pai.onChat((ev) => {
+  if (!current || ev.id !== current.id) return;
+  const c = current;
+  if (ev.type === 'status') {
+    if (!c.text) c.bubble.innerHTML = `<span class="muted small">${ev.message}</span>`;
+    return;
+  }
+  if (ev.type === 'sources') {
+    c.sources = ev.sources || [];
+    return;
+  }
+  if (ev.type === 'condensed') {
+    // A long document was read in parts: keep the notes instead of the whole text.
+    const m = history[ev.index];
+    if (m && m.role === 'user') m.parts = ev.parts;
+    return;
+  }
+  if (ev.type === 'delta') {
+    c.text += ev.content || '';
+    c.reasoning += ev.reasoning || '';
+    if (c.speak && ev.content) speaker.feed(c.text);
+    if (!c.frame) c.frame = requestAnimationFrame(paint);
+    return;
+  }
+  cancelAnimationFrame(c.frame);
+  current = null;
+  document.body.classList.remove('busy');
+  if (ev.ignored) {
+    // The wake word fired, but nobody was talking to Aeva: leave no trace.
+    speaker.stop();
+    history.pop();
+    c.wrap.remove();
+    c.userEl.remove();
+    if (!history.length) renderWelcome();
+    updateSend();
+    listener.refresh();
+    return;
+  }
+  if (ev.type === 'error' || (ev.stopped && !c.text.trim())) {
+    speaker.stop();
+    // Take the question back so it can be edited or retried; it was never answered.
+    history.pop();
+    c.wrap.remove();
+    c.userEl.remove();
+    if (c.restore.text || !input.value) input.value = c.restore.text;
+    pending = c.restore.pending;
+    renderPending();
+    autoSize();
+    if (ev.type === 'error') toast(ev.message, 'error');
+    if (!history.length) renderWelcome();
+  } else {
+    const text = c.text.trim() || '(no answer)';
+    const failed = (ev.memory || []).filter((r) => !r.ok && r.error !== 'not found');
+    const why = (e) => ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[e] || `Couldn't save to the vault: ${e}`);
+    const msg = {
+      role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
+      tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
+      actions: ev.actions || [],
+    };
+    const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
+    if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
+    memoryByLink.set(c.wrap, msg.memory);
+    history.push(msg);
+    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions);
+    c.bubble.innerHTML = r.html;
+    addMeta(c.wrap, msg);
+    pai.saveChat(history);
+    if (r.points.length && c.screen) {
+      pointsByLink.set(c.wrap, { points: r.points, screen: c.screen });
+      if (!ev.stopped) showPointsOnScreen(c.screen, r.points);
+    }
+    if (c.speak && !ev.stopped) speaker.feed(text, true);
+    else if (c.speak) speaker.stop();
+    // Say it when an action didn't work, since the answer may have said "Opening…".
+    if (c.speak && !ev.stopped && notDone.length) speaker.enqueue(`That didn't work: ${notDone[0].message}.`);
+    // Conversation mode: after a spoken answer to a spoken question, listen for the reply.
+    if (c.byVoice && !ev.stopped && settings.conversation !== false) afterSpeech(() => listenFor('conversation'));
+    if (msg.memory.some((x) => x.ok)) {
+      renderVault();
+      const saved = msg.memory.filter((x) => x.ok && x.kind === 'save').length;
+      const kept = msg.memory.filter((x) => x.ok && x.kind === 'remember' && !x.duplicate).length;
+      if (saved || kept) toast([kept ? `Remembered ${kept} thing${kept > 1 ? 's' : ''}` : '', saved ? `saved ${saved} note${saved > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ') + ' in your vault', 'ok', 3000);
+    }
+  }
+  updateSend();
+  scrollDown(false);
+});
+
+// ---------- voice input ----------
+// One listener handles the mic button, push-to-talk, conversation mode, interrupting and
+// the wake word (see listen.js).
+const wakeReady = () => Boolean(settings.wakeWord && app.phase === 'ready' && app.features && (app.features.voice || sttOn()) && app.wake && app.wake.ready);
+const listener = new PaiListen.Listener({
+  wantWake: wakeReady,
+  isSpeaking: () => document.body.classList.contains('speaking'),
+  bargeIn: () => settings.bargeIn !== false,
+  wakeAudio: (samples, at) => pai.wakeAudio(samples, at),
+  wakeReset: () => pai.wakeReset(),
+  onState: (st) => {
+    document.body.classList.toggle('listening', st === 'listening');
+    document.body.classList.toggle('mic-standby', st === 'standby');
+    const btn = $('#btn-mic');
+    btn.classList.toggle('recording', st === 'listening');
+    btn.setAttribute('aria-label', st === 'listening' ? 'Stop listening and send' : 'Ask by voice');
+    btn.title = st === 'listening' ? 'Listening… it sends when you stop talking. Click to send now.' : 'Ask by voice';
+  },
+  onBargeIn: () => interrupt(),
+  onNoSpeech: () => {},
+  onError: (e) => toast(micHelp(e), 'error', 9000),
+  onQuestion: (samples, info) => {
+    const secs = Math.max(1, Math.round(info.seconds));
+    const label = info.source === 'wake' ? `🎤 “Aeva…” · ${secs} s` : `🎤 ${secs} s`;
+    const byWake = info.source === 'wake';
+    const writeDown = sttOn();
+    if (app.features && app.features.voice) {
+      // The model hears the recording; the transcript follows for the chat and later questions.
+      const data = PaiMedia.encodeWav(samples, PaiListen.RATE);
+      whenIdle(() => {
+        const sent = send([{ type: 'audio', data }], label, true, byWake);
+        if (sent && writeDown) pai.transcribe(samples).then((r) => { if (r && r.text) addTranscript(sent, r.text); });
+      });
+    } else if (writeDown) {
+      // A model that can't hear (Basic mode): the question goes as text.
+      pai.transcribe(samples).then((r) => {
+        if (!r || r.error) { toast(`Couldn't write down what you said: ${r ? r.error : 'no answer'}`, 'error'); return; }
+        if (!r.text.trim()) { toast('I didn\'t catch that. Try again a little closer to the microphone.', 'info', 3500); return; }
+        whenIdle(() => send(null, label, true, byWake, r.text.trim()));
+      });
+    }
+  },
+});
+
+function sttOn() {
+  return settings.speechToText !== false && Boolean(app.stt && app.stt.available);
+}
+
+// Shows what was said in a voice question, and keeps it for later questions (older
+// recordings aren't sent again, so without it the model would lose the question).
+function addTranscript(sent, text) {
+  const { msg, el: msgEl } = sent;
+  if (!history.includes(msg)) return; // the question was taken back
+  msg.display = { ...msg.display, text };
+  const i = msg.parts.findIndex((p) => p.type === 'text' && p.text === 'Answer the question in this voice message.');
+  const note = `Spoken question (written down by the app; it may have small mistakes): "${text}"`;
+  if (i >= 0) msg.parts[i] = { type: 'text', text: note };
+  else msg.parts.push({ type: 'text', text: note });
+  if (msgEl && msgEl.isConnected) {
+    let b = msgEl.querySelector('.bubble');
+    if (!b) { b = el('div', 'bubble'); msgEl.append(b); }
+    b.textContent = text;
+  }
+  if (!current) pai.saveChat(history);
+}
+
+// What to do when the microphone can't be opened, for this computer.
+function micHelp(e) {
+  const name = (e && e.name) || '';
+  const win = /Win/i.test(navigator.platform);
+  const mac = /Mac/i.test(navigator.platform);
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return `No microphone found.${mac ? ' A Mac mini or Mac Studio has none built in: plug in a headset, AirPods or a USB microphone.' : ' Plug in a headset or a microphone.'}`;
+  }
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    if (win) return 'Windows is blocking the microphone. Open Settings > Privacy & security > Microphone and turn on "Let desktop apps access your microphone".';
+    if (mac) return 'macOS is blocking the microphone. Open System Settings > Privacy & Security > Microphone and turn it on for Aeva (it may be listed as Electron).';
+    return 'The microphone is blocked. Allow microphone access for this app in the system settings.';
+  }
+  if (name === 'NotReadableError' || name === 'AbortError') {
+    return `The microphone is in use by another app, or ${win ? 'its driver' : 'the system'} didn't start it. Close other apps that use it and try again.`;
+  }
+  return `The microphone couldn't be used: ${cleanErr(e && e.message)}`;
+}
+
+// Stops Aeva: the voice, and the answer if it is still being written.
+function interrupt() {
+  speaker.stop();
+  if (current) pai.stop(current.id);
+}
+
+// Runs fn once the previous answer has finished (an interrupted answer takes a moment).
+function whenIdle(fn, tries = 40) {
+  if (!current) { fn(); return; }
+  if (tries > 0) setTimeout(() => whenIdle(fn, tries - 1), 100);
+}
+
+// Runs fn when Aeva has finished speaking (or straight away if she isn't).
+function afterSpeech(fn) {
+  const start = Date.now();
+  const check = () => {
+    if (current || listener.listening) return; // something else started
+    if (document.body.classList.contains('speaking') && Date.now() - start < 5 * 60 * 1000) { setTimeout(check, 150); return; }
+    fn();
+  };
+  setTimeout(check, 300); // the last sentence may still be on its way to the voice
+}
+
+function canListen() {
+  return app.phase === 'ready' && app.features && (app.features.voice || sttOn());
+}
+
+function listenFor(source) {
+  if (!canListen() || listener.listening) return;
+  const follow = source === 'conversation';
+  listener.listen({ source, noSpeechMs: follow ? 7000 : 10000, preRollMs: follow ? 0 : 300 });
+}
+
+// The mic button and the push-to-talk key: start listening, or send what was said.
+function talk(source = 'button') {
+  if (listener.listening) { listener.finish(); return; }
+  if (!canListen()) {
+    if (app.phase === 'ready') toast('Voice questions need Standard or Full mode, or speech-to-text (Settings → Voice).', 'info', 3500);
+    return;
+  }
+  if (document.body.classList.contains('speaking') || current) interrupt();
+  listenFor(source);
+}
+const toggleMic = () => talk('button');
+
+pai.onWake((m) => {
+  if (!canListen() || !settings.wakeWord) return;
+  if (document.body.classList.contains('speaking') || current) interrupt();
+  listener.wake(m);
+});
+window.addEventListener('aeva-speaking', () => listener.refresh().catch(() => {}));
+
+// ---------- settings: a list of topics, each with its own page ----------
+const navStack = ['root'];
+
+async function openSettings(page) {
+  settings = await pai.getSettings();
+  navStack.length = 1;
+  if (page && page !== 'root') navStack.push(page);
+  refreshSettings();
+  showPage(navStack[navStack.length - 1]);
+  openSheet('#sheet-settings');
+}
+
+function showPage(name, dir) {
+  for (const p of $$('#sheet-settings .page')) {
+    const on = p.dataset.page === name;
+    p.classList.toggle('current', on);
+    p.classList.remove('push', 'pop');
+    if (on && dir) { void p.offsetWidth; p.classList.add(dir); }
+    if (on) p.scrollTop = 0;
+  }
+  const page = $(`#sheet-settings .page[data-page="${name}"]`);
+  $('#nav-title').textContent = page.dataset.title;
+  const prev = navStack.length > 1 ? $(`#sheet-settings .page[data-page="${navStack[navStack.length - 2]}"]`) : null;
+  $('#nav-back').style.visibility = prev ? 'visible' : 'hidden'; // keeps its space so the title stays centred
+  if (prev) $('#nav-back span').textContent = prev.dataset.title;
+  renderPage(name);
+}
+
+function goTo(name) {
+  navStack.push(name);
+  showPage(name, 'push');
+}
+
+function goBack() {
+  if (navStack.length < 2) return;
+  navStack.pop();
+  showPage(navStack[navStack.length - 1], 'pop');
+}
+
+// passive: a background update; it refreshes the summary values and the device page,
+// but never a page with a field the user may be editing.
+function refreshSettings(passive = false) {
+  const v = app.vault || {};
+  const p = app.plan;
+  $('#v-device').textContent = p ? `${p.tier.label} · ${p.model.name}` : '';
+  $('#v-vault').textContent = !v.exists ? 'Set up' : v.unlocked ? 'Unlocked' : 'Locked';
+  const acc = app.accounts || {};
+  $('#v-accounts').textContent = acc.gmail && acc.calendar ? 'Gmail · Calendar' : acc.gmail ? 'Gmail' : acc.calendar ? 'Calendar' : 'Not set up';
+  const voice = PaiSpeech.VOICES.find(([id]) => id === settings.voiceName);
+  $('#v-voice').textContent = settings.voiceName === 'system' ? 'Computer' : voice ? voice[1] : 'Heart';
+  const l = app.live || {};
+  $('#v-location').textContent = !settings.liveInternet && !settings.manualLocation ? 'Off' : l.location ? l.location.short : '';
+  $('#v-answers').textContent = [settings.thinking && (app.features || {}).thinking ? 'Think longer' : 'Standard', settings.webSearch !== false ? 'web' : ''].filter(Boolean).join(' + ');
+  $('#v-shortcuts').textContent = prettyKey(settings.toggleHotkey);
+  const r = app.remote || {};
+  $('#v-remote').textContent = !settings.remoteAccess ? 'Off' : r.on ? `${(r.devices || []).length} paired` : 'Not running';
+  $('#v-appearance').textContent = { auto: 'Automatic', full: 'Full motion', reduced: 'Subtle', off: 'No motion' }[settings.motion || 'auto'];
+  const page = navStack[navStack.length - 1];
+  if (!passive || page === 'device' || page === 'remote') renderPage(page);
+}
+
+function renderPage(name) {
+  if (name === 'device') renderDevice();
+  if (name === 'voice') renderVoiceSetting();
+  if (name === 'templates') renderTemplatesPage();
+  if (name === 'location') renderLocationSetting();
+  if (name === 'remote') renderRemoteSetting();
+  if (name === 'accounts') renderAccountsPage();
+  if (name === 'network') renderNetworkPage();
+  if (name === 'answers') {
+    const f = app.features || {};
+    $('#set-thinking').checked = Boolean(settings.thinking);
+    $('#set-thinking').disabled = !f.thinking;
+    $('#thinking-note').textContent = f.thinking ? 'Better answers to hard questions, but slower.' : 'Available in Full mode, on a more capable computer.';
+    $('#set-websearch').checked = settings.webSearch !== false;
+    $('#set-actions').checked = settings.computerActions !== false;
+    if (document.activeElement !== $('#set-prefs')) $('#set-prefs').value = settings.preferences || '';
+  }
+  if (name === 'shortcuts') {
+    $('#set-toggle').value = settings.toggleHotkey || '';
+    $('#set-screen').value = settings.screenHotkey || '';
+    $('#set-talk').value = settings.talkHotkey || '';
+    renderHotkeyStatus();
+  }
+  if (name === 'appearance') {
+    setSegmented('#set-motion', settings.motion || 'auto');
+    $('#set-opacity').value = settings.opacity;
+    const level = motionLevel();
+    $('#motion-note').textContent = (settings.motion || 'auto') === 'auto'
+      ? `Automatic picks ${{ full: 'full motion', reduced: 'subtle motion', off: 'no motion' }[level]} for this device${reduceMotion.matches ? ' (your computer asks for reduced motion)' : ''}. Weaker devices get fewer animations, so they stay fast.`
+      : '';
+  }
+}
+
+function setSegmented(sel, value) {
+  for (const b of $$(`${sel} button`)) {
+    const on = b.dataset.value === value;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+    b.setAttribute('role', 'radio');
+  }
+}
+
+const cell = (label, value, cls = '') => {
+  const c = el('div', `cell kv ${cls}`);
+  c.append(el('span', 'label', label));
+  if (value != null) c.append(el('span', 'value', value));
+  return c;
+};
+
+function renderDevice() {
+  const body = $('#device-body');
+  body.replaceChildren();
+  const hw = app.hw;
+  if (!hw) { body.append(el('p', 'empty', 'Still checking this device…')); return; }
+  const b = hw.budget;
+  const p = app.plan;
+
+  const hero = el('div', 'hero');
+  hero.append(el('div', 'big', hw.identity.name));
+  hero.append(el('div', 'muted', `${hw.osName} · ${hw.identity.chip || hw.cpuModel}`));
+  if (p) {
+    const badge = el('span', `mode-badge ${p.tierId}`, `${p.tier.label} mode`);
+    const holder = el('div');
+    holder.style.marginTop = '10px';
+    holder.append(badge);
+    hero.append(holder);
+  }
+  body.append(hero);
+  if (p) {
+    const summary = el('p', 'footnote', p.tier.summary);
+    summary.style.margin = '-8px 14px 18px';
+    summary.style.textAlign = 'center';
+    body.append(summary);
+  }
+
+  // Heat comes first when it matters.
+  const t = app.thermal;
+  if (t) {
+    body.append(el('p', 'group-title', 'Temperature'));
+    const g = el('div', 'group');
+    g.append(cell('Status', t.label));
+    for (const [k, v] of t.readings || []) g.append(cell(k, v));
+    body.append(g);
+    body.append(el('p', 'footnote', t.note || ''));
+  }
+
+  body.append(el('p', 'group-title', 'Hardware'));
+  const accel = { metal: 'Apple GPU (Metal)', gpu: b.gpuName || 'Graphics card', cpu: 'Processor only' }[b.accel];
+  const g1 = el('div', 'group');
+  g1.append(cell('Processor', `${hw.cpuThreads} threads`));
+  g1.append(cell('Memory', `${hw.totalRamGB} GB`));
+  g1.append(cell('AI runs on', accel));
+  if (hw.gpus.length) g1.append(cell('Graphics', hw.gpus.map((x) => `${x.name} · ${(x.totalMiB / 1024).toFixed(1)} GB`).join(', ')));
+  g1.append(cell('Room for the model', `about ${b.budgetGB} GB`));
+  body.append(g1);
+
+  if (p) {
+    body.append(el('p', 'group-title', 'Models on this drive'));
+    const g2 = el('div', 'group');
+    for (const o of p.options) {
+      const isCur = o.id === p.model.id;
+      const row = el(isCur ? 'div' : 'button', `cell${isCur ? '' : ' link'}`);
+      const lab = el('span', 'label');
+      lab.append(el('span', null, o.name));
+      lab.append(el('span', 'sub', `${o.tier[0].toUpperCase()}${o.tier.slice(1)} · ${o.sizeGB} GB`));
+      row.append(lab);
+      row.append(el('span', `badge ${isCur ? 'cur' : o.fits ? 'ok' : 'no'}`, isCur ? 'In use' : o.fits ? 'Runs well' : 'Too big'));
+      if (!isCur) {
+        row.title = o.fits ? `Use ${o.name}` : `${o.name} is larger than this device handles well; it may be slow`;
+        row.onclick = () => switchModel(o.id === p.automatic ? null : o.id);
+      }
+      g2.append(row);
+    }
+    if (p.overridden) {
+      const auto = el('button', 'cell accent');
+      auto.append(el('span', 'label', 'Go back to the automatic choice'));
+      auto.onclick = () => switchModel(null);
+      g2.append(auto);
+    }
+    body.append(g2);
+    body.append(el('p', 'footnote', p.overridden
+      ? (p.fitsDevice ? 'You chose this model.' : 'You chose a model that is larger than this device handles well, so it may be slow.')
+      : 'Chosen automatically for this device. Bigger models are smarter but slower.'));
+  }
+}
+
+async function switchModel(id) {
+  closeSheets();
+  if (current) pai.stop(current.id);
+  await pai.useModel(id);
+}
+
+function renderVoiceSetting() {
+  const v = app.voice || {};
+  const sel = $('#set-voice');
+  // Every Kokoro voice ships in one file, so list them even while the voice is still loading.
+  const missing = v.available === false && v.error;
+  const ids = v.ready && v.voices.length ? v.voices : PaiSpeech.VOICES.map(([id]) => id);
+  const options = missing ? [] : PaiSpeech.femaleVoices(ids).map((x) => [x.id, x.label]);
+  options.push(['system', 'This computer\'s voice']);
+  const want = settings.voiceName || 'af_heart';
+  sel.replaceChildren(...options.map(([id, label]) => { const o = el('option', null, label); o.value = id; return o; }));
+  sel.value = options.some(([id]) => id === want) ? want : options[0][0];
+  $('#set-voice-speed').value = settings.voiceSpeed || 1;
+  $('#set-voicereply').checked = settings.speakVoiceReplies !== false;
+  $('#set-speak').checked = Boolean(settings.speakAnswers);
+  let status;
+  if (v.ready) status = 'A natural voice that runs offline on this computer.';
+  else if (v.starting || (v.available !== false && !v.error)) status = 'The natural voice is loading…';
+  else status = `The natural voice isn't available${v.error ? ` (${v.error})` : ''}, so this computer's voice is used.`;
+  $('#voice-status').textContent = status;
+  $('#set-stt').checked = settings.speechToText !== false;
+  const st = app.stt || {};
+  $('#stt-note').textContent = !st.available
+    ? 'Speech-to-text isn\'t on this drive. Run the drive setup again to add it (123 MB).'
+    : `Shows what you said as text, offline (Moonshine tiny, English). ${(app.features || {}).voice ? 'The model still hears your recording too, so names and tone come through.' : 'In this mode the model can\'t hear, so it gets the written-down question.'}`;
+  $('#set-conversation').checked = settings.conversation !== false;
+  $('#set-bargein').checked = settings.bargeIn !== false;
+  $('#set-wake').checked = Boolean(settings.wakeWord);
+  setSegmented('#set-wake-sens', settings.wakeSensitivity || 'normal');
+  const h = (app.hotkeys && app.hotkeys.talk) || {};
+  $('#talk-note').textContent = `Press ${prettyKey(h.accel || settings.talkHotkey || 'Alt+Space')} in any app, ask your question, and Aeva sends it when you stop talking. `
+    + 'After she answers, she listens for your reply for a few seconds. Esc stops listening. Talking over her works best with headphones.';
+  const w = app.wake || {};
+  const f = app.features || {};
+  let ws;
+  if (!f.voice && !sttOn() && app.phase === 'ready') ws = 'The wake word needs Standard or Full mode, or speech-to-text.';
+  else if (w.error) ws = `The wake word isn't working: ${w.error}`;
+  else if (settings.wakeWord && w.ready) ws = 'Listening for "Aeva". If the name is heard by mistake, Aeva checks whether you were talking to her and stays quiet if not. The microphone stays on while this is turned on; the sound never leaves this computer.';
+  else if (settings.wakeWord) ws = 'Starting…';
+  else ws = 'Say "Aeva" (or "Hey Aeva") and your question. The microphone stays on while this is turned on; the sound never leaves this computer.';
+  $('#wake-status').textContent = ws;
+}
+
+function renderLocationSetting() {
+  const l = app.live || {};
+  const manual = Boolean(settings.manualLocation);
+  $('#set-live').checked = Boolean(settings.liveInternet);
+  setSegmented('#set-unit', settings.tempUnit || 'auto');
+  let text;
+  if (l.location) text = `${l.location.name}${manual ? '' : ' (approximate)'}`;
+  else if (!settings.liveInternet) text = 'Not set. Search for your city below.';
+  else text = 'Not detected yet. Is the computer online?';
+  if (l.weather) text += `\n${l.weather.short}`;
+  $('#loc-current').textContent = text;
+  $('#loc-current').style.whiteSpace = 'pre-line';
+  $('#btn-loc-auto').hidden = !manual;
+}
+
+// ---------- Phone & iPad ----------
+let remoteBusy = false;
+// Tailscale from the drive (lib/tailnet.js): no install; its keys are encrypted with the vault.
+async function tailnetDriveSection() {
+  const t = await window.pai.remote('tailnetInfo');
+  const out = [el('p', 'group-title', 'From anywhere: Tailscale from the drive')];
+  const g = el('div', 'group');
+  const note = (text) => el('p', 'footnote', text);
+  const stepsList = (items) => { const ol = el('ol', 'steps'); items.forEach((x) => ol.append(el('li', null, x))); return ol; };
+  const button = (text, cls, fn) => { const b = el('button', `cell ${cls}`); b.append(el('span', 'label', text)); b.onclick = fn; return b; };
+  const setOn = async (on) => { await window.pai.remote('tailnetDrive', on); renderRemoteSetting(); };
+  if (!t || !t.available) {
+    g.append(el('div', 'cell', 'Not included for this computer.'));
+    out.push(g);
+    return { parts: out, on: false };
+  }
+  if (!t.on) {
+    g.append(button('Use Tailscale from the drive', 'accent', () => setOn(true)));
+    out.push(g, note('Your phones reach Aeva from anywhere, on any computer you plug the drive into, with nothing installed there. The drive joins your Tailscale network as its own device; its keys are encrypted with your vault password, so it starts after you unlock the vault. You need a free Tailscale account and the Tailscale app on your phones.'));
+    return { parts: out, on: false };
+  }
+  const stop = () => button('Turn off', 'danger', () => setOn(false));
+  if (t.vault === 'none') {
+    g.append(el('div', 'cell', 'Set up the vault first: the drive\'s Tailscale keys are kept encrypted with it.'), button('Set up the vault', 'accent', () => openVault()), stop());
+  } else if (t.vault === 'locked' && !t.running) {
+    g.append(el('div', 'cell', 'Unlock the vault to start it.'), button('Unlock', 'accent', () => openVault()), stop());
+  } else if (t.error && !t.running) {
+    g.append(el('div', 'cell', `Couldn't start: ${t.error}`), stop());
+  } else if (t.state === 'NeedsLogin') {
+    g.append(el('div', 'cell', 'Sign in once, so this drive joins your Tailscale network.'));
+    const sign = button('Sign in to Tailscale', 'accent', async () => { const r = await window.pai.remote('tailnetSignIn'); if (r && r.error) toast(r.error, 'error'); });
+    sign.disabled = !t.signIn;
+    g.append(sign, stop());
+    out.push(g, note(t.signIn ? 'Tailscale\'s page opens in your browser. Sign in with the account your phones use and approve the device "aeva".' : 'Waiting for Tailscale… (this needs the internet)'));
+    return { parts: out, on: true };
+  } else if (t.problem === 'magicdns-off' || t.problem === 'https-off') {
+    g.append(el('div', 'cell', `Signed in as ${t.name || 'aeva'}. One tailnet setting is missing.`), stop());
+    out.push(g);
+    const f = el('div', 'footnote');
+    f.append('Turn on HTTPS for your tailnet (the secure address and the phone microphone need it):', stepsList([
+      'Open login.tailscale.com/admin/dns.', 'Turn on MagicDNS, then HTTPS Certificates.', 'Aeva tries again by itself every 20 seconds.',
+    ]));
+    out.push(f);
+    return { parts: out, on: true };
+  } else if (t.ready) {
+    const r = el('div', 'cell');
+    r.append(el('span', 'label', 'Address'), el('span', 'value remote-value', t.url.replace(/^https:\/\//, '')));
+    g.append(r, stop(), button('Forget this drive\'s Tailscale sign-in', 'danger', async () => {
+      if (!window.confirm('Forget the sign-in? To use it again, sign in to Tailscale again. Also remove the device "aeva" in the Tailscale admin console.')) return;
+      await window.pai.remote('tailnetForget');
+      renderRemoteSetting();
+    }));
+    out.push(g, note('On: your phones reach Aeva over Tailscale (encrypted, your devices only), with the microphone. The QR code above uses this address. It keeps running while Aeva is open, even after the vault locks. If you lose the drive, remove the device "aeva" in the Tailscale admin console; without your vault password the drive can\'t rejoin.'));
+    return { parts: out, on: true };
+  } else {
+    g.append(el('div', 'cell', t.problemText ? `Tailscale: ${t.problemText}` : 'Starting Tailscale…'), stop());
+  }
+  out.push(g);
+  return { parts: out, on: true };
+}
+
+// From anywhere: Tailscale (lib/tailscale.js). Says exactly what is missing, step by step.
+async function tailscaleSection(info) {
+  const out = [el('p', 'group-title', 'Or: Tailscale installed on this computer')];
+  let ts;
+  try { ts = await window.pai.remote('tailscale'); } catch { ts = { installed: false }; }
+  const g = el('div', 'group');
+  const note = (text) => el('p', 'footnote', text);
+  const stepsList = (items) => { const ol = el('ol', 'steps'); items.forEach((t) => ol.append(el('li', null, t))); return ol; };
+  const button = (text, cls, fn) => { const b = el('button', `cell ${cls}`); b.append(el('span', 'label', text)); b.onclick = fn; return b; };
+  if (!ts || !ts.installed) {
+    g.append(el('div', 'cell', 'Tailscale isn\'t installed on this computer.'));
+    out.push(g);
+    const f = el('div', 'footnote');
+    f.append('To use Aeva from your phones anywhere (not only on this Wi-Fi):', stepsList([
+      'Install Tailscale on this computer (tailscale.com/download, or the Mac App Store) and sign in.',
+      'Install the Tailscale app on each phone and sign in with the same account.',
+      'Come back here.',
+    ]));
+    out.push(f);
+    return out;
+  }
+  if (!ts.running) {
+    g.append(el('div', 'cell', ts.problem ? `Tailscale: ${ts.problem}` : 'Tailscale is installed but not connected. Open it and sign in.'));
+    out.push(g);
+    return out;
+  }
+  if (!ts.https) {
+    g.append(el('div', 'cell', `Connected as ${ts.name || 'this computer'}. One setting is missing.`));
+    out.push(g);
+    const f = el('div', 'footnote');
+    f.append('Turn on HTTPS for your tailnet (needed for the secure address and the phone microphone):', stepsList([
+      'Open login.tailscale.com/admin/dns.',
+      'Turn on MagicDNS, then HTTPS Certificates.',
+      'Come back here.',
+    ]));
+    out.push(f);
+    return out;
+  }
+  if (!ts.serving) {
+    g.append(button('Use Aeva from anywhere', 'accent', async () => {
+      const r = await window.pai.remote('anywhere', true);
+      if (r && r.error) toast(r.error, 'error', 9000); else toast('Your phones can now reach Aeva from anywhere.', 'ok');
+      renderRemoteSetting();
+    }));
+    out.push(g, note(`Gives Aeva the private address https://${ts.name}, which only devices signed in to your Tailscale account can open. Phones still need to pair.`));
+    return out;
+  }
+  const r = el('div', 'cell');
+  r.append(el('span', 'label', 'Address'), el('span', 'value remote-value', ts.url.replace(/^https:\/\//, '')));
+  g.append(r, button('Stop using from anywhere', 'danger', async () => {
+    const x = await window.pai.remote('anywhere', false);
+    if (x && x.error) toast(x.error, 'error', 9000);
+    renderRemoteSetting();
+  }));
+  out.push(g, note('On: your phones reach Aeva over Tailscale (encrypted, your devices only), with the microphone. The QR code above uses this address; a phone paired over Wi-Fi needs to pair once more through it. This computer must stay on and awake, with Aeva running.'));
+  return out;
+}
+
+async function renderRemoteSetting() {
+  $('#set-remote').checked = Boolean(settings.remoteAccess);
+  const body = $('#remote-body');
+  if (!settings.remoteAccess) { body.replaceChildren(); return; }
+  if (remoteBusy) return;
+  remoteBusy = true;
+  let info;
+  try { info = await window.pai.remote('info'); } finally { remoteBusy = false; }
+  if (!info) return;
+  const parts = [];
+  if (!info.on) {
+    parts.push(el('p', 'footnote remote-error', info.error ? `Couldn't start: ${info.error}` : 'Starting…'));
+    body.replaceChildren(...parts);
+    return;
+  }
+  if (!info.urls.length) {
+    parts.push(el('p', 'footnote remote-error', 'This computer isn\'t connected to a network. Connect it to the same Wi-Fi as your phone.'));
+  } else {
+    parts.push(el('p', 'group-title', 'Pair a phone or iPad'));
+    const g = el('div', 'group');
+    const c = el('div', 'cell stack remote-pair');
+    const qr = el('div', 'remote-qr');
+    qr.innerHTML = info.qrSvg || ''; // made in the main process from our own address and code
+    c.append(qr, el('div', 'remote-steps', 'Scan with your phone\'s camera and tap the link.'));
+    g.append(c);
+    // Or by hand: the address and the code, as label and value rows.
+    const row = (label, value, cls) => {
+      const r = el('div', 'cell');
+      r.append(el('span', 'label', label), el('span', `value remote-value ${cls || ''}`, value));
+      return r;
+    };
+    g.append(row('Address', (info.anywhere || info.urls[0]).replace(/^https?:\/\//, '')), row('Code', info.code, 'code'));
+    const again = el('button', 'cell accent');
+    again.append(el('span', 'label', 'New code'));
+    again.onclick = async () => { await window.pai.remote('newCode'); renderRemoteSetting(); };
+    g.append(again);
+    parts.push(g);
+    const mins = Math.max(1, Math.round((info.codeExpires - Date.now()) / 60000));
+    const other = info.urls.slice(1).join(', ');
+    parts.push(el('p', 'footnote', `No camera? Open the address in Safari or Chrome on the phone and type the code. Each code pairs one device and expires in ${mins} minute${mins === 1 ? '' : 's'}.${other ? ` Other addresses of this computer: ${other.replace(/http:\/\//g, '')}.` : ''} If the computer asks whether Aeva may accept incoming connections, choose Allow${/Win/i.test(navigator.platform) ? ' (Windows calls it "Electron"; allow it on private networks)' : ''}.`));
+  }
+  const drive = await tailnetDriveSection();
+  parts.push(...drive.parts);
+  if (!drive.on) parts.push(...await tailscaleSection(info));
+  parts.push(el('p', 'group-title', 'Paired devices'));
+  const list = el('div', 'group');
+  if (!info.devices.length) list.append(el('div', 'cell muted', 'No devices paired yet'));
+  for (const d of info.devices) {
+    const row = el('div', 'cell');
+    const seen = d.lastSeen ? new Date(d.lastSeen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    const label = el('span', 'label', d.name);
+    row.append(label, el('span', 'value', seen ? `Last used ${seen}` : ''));
+    const rm = el('button', 'pill', 'Remove');
+    rm.onclick = async () => { await window.pai.remote('removeDevice', d.id); toast(`${d.name} removed`, 'ok', 2000); renderRemoteSetting(); };
+    row.append(rm);
+    list.append(row);
+  }
+  parts.push(list);
+  parts.push(el('p', 'footnote', 'Only paired devices can use Aeva. The connection stays on your local network but isn\'t encrypted, so use it on networks you trust, like your home Wi-Fi. Your phone can chat, send photos and hear answers. Voice questions from the phone aren\'t available, because phone browsers only allow the microphone on encrypted connections.'));
+  body.replaceChildren(...parts);
+}
+
+async function searchPlace() {
+  const q = $('#loc-query').value.trim();
+  const box = $('#loc-results');
+  if (!q) return;
+  box.replaceChildren(cell('Searching…', null, 'muted'));
+  try {
+    const results = await pai.searchPlace(q);
+    box.replaceChildren();
+    if (!results.length) box.append(cell('No places found with that name.'));
+    for (const r of results) {
+      const b = el('button', 'cell link');
+      b.append(el('span', 'label', r.name));
+      b.onclick = async () => {
+        box.replaceChildren(cell(`Using ${r.name}…`));
+        await pai.setLocation(r);
+        settings = await pai.getSettings();
+        box.replaceChildren();
+        $('#loc-query').value = '';
+        renderLocationSetting();
+        toast(`Location set to ${r.name}`, 'ok', 2500);
+      };
+      box.append(b);
+    }
+  } catch (e) {
+    box.replaceChildren(cell(`Search needs the internet: ${cleanErr(e.message)}`));
+  }
+}
+
+function renderHotkeyStatus() {
+  const h = app.hotkeys || {};
+  const bad = Object.values(h).filter((x) => x.accel && !x.ok).map((x) => x.accel);
+  $('#hotkey-status').textContent = bad.length
+    ? `Couldn't use ${bad.join(', ')}: another app may already use it.`
+    : `Shortcuts work from any app. Write them like ${isMac ? 'CommandOrControl+Shift+Space' : 'Ctrl+Shift+Space'}.`;
+}
+
+async function saveSetting(patch) {
+  settings = await pai.setSettings(patch);
+  listener.refresh().catch(() => {});
+  applyMotion();
+  setTimeout(() => { renderHotkeyStatus(); refreshSettings(true); if (!$('#sheet-settings').hidden && navStack[navStack.length - 1] === 'appearance') renderPage('appearance'); }, 50);
+}
+
+// ---------- sheets ----------
+function openSheet(sel) {
+  for (const s of $$('.sheet')) if (`#${s.id}` !== sel) s.hidden = true;
+  const sheet = $(sel);
+  sheet.classList.remove('out');
+  sheet.hidden = false;
+}
+
+function closeSheets() {
+  const open = $$('.sheet').filter((s) => !s.hidden);
+  const viewer = $('#vault-viewer');
+  if (viewer) viewer.hidden = true;
+  for (const s of open) {
+    if (!animated()) { s.hidden = true; continue; }
+    s.classList.add('out');
+    setTimeout(() => { s.hidden = true; s.classList.remove('out'); }, 190);
+  }
+}
+
+// ---------- window behaviour ----------
+function openPanelAndFocus() {
+  pai.setMode('panel');
+  setTimeout(() => input.focus(), 60);
+}
+
+// Shrinks back to the orb, with a short animation first when motion is on.
+function collapse() {
+  if (!animated()) { pai.setMode('orb'); return; }
+  document.body.classList.add('closing');
+  setTimeout(() => { pai.setMode('orb'); document.body.classList.remove('closing'); }, 160);
+}
+
+const orb = $('#orb');
+let drag = null;
+orb.addEventListener('pointerdown', (e) => {
+  orb.setPointerCapture(e.pointerId);
+  drag = { x: e.screenX, y: e.screenY, moved: false };
+  pai.dragStart(e.screenX, e.screenY);
+});
+orb.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.screenX - drag.x, e.screenY - drag.y) < 4) return;
+  drag.moved = true;
+  pai.dragMove(e.screenX, e.screenY);
+});
+orb.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const moved = drag.moved;
+  drag = null;
+  pai.dragEnd();
+  if (!moved) openPanelAndFocus();
+});
+orb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') openPanelAndFocus(); });
+// Only the orb itself takes clicks; the clear margin around it lets them through.
+orb.addEventListener('pointerenter', () => pai.clickThrough(false));
+orb.addEventListener('pointerleave', () => { if (!drag) pai.clickThrough(true); });
+
+pai.onMode((m) => {
+  const mode = typeof m === 'string' ? m : m.mode;
+  const anchor = (m && m.anchor) || {};
+  const b = document.body;
+  b.classList.toggle('anchor-left', anchor.right === false);
+  b.classList.toggle('anchor-top', anchor.bottom === false);
+  b.classList.toggle('anchor-bottom', anchor.bottom !== false);
+  b.classList.toggle('mode-panel', mode === 'panel');
+  b.classList.toggle('mode-orb', mode !== 'panel');
+  if (mode === 'panel') setTimeout(() => input.focus(), 40);
+});
+if (pai.onCollapse) pai.onCollapse(() => collapse());
+
+// A timer or reminder is due: sound, voice and a toast, even with the panel closed.
+pai.onTimer((t) => {
+  const said = t.kind === 'timer' ? `Your ${t.label ? `${t.label} ` : ''}timer is done.` : `Reminder: ${t.text || 'it is time'}.`;
+  toast(said, 'info', 15000);
+  PaiListen.chime('alarm');
+  setTimeout(() => { if (!current) speaker.speakText(said); else speaker.enqueue(said); }, 900);
+});
+
+pai.onShortcut((s) => {
+  if (s.name === 'talk') talk('hotkey');
+  if (s.name === 'screen') addScreenshot(s.shot);
+  if (s.name === 'error') toast(s.message, 'error');
+});
+
+// ---------- controls ----------
+function autoSize() {
+  input.style.height = 'auto';
+  const h = input.scrollHeight;
+  input.style.height = `${Math.min(140, h)}px`;
+  input.style.overflowY = h > 140 ? 'auto' : 'hidden';
+}
+input.addEventListener('input', () => { autoSize(); updateSend(); });
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+input.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData && e.clipboardData.files || [])];
+  if (files.length) { e.preventDefault(); files.forEach(addFile); }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (listener.listening) listener.cancel();
+  else if (document.body.classList.contains('speaking')) speaker.stop();
+  else if (!$('#vault-viewer').hidden) closeViewer();
+  else if (!$('#sheet-settings').hidden && navStack.length > 1) goBack();
+  else if ($$('.sheet').some((s) => !s.hidden)) closeSheets();
+  else collapse();
+});
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const files = [...(e.dataTransfer && e.dataTransfer.files || [])];
+  if (vaultDrop(files)) return;
+  files.forEach(addFile);
+});
+
+// ---------- vault lock and unlock ----------
+async function onVaultUnlocked() {
+  if (!history.length && !current) {
+    history = (await pai.loadChat()) || [];
+    renderHistory();
+  } else {
+    // A new chat was started while locked: keep the saved one in Chats before replacing it.
+    const saved = (await pai.loadChat()) || [];
+    if (settings.saveChats && saved.some((m) => m.role === 'assistant')) await pai.vault('archive', saved);
+    pai.saveChat(history);
+  }
+  if (!history.length) renderWelcome();
+}
+
+function onVaultLocked(reason) {
+  // The chat is saved in the vault; take it off the screen so nobody else can read it.
+  if (current) pai.stop(current.id);
+  history = [];
+  pending = [];
+  renderPending();
+  closeViewer();
+  renderWelcome();
+  if (reason) toast(`The vault locked because ${reason}. Unlock it to see your chat again.`, 'info', 6000);
+}
+
+// Using the app counts as activity, so the vault doesn't lock while you're working.
+let lastPing = 0;
+const ping = () => { const now = Date.now(); if (now - lastPing > 15000) { lastPing = now; pai.activity(); } };
+document.addEventListener('keydown', ping, true);
+document.addEventListener('pointerdown', ping, true);
+
+$('#btn-send').onclick = () => (current ? pai.stop(current.id) : send());
+$('#btn-collapse').onclick = () => collapse();
+$('#btn-new').onclick = async () => {
+  const v = app.vault || {};
+  const hasAnswer = history.some((m) => m.role === 'assistant');
+  if (hasAnswer && settings.saveChats && v.exists && !v.unlocked
+    && !window.confirm('The vault is locked, so this chat can\'t be kept. Start a new chat anyway?')) return;
+  if (current) pai.stop(current.id);
+  speaker.stop();
+  if (hasAnswer && v.unlocked) {
+    await pai.vault('archive', history);
+    if (settings.saveChats) toast('Chat saved in your vault', 'ok', 2200);
+  }
+  history = [];
+  pending = [];
+  renderPending();
+  pai.saveChat(history);
+  renderWelcome();
+  input.focus();
+};
+$('#mode-line').onclick = () => openSettings('device');
+$('#btn-settings').onclick = () => openSettings();
+$('#btn-vault').onclick = () => openVault();
+$('#row-vault').onclick = () => openVault();
+$('#viewer-close').onclick = () => closeViewer();
+$('#nav-back').onclick = () => goBack();
+$$('[data-close]').forEach((b) => { b.onclick = closeSheets; });
+$$('[data-goto]').forEach((b) => { b.onclick = () => goTo(b.dataset.goto); });
+$('#btn-screen').onclick = async () => {
+  try { addScreenshot(await pai.captureScreen()); } catch (e) { toast(cleanErr(e.message), 'error'); }
+};
+$('#btn-attach').onclick = () => $('#file-input').click();
+$('#file-input').onchange = (e) => { [...e.target.files].forEach(addFile); e.target.value = ''; };
+$('#btn-mic').onclick = toggleMic;
+$('#btn-hush').onclick = () => speaker.stop();
+$('#btn-speak').onclick = async () => {
+  const on = !settings.speakAnswers;
+  await saveSetting({ speakAnswers: on });
+  updateSpeakButton();
+  if (on) {
+    toast('Answers will be read aloud', 'ok', 2200);
+    // Read the last answer now, so the voice can be heard straight away.
+    const last = [...history].reverse().find((m) => m.role === 'assistant');
+    if (last && last.display && last.display.text && !current) speaker.speakText(last.display.text);
+  } else {
+    speaker.stop();
+    toast('Voice off', 'info', 1800);
+  }
+};
+$('#btn-retry').onclick = () => pai.useModel(app.plan && app.plan.overridden ? app.plan.model.id : null);
+$('#btn-logs').onclick = () => pai.openLogs();
+$('#btn-open-logs').onclick = () => pai.openLogs();
+$('#btn-quit').onclick = () => pai.quit();
+$('#set-toggle').onchange = (e) => saveSetting({ toggleHotkey: e.target.value.trim() });
+$('#set-screen').onchange = (e) => saveSetting({ screenHotkey: e.target.value.trim() });
+$('#set-talk').onchange = (e) => saveSetting({ talkHotkey: e.target.value.trim() });
+$('#set-conversation').onchange = (e) => saveSetting({ conversation: e.target.checked });
+$('#set-stt').onchange = (e) => saveSetting({ speechToText: e.target.checked });
+$('#set-bargein').onchange = (e) => saveSetting({ bargeIn: e.target.checked });
+$('#set-wake').onchange = async (e) => {
+  await saveSetting({ wakeWord: e.target.checked });
+  setTimeout(() => listener.refresh().catch(() => {}), 600);
+};
+for (const b of $$('#set-wake-sens button')) b.onclick = () => { setSegmented('#set-wake-sens', b.dataset.value); saveSetting({ wakeSensitivity: b.dataset.value }); };
+$('#set-opacity').oninput = (e) => saveSetting({ opacity: Number(e.target.value) });
+$('#set-speak').onchange = async (e) => { await saveSetting({ speakAnswers: e.target.checked }); updateSpeakButton(); };
+$('#set-voicereply').onchange = (e) => saveSetting({ speakVoiceReplies: e.target.checked });
+$('#set-voice').onchange = (e) => saveSetting({ voiceName: e.target.value });
+$('#set-voice-speed').onchange = (e) => saveSetting({ voiceSpeed: Number(e.target.value) });
+$('#btn-voice-test').onclick = async () => {
+  const name = app.hw && app.hw.identity ? app.hw.identity.name : 'computer';
+  await saveSetting({ voiceName: $('#set-voice').value, voiceSpeed: Number($('#set-voice-speed').value) });
+  speaker.speakText(`Hi! This is how I sound. I'm running privately on this ${name}.`);
+};
+$('#set-thinking').onchange = (e) => saveSetting({ thinking: e.target.checked });
+$('#set-remote').onchange = async (e) => { await saveSetting({ remoteAccess: e.target.checked }); setTimeout(renderRemoteSetting, 400); };
+$('#set-websearch').onchange = (e) => saveSetting({ webSearch: e.target.checked });
+$('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
+$('#set-prefs').onchange = (e) => saveSetting({ preferences: e.target.value });
+$('#btn-prefs-reset').onclick = async () => {
+  await saveSetting({ preferences: null });
+  $('#set-prefs').value = settings.preferences || '';
+  toast('Preferences reset', 'ok', 2000);
+};
+$('#set-live').onchange = (e) => saveSetting({ liveInternet: e.target.checked });
+for (const b of $$('#set-unit button')) b.onclick = () => { setSegmented('#set-unit', b.dataset.value); saveSetting({ tempUnit: b.dataset.value }); };
+for (const b of $$('#set-motion button')) b.onclick = () => { setSegmented('#set-motion', b.dataset.value); saveSetting({ motion: b.dataset.value }); };
+$('#btn-loc-search').onclick = searchPlace;
+$('#loc-query').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlace(); } });
+$('#btn-loc-auto').onclick = async () => {
+  await pai.setLocation(null);
+  settings = await pai.getSettings();
+  renderLocationSetting();
+};
+
+// ---------- start ----------
+(async () => {
+  settings = await pai.getSettings();
+  history = (await pai.loadChat()) || [];
+  pai.onState(applyState);
+  applyState(await pai.getState());
+  renderHistory();
+})();

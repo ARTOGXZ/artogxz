@@ -1,0 +1,42 @@
+AEVA
+====
+
+A private AI assistant that runs entirely from this drive. Nothing is installed
+on the computer, and your chats stay on the drive.
+
+START
+  Mac      double-click "Aeva (Mac)"
+  Windows  double-click "Aeva (Windows)"
+  Linux    open a terminal on the drive and run:
+           bash "Aeva System/launchers/start-linux.sh"
+
+  The first start on a Mac takes up to a minute while Aeva prepares itself.
+  If macOS asks whether Aeva may use files on a removable volume, choose Allow.
+
+WHAT IS ON THIS DRIVE
+  Aeva (Mac)          starts Aeva on a Mac (on Windows this shows as a folder: ignore it)
+  Aeva (Windows)      starts Aeva on Windows (on a Mac it shows as "Aeva (Windows).exe")
+  AI Vault            your encrypted vault: your files, memories, notes and chats
+  READ ME.txt         this file
+  Aeva System         hidden: the app, the AI models (about 18 GB), the AI engine,
+                      your settings and logs. Do not delete, rename or move it.
+
+  To see the hidden folder: Mac: Cmd+Shift+. in Finder.
+                            Windows: View > Show > Hidden items.
+
+USING IT
+  A small orb stays above other windows. Click it, or press Ctrl+Shift+Space
+  (Cmd+Shift+Space on a Mac), to open the chat. Esc shrinks it back.
+  Ctrl+Shift+S takes a screenshot and asks about it.
+  Settings (the gear in the chat) has Voice, Answers, Phone & iPad and more.
+
+PRIVATE VAULT
+  The "AI Vault" folder is encrypted with your password. Open it with the lock
+  button in the chat window. Keep your recovery code safe: without the password
+  or the code, nobody can open it. Back it up by copying the whole folder.
+
+PHONE AND IPAD
+  Settings > Phone & iPad lets you use Aeva from a phone on the same Wi-Fi while
+  this computer runs it.
+
+Before unplugging the drive, quit Aeva from its menu-bar/tray icon.

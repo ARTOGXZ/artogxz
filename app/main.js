@@ -1450,7 +1450,9 @@ async function speak({ text, voice, speed }) {
   const voices = state.voice.voices || [];
   const v = voices.includes(voice) ? voice : (voices.includes(catalog.voice.defaultVoice) ? catalog.voice.defaultVoice : voices[0]);
   try {
-    const wav = await voiceEngine.tts({ text: String(text).slice(0, 2000), voice: v, speed: Math.min(1.5, Math.max(0.7, Number(speed) || 1)) });
+    const wav = await voiceEngine.tts({ text: String(text).slice(0, 2000), voice: v, speed: Math.min(1.5, Math.max(0.7, Number(speed) || 1)),
+      // A stuck voice engine would keep Aeva "speaking" (no wake word, no conversation mode).
+      signal: AbortSignal.timeout(20000) });
     return { wav };
   } catch (err) {
     return { fallback: true, error: err.message };

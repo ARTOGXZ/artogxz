@@ -47,6 +47,8 @@ const IgnoreTag = /^<\s*ignore\b/i;
 const Points = require('./renderer/points');
 
 const paths = buildPaths(__dirname);
+require('./lib/applog').attach(paths.logs);
+console.log(`[aeva] starting on ${process.platform} ${process.arch}, Electron ${process.versions.electron}`);
 app.setName('Aeva');
 fs.mkdirSync(paths.electronData, { recursive: true });
 app.setPath('userData', paths.electronData); // keep browser data on the drive, not the host
@@ -648,6 +650,7 @@ async function boot() {
     if (installed.length === 0) throw new Error(`No models found in ${paths.models}. Run the drive setup (make-drive) first.`);
     const { plan, inputs } = await startEngine(hw, installed);
     publish({ phase: 'ready', plan, inputs, features: featuresFor(plan, inputs), message: 'Ready', error: null });
+    console.log(`[engine] ready: ${plan.model.name}, ${plan.tier.label} mode, hears audio: ${inputs.includes('audio') ? 'yes' : 'no'}`);
     applyWake();
     // The voice loads after the main model, so the two don't compete for the drive.
     setTimeout(() => { startVoice().catch(() => {}); }, 1500);
@@ -686,6 +689,8 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false,
       autoplayPolicy: 'no-user-gesture-required', // spoken answers play without a click
+      // Keep timers on time when the window is covered: conversation mode and the voice use them.
+      backgroundThrottling: false,
     },
   });
   win.setAlwaysOnTop(true, 'screen-saver');
@@ -873,6 +878,7 @@ actions.on('timer', (t) => {
   publish({ timers: actions.list() });
 });
 wake.on('wake', (m) => {
+  console.log("[wake] heard the name");
   if (win && !win.isDestroyed()) win.webContents.send('wake', m);
   wake.reset();
 });

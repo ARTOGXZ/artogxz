@@ -296,7 +296,7 @@ Aeva System/         hidden, so it isn't deleted by accident:
   app/               the assistant (Electron app, shared by all systems)
   runtime/           per system: Electron and the llama.cpp engine
   models/            GGUF model files
-  data/              settings, chats, logs
+  data/              settings, chats, logs (logs/aeva.log: what the app did, see Development)
   launchers/         start-mac.sh, start-windows.bat, start-linux.sh
 ```
 
@@ -337,6 +337,8 @@ npm install
 npm test     # unit tests + engine tests against a stand-in llama-server
 # PORTABLE_AI_STT_DIR=<folder with the Moonshine tiny files> npm test   also runs the speech-to-text tests
 ```
+
+**Log:** the app writes what it does to `Aeva System/data/logs/aeva.log` (model ready, wake word heard, errors; 2 MB, then `aeva.old.log`). The log on the drive isn't encrypted, so lines about searches, actions, documents and calendar dates are left out and quoted text is blanked; the full messages only go to the console. Send this file when something doesn't work.
 
 To run the app from the project folder, put models in `models/` (for example `node scripts/make-drive.js . --models qwen3vl-2b --platforms win-x64`) and point it at an unpacked llama.cpp build: `npm start -- --engine-dir=/path/to/llama.cpp/bin`.
 

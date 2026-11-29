@@ -44,7 +44,13 @@ class Speaker {
   feed(full, final = false) {
     if (!this.active) return;
     this.stream.push(full, final).forEach((s) => this.enqueue(s));
-    if (final) this.active = false;
+    if (final) {
+      this.active = false;
+      // Everything was already spoken (the answer ended with a tag, such as an action):
+      // nothing else will end "speaking", and while it lasts the wake word gets no sound
+      // and conversation mode doesn't listen.
+      if (this.pending <= 0) setSpeaking(false);
+    }
   }
 
   speakText(text) {

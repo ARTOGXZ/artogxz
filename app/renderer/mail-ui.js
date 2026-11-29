@@ -168,8 +168,8 @@ async function renderNetworkPage() {
 // ---------- morning summary ----------
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-function openButton(url) {
-  const b = el('button', 'pill', 'Open in Gmail');
+function openButton(url, text = 'Open in Gmail') {
+  const b = el('button', 'pill', text);
   b.onclick = async () => { const r = await pai.openInGmail(url); if (r && r.error) toast(r.error, 'error'); };
   return b;
 }
@@ -193,6 +193,66 @@ function mailRow(it, line, extra) {
   if (extra) c.append(extra);
   if (it.open) { const b = el('div', 'brief-actions'); b.append(openButton(it.open)); c.append(b); }
   return c;
+}
+
+// The Important section, grouped by what the mail is about (lib/brief.js CATEGORIES; a
+// summary made before categories existed has none, so its mail is under Other). Several
+// mails from one sender become one row, because their one-line summaries say the same.
+// Groups that tend to be long (money, service updates, other) start folded when they
+// have more than two mails; the header still says who they are from.
+const CATEGORIES = [
+  ['people', 'People & work', true], ['security', 'Account security', true], ['travel', 'Bookings & travel', true],
+  ['money', 'Money', false], ['updates', 'Service updates', false], ['other', 'Other', false],
+];
+
+function senderRows(items) {
+  const bySender = new Map();
+  for (const it of items) {
+    const key = (it.address || it.from || '').toLowerCase();
+    if (!bySender.has(key)) bySender.set(key, []);
+    bySender.get(key).push(it);
+  }
+  return [...bySender.values()].map((list) => {
+    if (list.length === 1) return mailRow(list[0], list[0].summary);
+    const c = el('div', 'cell stack brief-row');
+    const top = el('div', 'brief-top');
+    top.append(el('strong', null, list[0].from), el('span', 'value', `${list.length} mails`));
+    c.append(top);
+    for (const it of list) {
+      const line = el('div', 'brief-mini');
+      line.append(el('span', 'brief-time', fmtTime(it.date)), el('span', 'brief-subject', it.subject));
+      if (it.open) line.append(openButton(it.open, 'Open'));
+      c.append(line);
+    }
+    return c;
+  });
+}
+
+function importantSection(items) {
+  const wrap = el('div', 'brief-section');
+  wrap.append(el('p', 'group-title', `Important${items.length ? ` · ${items.length}` : ''}`));
+  if (!items.length) {
+    const g = el('div', 'group');
+    g.append(el('div', 'cell muted', 'Nothing that needs you.'));
+    wrap.append(g);
+    return wrap;
+  }
+  const sorted = [...items].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  for (const [id, label, openByDefault] of CATEGORIES) {
+    const list = sorted.filter((it) => (CATEGORIES.some((c) => c[0] === it.category) ? it.category : 'other') === id);
+    if (!list.length) continue;
+    const box = el('details', 'brief-cat');
+    box.open = openByDefault || list.length <= 2;
+    const head = el('summary', 'brief-cat-head');
+    const senders = [...new Set(list.map((it) => it.from))];
+    head.append(el('span', 'brief-cat-label', label), el('span', 'brief-cat-count', String(list.length)),
+      el('span', 'brief-cat-from', senders.slice(0, 3).join(', ') + (senders.length > 3 ? ` +${senders.length - 3}` : '')));
+    const g = el('div', 'group');
+    g.append(...senderRows(list));
+    box.append(head, g);
+    wrap.append(box);
+  }
+  return wrap;
 }
 
 async function renderBrief() {
@@ -220,7 +280,7 @@ async function renderBrief() {
       return mailRow({ ...it, from: `${it.from} <${it.address}>` }, '', w);
     }, ''));
   }
-  body.append(section('Important', b.important, (it) => mailRow(it, it.summary), 'Nothing that needs you.'));
+  body.append(importantSection(b.important));
   if (b.calendar) {
     body.append(section('Today', b.calendar, (ev) => {
       const c = el('div', 'cell brief-event');

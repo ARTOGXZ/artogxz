@@ -215,7 +215,7 @@ A **morning summary** of your Gmail and today's Google Calendar, ready at a time
 | Section | What goes there |
 |---|---|
 | Be careful | Mail whose sender Gmail couldn't confirm (DMARC failed, or SPF failed without DKIM), or that claims to be a brand (Amazon, PayPal, …) from another domain. Never summarized, so its text can't steer the AI. |
-| Important | Mail the local model judges needs you (people, work, money, deadlines, bookings, account security), one line each. Newsletters and notices are dropped. |
+| Important | Mail the local model judges needs you, one line each, grouped as People & work, Account security, Bookings & travel, Money, Service updates and Other (the model picks the group; if it gives none, the subject's words decide). Several mails from one sender become one row with each subject and time. Money, Service updates and Other start folded when they hold more than two mails; the header still shows the count and senders. Newsletters and notices are dropped. |
 | Today | Today's calendar events. |
 | Jobs | Job alerts and job mail (LinkedIn, Naukri, Indeed, …): role, company, place. "Jobs I'm looking for" narrows the list. |
 | Orders & deliveries | Order, shipping and delivery mail (Amazon, Flipkart, Myntra, couriers, …): item and status. |

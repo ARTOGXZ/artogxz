@@ -24,6 +24,33 @@ const SHOP_SENDERS = ['amazon.in', 'amazon.com', 'amazon.co.uk', 'flipkart.com',
 const ORDER_WORDS = /\b(order(ed)?|shipped|shipment|dispatched|out for delivery|delivered|delivery|arriving|tracking|track your|package|parcel|courier|refund|return pick-?up|invoice for your order)\b/i;
 const JOB_WORDS = /\b(job alerts?|new jobs?|jobs? (for|matching|you may)|is hiring|we'?re hiring|your application|application (received|status|update)|interview|recruiter|job opening|vacanc(y|ies))\b/i;
 
+// Groups for the Important section, in the order they are shown. The model picks one per
+// mail; when it doesn't (or gives something else), categoryOf() guesses from the words.
+const CATEGORIES = [
+  { id: 'people', label: 'People & work' },
+  { id: 'security', label: 'Account security' },
+  { id: 'travel', label: 'Bookings & travel' },
+  { id: 'money', label: 'Money' },
+  { id: 'updates', label: 'Service updates' },
+  { id: 'other', label: 'Other' },
+];
+const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
+const CATEGORY_WORDS = [
+  ['security', /\b(sign[- ]?in|log[- ]?in|login attempt|new device|password|verification code|one[- ]time password|otp|2-step|two[- ]factor|security alert|suspicious|unusual activity|account (locked|access))\b/i],
+  ['travel', /\b(ticket|booking|booked|pnr|flight|boarding|bus|train|irctc|hotel|check[- ]?in|reservation|itinerary|appointment|cab|trip)\b/i],
+  ['money', /\b(debited|credited|transaction|payment|paid|bill|due|emi|bank|a\/c|account no|credit card|debit card|upi|statement|invoice|salary|refund|inr|rs\.?|₹|declined)\b/i],
+  ['updates', /\b(terms|policy|policies|privacy|updates? to (our|your)|changes to|service update|we'?re updating|account update)\b/i],
+];
+
+function categoryOf(m, fromModel) {
+  if (CATEGORY_IDS.includes(fromModel)) return fromModel;
+  // The subject first: bank alerts often say "never share your OTP" in the text.
+  for (const text of [m.subject, String(m.text || '').slice(0, 300)]) {
+    for (const [id, re] of CATEGORY_WORDS) if (re.test(text)) return id;
+  }
+  return 'other';
+}
+
 const domainOf = (addr) => String(addr || '').split('@').pop().toLowerCase();
 const fromList = (domain, list) => list.some((d) => domain === d || domain.endsWith(`.${d}`));
 
@@ -48,7 +75,7 @@ function mailBlock(list, chars) {
 const SCHEMAS = {
   important: {
     type: 'object',
-    properties: { items: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer' }, important: { type: 'boolean' }, summary: { type: 'string' } }, required: ['n', 'important', 'summary'] } } },
+    properties: { items: { type: 'array', items: { type: 'object', properties: { n: { type: 'integer' }, important: { type: 'boolean' }, category: { type: 'string', enum: CATEGORY_IDS }, summary: { type: 'string' } }, required: ['n', 'important', 'category', 'summary'] } } },
     required: ['items'],
   },
   jobs: {
@@ -65,7 +92,7 @@ const SCHEMAS = {
 
 function prompts(kind, list, chars, interests = '') {
   const task = {
-    important: 'Task: for each email, decide whether the user needs to see it today. Important: mail from a real person, work, money (bills, payments, salary, bank), deadlines, appointments, bookings and travel, account security for services the user uses, government or official mail. Not important: newsletters, marketing, sales, social media notices, automated notices that need nothing from the user. For each email write one plain sentence (at most 25 words) saying what it is and what the user needs to do, if anything. Answer with JSON only.',
+    important: 'Task: for each email, decide whether the user needs to see it today. Important: mail from a real person, work, money (bills, payments, salary, bank), deadlines, appointments, bookings and travel, account security for services the user uses, government or official mail. Not important: newsletters, marketing, sales, social media notices, automated notices that need nothing from the user. For each email also give a category: people (a real person, work, school), security (sign-ins, passwords, codes, security alerts), travel (tickets, bookings, appointments), money (bank alerts, payments, bills, cards, salary), updates (changes to a service\'s terms, policies or account), other. For each email write one plain sentence (at most 25 words) saying what it is and what the user needs to do, if anything. Answer with JSON only.',
     jobs: `Task: list the job openings in these emails: job title, company and place (city, or "Remote"). One entry per opening, at most 8 per email. Skip anything that is not a job opening.${interests ? ` The user is looking for: ${interests}. List only openings that fit that.` : ''} Answer with JSON only.`,
     orders: 'Task: for each email about an order or delivery, give the item (short name, as in the email) and the status in a few words, for example "Out for delivery today", "Shipped, arriving Thursday", "Delivered", "Refund started". Answer with JSON only.',
   }[kind];
@@ -175,7 +202,7 @@ class MorningBrief {
         if (groups.other.length) {
           progress(`Summarizing ${groups.other.length} mails…`);
           const rows = await this.ask('important', groups.other, signal);
-          brief.important = rows.filter((r) => r.important).map((r) => ({ ...ref(r.mail), summary: clean(r.summary, 300) }));
+          brief.important = rows.filter((r) => r.important).map((r) => ({ ...ref(r.mail), category: categoryOf(r.mail, r.category), summary: clean(r.summary, 300) }));
           brief.counts.skipped = groups.other.length - brief.important.length;
         }
         if (groups.jobs.length) {
@@ -194,7 +221,7 @@ class MorningBrief {
         // The model failed: still show the subjects, so nothing is lost.
         this.log(`[brief] model: ${err.message}`);
         brief.errors.push({ part: 'summary', message: `Couldn't summarize (${err.message}). Showing subjects instead.` });
-        brief.important = groups.other.map((m) => ({ ...ref(m), summary: '' }));
+        brief.important = groups.other.map((m) => ({ ...ref(m), category: categoryOf(m), summary: '' }));
         brief.orders = groups.orders.map((m) => ({ ...ref(m), item: m.subject, status: '' }));
         brief.jobs = groups.jobs.map((m) => ({ title: m.subject, company: m.from.name || '', place: '', open: m.open }));
       }
@@ -232,4 +259,4 @@ function isDue({ now, time = '07:00', latest }) {
   return failed && now - made >= 15 * 60 * 1000;
 }
 
-module.exports = { MorningBrief, sortMail, prompts, parseJson, isDue, localDay, GMAIL_QUERY, SCHEMAS, UNTRUSTED };
+module.exports = { CATEGORIES, categoryOf, MorningBrief, sortMail, prompts, parseJson, isDue, localDay, GMAIL_QUERY, SCHEMAS, UNTRUSTED };

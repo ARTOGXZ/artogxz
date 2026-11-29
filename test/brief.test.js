@@ -132,3 +132,40 @@ test('without Gmail, or when the model fails, the summary still says what happen
     server.close();
   }
 });
+
+test('important mail gets a category: the model\'s, or one guessed from the subject', () => {
+  const { categoryOf, CATEGORIES, SCHEMAS } = require('../app/lib/brief');
+  const item = SCHEMAS.important.properties.items.items;
+  assert.deepStrictEqual(item.properties.category.enum, CATEGORIES.map((c) => c.id));
+  assert.ok(item.required.includes('category'));
+  const m = (subject, text = '') => ({ subject, text });
+  assert.strictEqual(categoryOf(m('Lunch tomorrow?'), 'people'), 'people');
+  assert.strictEqual(categoryOf(m('Lunch tomorrow?'), 'nonsense'), 'other');
+  assert.strictEqual(categoryOf(m('INR 105.00 was debited from your A/c no. XX0158.', 'Never share your OTP with anyone.')), 'money');
+  assert.strictEqual(categoryOf(m('Transaction declined for Axis Bank Ace Credit Card no. XX5377')), 'money');
+  assert.strictEqual(categoryOf(m('Updates to Discord\'s Policies')), 'updates');
+  assert.strictEqual(categoryOf(m('Your Scapia Bus Ticket Confirmation')), 'travel');
+  assert.strictEqual(categoryOf(m('New sign-in to your Google Account')), 'security');
+  assert.strictEqual(categoryOf(m('Quick question', 'Can you send the file?')), 'other');
+});
+
+test('the summary keeps the model\'s category and falls back to a guess', { skip: !cert && 'openssl not available' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-brief-'));
+  const { server, port } = await startImap({ cert, messages: sampleMessages() });
+  try {
+    const { accounts, store } = setup(dir);
+    const chat = async (messages, { schema }) => {
+      if (schema.required[0] !== 'items') return '{"jobs":[],"orders":[]}';
+      const subjects = [...messages[1].content.matchAll(/^Subject: (.*)$/gm)].map((x) => x[1]);
+      return JSON.stringify({ items: subjects.map((s, i) => ({ n: i + 1, important: true, summary: 'x', ...(i === 0 ? { category: 'people' } : {}) })) });
+    };
+    const b = new MorningBrief({ accounts, store, chat, guard: new NetGuard({ extra: { mail: ['127.0.0.1'] } }), imap: { host: '127.0.0.1', port, tlsOptions: { ca: cert.cert } }, now: () => new Date(2026, 10, 30, 7) });
+    const brief = await b.build();
+    assert.strictEqual(brief.important.length, 1); // the sample inbox has one mail outside jobs, orders and careful
+    assert.strictEqual(brief.important[0].category, 'people');
+    const ids = require('../app/lib/brief').CATEGORIES.map((c) => c.id);
+    for (const it of brief.important) assert.ok(ids.includes(it.category), it.category);
+  } finally {
+    server.close();
+  }
+});

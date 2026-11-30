@@ -33,13 +33,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 //   reuse the start of a chat. The default keeps up to 32 per chat; a few are enough here.
 // embedding: a server that only turns text into vectors (/v1/embeddings); the whole
 // text is one batch, which models that read in both directions need.
-function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false }) {
+// cool (Settings → This device → Keep it cool): fewer threads and smaller batches, so the
+//   chip works less hard at once. It does not change the work per word, so it helps most
+//   while the engine reads a question (prompt, images, audio); answers come a little slower.
+const COOL = { batch: 256, ubatch: 128 };
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0 }) {
   const args = ['-m', modelPath, '--host', '127.0.0.1', '--port', String(port),
     '-c', String(contextTokens), '-np', '1', '--no-webui', '--alias', 'local',
     '--cache-ram', '0', '--ctx-checkpoints', '4'];
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
+  if (cool && !embedding) {
+    if (threads > 0) args.push('-t', String(threads), '-tb', String(threads));
+    args.push('-b', String(COOL.batch), '-ub', String(COOL.ubatch));
+  }
   return args;
 }
 
@@ -59,10 +67,10 @@ class Engine extends EventEmitter {
   }
 
   // Resolves when the model is loaded; rejects with the engine's last log lines if it fails.
-  async start({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false }) {
+  async start({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0 }) {
     await this.stop();
     const port = await freePort();
-    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding });
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads });
 
     fs.mkdirSync(this.logDir, { recursive: true });
     const log = fs.createWriteStream(path.join(this.logDir, this.logName));
@@ -234,4 +242,4 @@ async function* parseSse(body) {
   }
 }
 
-module.exports = { Engine, parseSse, freePort, serverArgs };
+module.exports = { Engine, parseSse, freePort, serverArgs, COOL };

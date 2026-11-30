@@ -118,8 +118,11 @@ class MorningBrief {
   // accounts: SecretFile with { gmail: { user, password } }; store: SecretFile for the result.
   // chat(messages, { maxTokens, schema, signal }) -> text: the local model.
   // calendar: async () => today's events, or null when not connected.
-  constructor({ accounts, store, guard, chat, calendar = async () => null, imap = {}, now = () => new Date(), log = () => {}, maxMails = 60, batch = 10, chars = 600 }) {
-    Object.assign(this, { accounts, store, guard, chat, calendar, imap, now, log, maxMails, batch, chars });
+  // pauseMs(): a break between model requests (Keep it cool), so a long summary doesn't keep
+  // the chip at full load for minutes.
+  constructor({ accounts, store, guard, chat, calendar = async () => null, imap = {}, now = () => new Date(), log = () => {}, maxMails = 60, batch = 10, chars = 600, pauseMs = () => 0, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+    Object.assign(this, { accounts, store, guard, chat, calendar, imap, now, log, maxMails, batch, chars, pauseMs, sleep });
+    this.asked = 0;
     this.running = null;
   }
 
@@ -162,6 +165,8 @@ class MorningBrief {
     const out = [];
     for (let i = 0; i < list.length; i += this.batch) {
       if (signal && signal.aborted) throw new Error('stopped');
+      const pause = this.asked++ > 0 ? Number(this.pauseMs()) || 0 : 0;
+      if (pause > 0) await this.sleep(pause);
       const part = list.slice(i, i + this.batch);
       const text = await this.chat(prompts(kind, part, this.chars, interests), { maxTokens: 120 + part.length * (kind === 'jobs' ? 160 : 70), schema: SCHEMAS[kind], signal });
       const json = parseJson(text) || {};
@@ -182,6 +187,7 @@ class MorningBrief {
 
   async run({ signal, progress = () => {}, interests = '' } = {}) {
     const started = this.now();
+    this.asked = 0;
     const brief = { at: started.toISOString(), day: localDay(started), important: [], jobs: [], orders: [], careful: [], calendar: null, counts: { mails: 0, skipped: 0 }, errors: [] };
     let mails = null;
     try {

@@ -150,6 +150,14 @@ Aeva checks the computer's temperature while it works:
 - **Hot:** 20-second breaks, answers 40% shorter, no "think longer". After 3 minutes, a lighter model is used until restart.
 - **Too hot:** the answer stops, both models unload, and the app waits. It resumes by itself once the computer has stayed cool.
 
+**Keep it cool** (Settings → This device, off by default) lowers the load before the computer gets warm:
+
+- The engine runs with a third of the processor threads (at least 2) and smaller batches (`-t`, `-tb`, `-b 256`, `-ub 128`). On a Mac the model runs on the GPU (Metal), so this mostly eases the reading of questions, images and audio; the work per word written stays the same.
+- At least 5 s between answers, also while the computer is cool.
+- The automatic model choice skips the 12B and 26B models (about three times the work per word of E4B). A model chosen in Settings is still used, the uncensored 12B included.
+- The morning summary takes a 10 s break between model requests.
+- Turning it on or off reloads the model. How much cooler and slower it makes a Mac has not been measured.
+
 Levels rise at once and fall only after 45 s of cooler readings. A chip next to the clock shows Warm, Hot or Too hot, and Settings → This device shows the readings. Computers also protect themselves (throttling, then shutdown); this adds an earlier, gentler step.
 
 ### Design

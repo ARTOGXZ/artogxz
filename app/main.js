@@ -89,6 +89,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   bargeIn: true,        // talking over Aeva stops her and records the new question
   wakeWord: true,       // listen for "Aeva" all the time (the microphone stays on)
   shortVoice: true,     // answers to spoken questions are short and made to be heard
+  coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
@@ -260,6 +261,7 @@ const brief = new MorningBrief({
   calendar: async () => (gcal.connected ? gcal.today() : null),
   imap: imapOptions,
   log: (m) => console.log(m),
+  pauseMs: () => (settings.get().coolMode ? 10000 : 0), // Keep it cool: 10 s between model requests
 });
 
 // What the window may know about the summary without asking: never the mail itself.
@@ -652,19 +654,22 @@ function featuresFor(plan, inputs) {
 }
 
 async function startEngine(hw, installed) {
-  let plan = makePlan(catalog, installed, hw.budget, heatModel || settings.get().modelOverride);
+  const cool = Boolean(settings.get().coolMode);
+  let plan = makePlan(catalog, installed, hw.budget, heatModel || settings.get().modelOverride, { cool });
   // Try the chosen model; if it cannot load, fall back to smaller ones.
   const candidates = [plan.model, ...installed.filter((m) => m.needGB < plan.model.needGB).sort((a, b) => b.needGB - a.needGB)];
   const engineDirs = [hw.engineDir, ...paths.engineDirs.filter((d) => d !== hw.engineDir)];
   let lastError = null;
   for (const model of candidates) {
-    if (model.id !== plan.model.id) plan = makePlan(catalog, installed, hw.budget, model.id);
+    if (model.id !== plan.model.id) plan = makePlan(catalog, installed, hw.budget, model.id, { cool });
     const files = modelFiles(model, paths.models);
     for (const engineDir of engineDirs) {
       publish({ phase: 'loading', plan, loadSeconds: 0, message: `Loading ${model.name} (${model.sizeGB} GB) from the drive…` });
       try {
         const { inputs } = await engine.start({
           engineDir, modelPath: files.model, mmprojPath: files.mmproj, contextTokens: plan.tier.contextTokens,
+          // Keep it cool: a third of the processor threads (at least 2).
+          cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
         });
         return { plan, inputs, engineDir };
       } catch (err) {
@@ -1058,7 +1063,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
   try {
     // When the computer is warm, leave a short break between answers so it can cool.
     const level = thermal.level;
-    const wait = lastAnswerEnd + (level === 'hot' ? 20000 : level === 'warm' ? 5000 : 0) - Date.now();
+    // Keep it cool: at least 5 s between answers, also while the computer is still cool.
+    const wait = lastAnswerEnd + (level === 'hot' ? 20000 : level === 'warm' || settings.get().coolMode ? 5000 : 0) - Date.now();
     if (wait > 0) {
       reply({ type: 'status', message: `Letting the computer cool down for ${Math.ceil(wait / 1000)} s…` });
       await new Promise((r) => { const t = setTimeout(r, wait); controller.signal.addEventListener('abort', () => { clearTimeout(t); r(); }); });
@@ -1302,20 +1308,26 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
   if ('preferences' in clean) clean.preferences = clean.preferences == null ? DEFAULT_PREFERENCES : String(clean.preferences).slice(0, MAX_PREFERENCES);
+  const before = settings.get();
   const next = settings.set(clean);
   if (win && clean.opacity) win.setOpacity(Math.min(1, Math.max(0.5, Number(clean.opacity))));
   if ('toggleHotkey' in clean || 'screenHotkey' in clean || 'talkHotkey' in clean) registerHotkeys();
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();
+  // Keep it cool changes the engine's settings and maybe the model: load it again.
+  if ('coolMode' in clean && clean.coolMode !== before.coolMode) {
+    for (const c of active.values()) c.abort();
+    boot();
+  }
   if ('liveInternet' in clean || 'tempUnit' in clean) {
     publish({ live: live.snapshot() });
     live.refresh({ force: true }).then((s) => publish({ live: s })).catch(() => {});

@@ -1119,6 +1119,18 @@ function renderDevice() {
     body.append(el('p', 'footnote', t.note || ''));
   }
 
+  // Keep it cool: less load before the computer gets warm (main.js, lib/engine.js).
+  const gc = el('div', 'group');
+  const coolRow = el('label', 'cell');
+  const coolSw = el('input', 'switch');
+  coolSw.type = 'checkbox';
+  coolSw.id = 'set-cool';
+  coolSw.checked = Boolean(settings.coolMode);
+  coolSw.onchange = (e) => saveSetting({ coolMode: e.target.checked });
+  coolRow.append(el('span', 'label', 'Keep it cool'), coolSw);
+  gc.append(coolRow);
+  body.append(gc, el('p', 'footnote', 'Puts less load on the computer, so it should stay cooler and quieter (not measured), and answers come a bit slower: the AI uses fewer processor threads and smaller batches, waits 5 s between answers, and takes 10 s breaks while making the morning summary. The 12B models are used only if you choose one below; otherwise Gemma 4 E4B. Turning it on or off reloads the model.'));
+
   body.append(el('p', 'group-title', 'Hardware'));
   const accel = { metal: 'Apple GPU (Metal)', gpu: b.gpuName || 'Graphics card', cpu: 'Processor only' }[b.accel];
   const g1 = el('div', 'group');

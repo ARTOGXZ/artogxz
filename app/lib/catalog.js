@@ -26,7 +26,10 @@ function installedModels(catalog, modelsDir) {
 function plan(catalog, installed, budget, overrideId) {
   if (installed.length === 0) return null;
   const bySize = [...installed].sort((a, b) => b.needGB - a.needGB);
-  const auto = bySize.find((m) => fits(m, budget)) || bySize[bySize.length - 1];
+  // Models marked "manual" (the uncensored one) are never picked automatically.
+  const autoList = bySize.filter((m) => !m.manual);
+  const pool = autoList.length ? autoList : bySize;
+  const auto = pool.find((m) => fits(m, budget)) || pool[pool.length - 1];
   const override = overrideId ? installed.find((m) => m.id === overrideId) : null;
   const model = override || auto;
   return {
@@ -36,7 +39,7 @@ function plan(catalog, installed, budget, overrideId) {
     fitsDevice: fits(model, budget),
     tierId: model.tier,
     tier: catalog.tiers[model.tier],
-    options: bySize.map((m) => ({ id: m.id, name: m.name, tier: m.tier, sizeGB: m.sizeGB, needGB: m.needGB, fits: fits(m, budget) })),
+    options: bySize.map((m) => ({ id: m.id, name: m.name, tier: m.tier, sizeGB: m.sizeGB, needGB: m.needGB, fits: fits(m, budget), note: m.note || '' })),
   };
 }
 

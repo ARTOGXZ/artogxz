@@ -177,3 +177,28 @@ test('every catalog model has a known tier and plausible sizes', () => {
   assert.strictEqual(platformKey('darwin', 'arm64'), 'mac-arm64');
   assert.ok(path.isAbsolute(__dirname));
 });
+
+test('the uncensored model is used only when chosen, and shares the official vision file', () => {
+  const { plan: makePlan, modelFiles } = require('../app/lib/catalog');
+  const cat = require('../app/catalog.json');
+  const unc = cat.models.find((m) => m.id === 'gemma4-12b-uncensored');
+  const normal = cat.models.find((m) => m.id === 'gemma4-12b');
+  assert.ok(unc.manual && unc.optional && /^[0-9a-f]{40}$/.test(unc.revision));
+  assert.ok(Object.values(unc.sha256).every((h) => /^[0-9a-f]{64}$/.test(h)));
+  const budget = { accel: 'metal', budgetGB: 12 }; // like a 16 GB Mac
+  // Both installed: the automatic choice is the normal model, whatever the order.
+  for (const installed of [[unc, normal], [normal, unc]]) {
+    const p = makePlan(cat, installed, budget, null);
+    assert.strictEqual(p.model.id, 'gemma4-12b');
+    assert.strictEqual(p.options.find((o) => o.id === unc.id).fits, true); // it fits; it just isn't picked
+    assert.ok(p.options.find((o) => o.id === unc.id).note.includes('only when you choose'));
+  }
+  const chosen = makePlan(cat, [normal, unc], budget, unc.id);
+  assert.strictEqual(chosen.model.id, unc.id);
+  assert.strictEqual(chosen.overridden, true);
+  // Only the uncensored one on the drive: it is used (nothing else to run).
+  assert.strictEqual(makePlan(cat, [unc], budget, null).model.id, unc.id);
+  // It shares the official vision file with the normal model (same text architecture).
+  assert.strictEqual(modelFiles(unc, '/m').mmproj, modelFiles(normal, '/m').mmproj);
+  assert.strictEqual(unc.mmprojRepo, normal.repo);
+});

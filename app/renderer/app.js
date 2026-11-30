@@ -1063,6 +1063,7 @@ function renderDevice() {
       const lab = el('span', 'label');
       lab.append(el('span', null, o.name));
       lab.append(el('span', 'sub', `${o.tier[0].toUpperCase()}${o.tier.slice(1)} · ${o.sizeGB} GB`));
+      if (o.note) lab.append(el('span', 'sub', o.note));
       row.append(lab);
       row.append(el('span', `badge ${isCur ? 'cur' : o.fits ? 'ok' : 'no'}`, isCur ? 'In use' : o.fits ? 'Runs well' : 'Too big'));
       if (!isCur) {

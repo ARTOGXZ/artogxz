@@ -90,6 +90,26 @@
       "license": "Apache-2.0"
     },
     {
+      "id": "gemma4-12b-uncensored",
+      "name": "Gemma 4 12B Uncensored",
+      "tier": "full",
+      "repo": "huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF",
+      "revision": "2c26f29ecd20b540e66d1f62b5121fb8d251b50b",
+      "file": "Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf",
+      "mmproj": "mmproj-gemma-4-12B-it-Q8_0.gguf",
+      "mmprojRepo": "ggml-org/gemma-4-12B-it-GGUF",
+      "sha256": {
+        "Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf": "8cfe39c96b966b2bc99d908315404914e9128fb35e134ca36f1a199507d6da6b"
+      },
+      "sizeGB": 7.38,
+      "needGB": 9,
+      "activeParamsB": 12,
+      "license": "Apache-2.0",
+      "optional": true,
+      "manual": true,
+      "note": "Uncensored (abliterated by huihui-ai): refuses less. Used only when you choose it."
+    },
+    {
       "id": "gemma4-e4b",
       "name": "Gemma 4 E4B",
       "tier": "standard",

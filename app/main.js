@@ -1369,7 +1369,7 @@ function maybeLighten() {
   if (Date.now() - hotSince < 3 * 60 * 1000 || state.phase !== 'ready' || active.size) return;
   const installed = installedModels(catalog, paths.models);
   const now = state.plan.model;
-  const lighter = installed.filter((m) => m.needGB < now.needGB).sort((a, b) => b.needGB - a.needGB)[0];
+  const lighter = installed.filter((m) => m.needGB < now.needGB && !m.manual).sort((a, b) => b.needGB - a.needGB)[0];
   hotSince = null;
   if (!lighter) return;
   heatModel = lighter.id;

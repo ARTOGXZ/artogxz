@@ -39,7 +39,8 @@ function usage(msg) {
 Options:
   --platforms LIST   Comma-separated: ${Object.keys(PLATFORMS).join(', ')}
                      (default: ${DEFAULT_PLATFORMS.join(',')})
-  --models LIST      "default" (all except optional), "all", "none", or model ids:
+  --models LIST      "default" (all except optional), "all", "none", or model ids
+                     (e.g. "default,gemma4-12b-uncensored" adds one to the usual ones):
 ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.padEnd(9)} ${String(m.sizeGB).padStart(6)} GB${m.optional ? '  (optional)' : ''}`).join('\n')}
   --label NAME       Rename the drive (default: "${DEFAULT_LABEL}"); --no-label keeps its name
   --no-voice         Skip the natural voice (Kokoro, ${catalog.voice.sizeGB} GB); the computer's voice is used
@@ -81,7 +82,8 @@ function selectModels(spec) {
   if (spec === 'none') return [];
   if (spec === 'default') return catalog.models.filter((m) => !m.optional);
   if (spec === 'all') return catalog.models;
-  const ids = spec.split(',').map((s) => s.trim());
+  // "default,gemma4-12b-uncensored": the usual models plus extra ones.
+  const ids = [...new Set(spec.split(',').map((s) => s.trim()).flatMap((id) => (id === 'default' ? catalog.models.filter((m) => !m.optional).map((m) => m.id) : [id])))];
   return ids.map((id) => catalog.models.find((m) => m.id === id) || usage(`Unknown model ${id}`));
 }
 
@@ -207,8 +209,9 @@ async function electronSums(version) {
   return out;
 }
 
-async function hfFileInfo(repo) {
-  const res = await fetchWithRetry(`https://huggingface.co/api/models/${repo}?blobs=true`);
+// revision: a commit to pin to (community repositories can change); default: main.
+async function hfFileInfo(repo, revision) {
+  const res = await fetchWithRetry(`https://huggingface.co/api/models/${repo}${revision ? `/revision/${revision}` : ''}?blobs=true`);
   if (!res.ok) throw new Error(`Hugging Face: cannot read ${repo} (HTTP ${res.status})`);
   const body = await res.json();
   return Object.fromEntries((body.siblings || []).map((s) => [s.rfilename, { size: s.size, sha256: s.lfs && s.lfs.sha256 }]));
@@ -404,12 +407,17 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
   // 3. Models
   console.log('\n[3/3] Downloading models');
   for (const m of [...models, ...(opts.voice ? [catalog.voice] : []), ...(opts.embed ? [catalog.embed] : [])]) {
-    const info = await hfFileInfo(m.repo);
-    for (const file of [m.file, m.mmproj].filter(Boolean)) {
+    // mmprojRepo: the vision file comes from another repository (the official one).
+    const parts = [{ repo: m.repo, revision: m.revision, file: m.file }];
+    if (m.mmproj) parts.push(m.mmprojRepo ? { repo: m.mmprojRepo, file: m.mmproj } : { repo: m.repo, revision: m.revision, file: m.mmproj });
+    for (const { repo, revision, file } of parts) {
+      const info = await hfFileInfo(repo, revision);
       const meta = info[file];
-      if (!meta) throw new Error(`${m.repo} no longer has ${file}. Update app/catalog.json.`);
-      await download(`https://huggingface.co/${m.repo}/resolve/main/${encodeURIComponent(file)}`, path.join(sys, 'models', file),
-        { size: meta.size, sha256: meta.sha256, label: file, verify: opts.verify });
+      if (!meta) throw new Error(`${repo} no longer has ${file}. Update app/catalog.json.`);
+      // A hash in the catalog wins over the one Hugging Face reports, and is always checked.
+      const pinned = m.sha256 && m.sha256[file];
+      await download(`https://huggingface.co/${repo}/resolve/${revision || 'main'}/${encodeURIComponent(file)}`, path.join(sys, 'models', file),
+        { size: meta.size, sha256: pinned || meta.sha256, label: file, verify: opts.verify || Boolean(pinned) });
     }
   }
 

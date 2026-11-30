@@ -333,6 +333,18 @@ All models are Apache-2.0 licensed and come from Hugging Face. They are listed i
 | `gemma4-e4b` | ggml-org/gemma-4-E4B-it-GGUF · Q4_0 + projector | 5.2 GB |
 | `gemma4-12b` | ggml-org/gemma-4-12B-it-GGUF · Q4_0 + projector | 7.4 GB |
 | `gemma4-26b-a4b` (optional) | ggml-org/gemma-4-26B-A4B-it-GGUF · Q4_0 + projector | 15.4 GB |
+| `gemma4-12b-uncensored` (optional) | huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF · Q4_K, pinned to commit `2c26f29e`, SHA-256 checked; uses the official 12B vision projector | 7.4 GB |
+
+### Uncensored Gemma 4 (optional)
+
+`gemma4-12b-uncensored` is Gemma 4 12B with its refusals removed ("abliterated" by huihui-ai, from Google's QAT Q4_0 weights; only layers 23–36 were changed). It isn't smarter than the normal 12B: it answers things the normal model declines or hedges on, with fewer warnings. Removing refusals can cost some accuracy; its makers publish no measurements. It has no content filtering, so what it writes is your responsibility (see the warnings on its model card).
+
+- **Add it to a drive:** `bash SETUP-DRIVE-MAC.command --models default,gemma4-12b-uncensored` (Windows: `SETUP-DRIVE-WINDOWS.bat --models default,gemma4-12b-uncensored`). Models already on the drive are kept, not downloaded again. 7.4 GB more.
+- **Use it:** Settings → This device → pick **Gemma 4 12B Uncensored**. It is **never picked automatically**, and heat protection never switches to it; **Go back to the automatic choice** returns to the normal model. It needs the same memory as the normal 12B.
+- **Pinned:** the download is fixed to the repository commit checked when it was added, and the file's SHA-256 is in `app/catalog.json`, so a later change in that community repository can't change what gets installed.
+- **Vision:** its text layers match the official 12B exactly (architecture `gemma4`, 667 tensors, identical settings), so it uses the official vision projector already on the drive. huihui-ai's own projector lacks one setting (`clip.use_gelu`) that the official one has.
+- **Aeva's own protections don't depend on the model:** links are removed from mail, mail can't trigger actions, calendar changes need Confirm, and the network guard still applies. A model without refusals is likelier to go along with instructions hidden in a page or mail; these checks are in the app's code for that reason.
+- **Not tested on real hardware:** checked by comparing the file headers with the official model, not by running it.
 
 The engine is pinned to llama.cpp release `b12822` and the app to Electron `45.5.0`. llama-server runs with `--cache-ram 0` and `--ctx-checkpoints 4`: by default this version keeps up to 8 GB of earlier prompts in RAM and up to 32 snapshots per chat, which on a Mac shares memory with the model and could slow every answer after a long chat.
 

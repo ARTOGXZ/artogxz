@@ -203,3 +203,14 @@ test('morning summary and spoken questions for paired phones only', async () => 
     assert.ok([400, 413].includes(long.status));
   } finally { await srv.stop(); }
 });
+
+test('phone page: every static file exists; the manifest lists the home screen icons', () => {
+  const { STATIC } = require('../app/lib/remote');
+  const dir = path.join(__dirname, '..', 'app', 'renderer');
+  for (const [route, [file]] of Object.entries(STATIC)) assert.ok(fs.existsSync(path.join(dir, file)), `${route} -> ${file}`);
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.webmanifest'), 'utf8'));
+  for (const icon of m.icons) assert.ok(STATIC[icon.src], icon.src);
+  assert.ok(m.icons.some((i) => i.purpose === 'maskable'));
+  const html = fs.readFileSync(path.join(dir, 'remote.html'), 'utf8');
+  for (const href of html.match(/href="(\/[^"]+)"/g).map((h) => h.slice(6, -1))) assert.ok(STATIC[href], href);
+});

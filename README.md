@@ -185,7 +185,7 @@ Use Aeva from a phone or iPad on the same Wi-Fi. The model keeps running on the 
 
 1. On the computer: Settings → **Phone & iPad** → turn on **Use Aeva from my phone or iPad**. If the computer asks whether Aeva may accept incoming connections, choose **Allow**.
 2. Scan the QR code with the phone's camera and tap the link. Or open the address shown (for example `http://192.168.1.20:8765`) in Safari or Chrome and type the 8-character code.
-3. Optional: in Safari, Share → **Add to Home Screen**, to open Aeva like an app.
+3. Optional: in Safari, Share → **Add to Home Screen**, to open Aeva like an app. The page gives iOS a full-square 180 px icon (iOS rounds the corners) and Android a web app manifest with normal and maskable icons.
 
 On the phone you can chat, send photos (in Standard and Full mode), hear answers in the same voice, read the morning summary (sunrise button), and use web search, your preferences and, while the vault is unlocked on the computer, your memories. Chats from the phone are kept only in that browser tab.
 
@@ -372,6 +372,8 @@ npm test     # unit tests + engine tests against a stand-in llama-server
 ```
 
 **Log:** the app writes what it does to `Aeva System/data/logs/aeva.log` (model ready, wake word heard, errors; 2 MB, then `aeva.old.log`). The log on the drive isn't encrypted, so lines about searches, actions, documents and calendar dates are left out and quoted text is blanked; the full messages only go to the console. Send this file when something doesn't work.
+
+**Icons:** the logo is a plain orange tile (`#FFA42E`). `scripts/make-icons.js` draws it and exports every file from one design: the macOS `.icns` (Apple's grid: an 824 px tile on 1024, with a soft shadow), the Windows `.ico` (16–256 px), the window and tray icons, and the phone icons and manifest. It needs Playwright with Chromium; the exported files are committed. After changing `icon.ico`, rebuild the Windows launcher with `bash scripts/build-windows-launcher.sh`. The Mac menu bar keeps its black-and-white outline icon, which macOS requires there.
 
 To run the app from the project folder, put models in `models/` (for example `node scripts/make-drive.js . --models qwen3vl-2b --platforms win-x64`) and point it at an unpacked llama.cpp build: `npm start -- --engine-dir=/path/to/llama.cpp/bin`.
 

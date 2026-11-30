@@ -41,6 +41,12 @@ const STATIC = {
   '/static/marked.js': ['vendor/marked.umd.js', 'text/javascript; charset=utf-8'],
   '/static/purify.js': ['vendor/purify.min.js', 'text/javascript; charset=utf-8'],
   '/static/icon.png': ['../assets/icon.png', 'image/png'],
+  // Home screen icons: iOS takes the full square and rounds it; Android uses the manifest.
+  '/static/apple-touch-icon.png': ['../assets/apple-touch-icon.png', 'image/png'],
+  '/static/icon-192.png': ['../assets/icon-192.png', 'image/png'],
+  '/static/icon-512.png': ['../assets/icon-512.png', 'image/png'],
+  '/static/icon-maskable-512.png': ['../assets/icon-maskable-512.png', 'image/png'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
 };
 
 const SECURITY_HEADERS = {
@@ -366,4 +372,4 @@ class RemoteServer {
   }
 }
 
-module.exports = { RemoteServer, lanAddresses, allowedHost, sameOrigin, cleanHistory, deviceName, normCode, prettyCode, COOKIE };
+module.exports = { STATIC, RemoteServer, lanAddresses, allowedHost, sameOrigin, cleanHistory, deviceName, normCode, prettyCode, COOKIE };

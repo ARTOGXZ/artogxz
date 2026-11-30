@@ -734,8 +734,11 @@ pai.onChat((ev) => {
     else if (c.speak) speaker.stop();
     // Say it when an action didn't work, since the answer may have said "Opening…".
     if (c.speak && !ev.stopped && notDone.length) speaker.enqueue(`That didn't work: ${notDone[0].message}.`);
+    // "Take a note": once Aeva has said "Go ahead", write down what is said next.
+    const dictate = !ev.stopped && msg.actions.some((x) => x.action === 'dictate' && x.ok);
+    if (dictate) afterSpeech(startDictation);
     // Conversation mode: after a spoken answer to a spoken question, listen for the reply.
-    if (c.byVoice && !ev.stopped && settings.conversation !== false) afterSpeech(() => listenFor('conversation'));
+    else if (c.byVoice && !ev.stopped && settings.conversation !== false) afterSpeech(() => listenFor('conversation'));
     if (msg.memory.some((x) => x.ok)) {
       renderVault();
       const saved = msg.memory.filter((x) => x.ok && x.kind === 'save').length;
@@ -768,7 +771,7 @@ const listener = new PaiListen.Listener({
     btn.title = st === 'listening' ? 'Listening… it sends when you stop talking. Click to send now.' : 'Ask by voice';
   },
   onBargeIn: () => interrupt(),
-  onNoSpeech: () => {},
+  onNoSpeech: (info) => { if (info && info.source === 'dictation' && dictation) endDictation(dictation); },
   onError: (e) => toast(micHelp(e), 'error', 9000),
   // The wake word couldn't open the microphone. With no microphone at all that is normal
   // (a Mac mini has none built in), so it is only shown in Settings → Voice; other
@@ -780,6 +783,7 @@ const listener = new PaiListen.Listener({
     if (was !== wakeMicError && !$('#sheet-settings').hidden) refreshSettings();
   },
   onQuestion: (samples, info) => {
+    if (info.source === 'dictation') { dictationPiece(samples); return; }
     const secs = Math.max(1, Math.round(info.seconds));
     const label = info.source === 'wake' ? `🎤 “Aeva…” · ${secs} s` : `🎤 ${secs} s`;
     const byWake = info.source === 'wake';
@@ -801,6 +805,76 @@ const listener = new PaiListen.Listener({
     }
   },
 });
+
+// ---------- dictation ("Aeva, take a note") ----------
+// The model answers "Go ahead." with <do action="dictate"/>. Then each spoken piece (up to
+// a 1.5 s pause) is written down word for word by the main process into Documents/Aeva
+// Notes (lib/notes.js), while the next piece is already being recorded. About 8 s of quiet,
+// "stop", Esc or the mic button ends it; the note then opens (TextEdit, Notepad…).
+let dictation = null;
+
+async function startDictation() {
+  if (dictation || !canListen()) return;
+  const s = await pai.notes('start');
+  if (!s || !s.id) return;
+  const wrap = el('div', 'msg assistant enter dictation');
+  const bubble = el('div', 'bubble');
+  const head = el('div', 'dict-head', '📝 Taking a note. Pause or say “stop” to finish.');
+  const body = el('div', 'dict-body');
+  bubble.append(head, body);
+  wrap.append(bubble);
+  messagesEl.append(wrap);
+  scrollDown(true);
+  dictation = { id: s.id, file: s.file, head, body, chain: Promise.resolve(), words: 0, ended: false };
+  dictateNext(true);
+}
+
+async function dictateNext(first = false) {
+  const d = dictation;
+  if (!d || d.ended || listener.listening) return;
+  await listener.listen({ source: 'dictation', endMs: 1500, noSpeechMs: first ? 10000 : 8000, maxMs: 30000, preRollMs: 300, chimeOn: first });
+  // The microphone couldn't be opened (the reason was shown): don't wait for words.
+  if (!listener.listening && first && !d.ended && !d.words) endDictation(d);
+}
+
+function dictationPiece(samples) {
+  const d = dictation;
+  if (!d) return;
+  const data = PaiMedia.encodeWav(samples, PaiListen.RATE);
+  const plain = app.features && app.features.voice ? null : Array.from(samples); // Basic mode: speech-to-text
+  dictateNext(); // keep listening while this piece is written down
+  d.chain = d.chain.then(async () => {
+    const r = await pai.notes('add', { id: d.id, data, samples: plain });
+    if (!r || !r.ok) { toast(`Couldn't write that down: ${(r && r.error) || 'no answer'}`, 'error', 6000); return; }
+    if (r.text) {
+      d.body.append(el('p', null, r.text));
+      d.words += r.text.split(/\s+/).length;
+      scrollDown(false);
+    }
+    if (r.stop) endDictation(d, false); // what was recorded after "stop" is dropped
+  }).catch(() => {});
+}
+
+// Ends the dictation. keep: what is being said right now is still written down.
+async function endDictation(d, keep = true) {
+  if (!d || d.ended) return;
+  d.ended = true;
+  const cap = listener.capture;
+  if (cap && cap.info && cap.info.source === 'dictation') { if (keep) listener.finish(); else listener.cancel(); }
+  await d.chain;
+  await new Promise((r) => setTimeout(r, 0));
+  await d.chain; // the piece handed over by finish()
+  const r = await pai.notes('finish', d.id);
+  if (dictation === d) dictation = null;
+  const name = String(d.file || '').split(/[\\/]/).pop();
+  if (r && r.wrote) {
+    d.head.textContent = `📝 Saved in Documents › Aeva Notes › ${name} (${d.words} word${d.words === 1 ? '' : 's'})${r.error ? `. It couldn't be opened: ${r.error}` : ''}`;
+    if (settings.speakVoiceReplies !== false) speaker.speakText('Note saved.');
+  } else {
+    d.head.textContent = '📝 Nothing was said, so no note was saved.';
+  }
+  listener.refresh().catch(() => {});
+}
 
 function sttOn() {
   return settings.speechToText !== false && Boolean(app.stt && app.stt.available);
@@ -880,6 +954,7 @@ function listenFor(source) {
 
 // The mic button and the push-to-talk key: start listening, or send what was said.
 function talk(source = 'button') {
+  if (dictation) { endDictation(dictation); return; }
   if (listener.listening) { listener.finish(); return; }
   if (!canListen()) {
     if (app.phase === 'ready') toast('Voice questions need Standard or Full mode, or speech-to-text (Settings → Voice).', 'info', 3500);
@@ -1475,6 +1550,7 @@ input.addEventListener('paste', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (dictation) { endDictation(dictation); return; }
   if (listener.listening) listener.cancel();
   else if (document.body.classList.contains('speaking')) speaker.stop();
   else if (!$('#vault-viewer').hidden) closeViewer();

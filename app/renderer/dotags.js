@@ -11,7 +11,7 @@
   const OPEN_END = /<do\b[^>]*$/i;               // a tag opened but not finished yet
 
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
-    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen',
+    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete'];
   const LOOKUPS = ['find_file', 'calendar_list'];
   // Calendar changes are never carried out straight away: the user confirms each one.
@@ -102,6 +102,7 @@
       case 'wifi': return `Wi-Fi ${/^(true|1|yes|on)$/i.test(a.on) ? 'on' : 'off'}`;
       case 'dark_mode': return a.mode === 'toggle' ? 'Switch dark mode' : `Dark mode ${a.mode || ''}`;
       case 'lock_screen': return 'Lock the screen';
+      case 'dictate': return 'Take a note';
       case 'volume': return a.level != null ? `Volume ${a.level}%` : a.mute != null ? (/^(true|1|yes|on)$/i.test(a.mute) ? 'Mute' : 'Unmute') : a.change === 'down' ? 'Volume down' : 'Volume up';
       default: return a.action;
     }
@@ -109,7 +110,7 @@
 
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
-    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒' };
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

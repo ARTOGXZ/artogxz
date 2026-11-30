@@ -24,6 +24,8 @@
 //                 rights for this, so it isn't offered there.
 //   dark_mode     on, off or toggle. Mac: System Events. Windows: the theme registry
 //                 values of the current user. Linux (GNOME): gsettings.
+//   dictate       the window listens and writes the user's next words, exactly, into
+//                 Documents/Aeva Notes/<date>.txt (lib/notes.js), then opens the note
 //   lock_screen   Windows and Linux lock. A Mac turns the screen off, which locks it when
 //                 the Mac asks for the password straight away (the usual setting).
 //
@@ -170,6 +172,8 @@ class Actions extends EventEmitter {
         case 'wifi': return done(...await this.wifi(a.on));
         case 'dark_mode': return done(...await this.darkMode(a.mode));
         case 'lock_screen': return done(...await this.lockScreen());
+        // Carried out by the window: it listens and writes the words down (lib/notes.js).
+        case 'dictate': return done(true, 'listening for the note');
         default: return done(false, 'unknown action');
       }
     } catch (err) {

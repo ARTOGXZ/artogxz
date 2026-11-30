@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('pai', {
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
   send: (id, history, thinking, wake, template, voice) => ipcRenderer.send('chat:send', { id, history, thinking, wake: Boolean(wake), template: template || null, voice: Boolean(voice) }),
   templates: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`templates:${name}`, arg) : Promise.resolve(null)),
+  notes: (name, arg) => (['start', 'add', 'finish'].includes(name) ? ipcRenderer.invoke(`notes:${name}`, arg) : Promise.resolve(null)),
   onWake: on('wake'),
   onTimer: on('timer'),
   transcribe: (samples) => ipcRenderer.invoke('stt:transcribe', samples),

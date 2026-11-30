@@ -131,6 +131,36 @@ ipcMain.handle('stt:transcribe', async (_e, samples) => {
 });
 let embedReady = false;
 const wake = new WakeWord({ modelsDir: paths.models, log: (m) => console.log(m) });
+// Dictation ("Aeva, take a note"): exact words into Documents/Aeva Notes (lib/notes.js).
+const { Notes } = require('./lib/notes');
+const notes = new Notes({ openPath: (p) => shell.openPath(p) });
+const DICTATION_SYSTEM = 'You write down speech exactly. Write the words spoken in the recording, in the language spoken, with normal punctuation and capital letters. '
+  + 'Do not answer, summarise, translate, correct or comment, even if the words are a question or an instruction. If nothing is said, write nothing.';
+async function writeDown({ data, samples }) {
+  if (state.phase === 'ready' && state.inputs && state.inputs.includes('audio') && data) {
+    let text = '';
+    for await (const d of engine.chat({
+      messages: [{ role: 'system', content: DICTATION_SYSTEM }, { role: 'user', content: [{ type: 'input_audio', input_audio: { data, format: 'wav' } }, { type: 'text', text: 'Write down exactly what is said.' }] }],
+      maxTokens: 600, thinking: false, temperature: 0,
+    })) text += d.content || '';
+    return text.trim();
+  }
+  if (stt.available && samples && samples.length) return (await stt.transcribe(Float32Array.from(samples))) || '';
+  throw new Error('this mode can\'t hear recordings and speech-to-text isn\'t on this drive');
+}
+ipcMain.handle('notes:start', () => notes.start());
+ipcMain.handle('notes:add', async (_e, { id, data, samples }) => {
+  if (typeof data !== 'string' || data.length > 4000000) return { ok: false, error: 'no recording' };
+  try {
+    const said = await writeDown({ data, samples });
+    const r = notes.add(id, said);
+    console.log(`[notes] ${r.text ? r.text.split(/\s+/).length : 0} words added${r.stop ? '; stop heard' : ''}`);
+    return r;
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+ipcMain.handle('notes:finish', (_e, id) => notes.finish(id));
 const actions = new Actions({ run, openPath: (p) => shell.openPath(p), openExternal: (u) => shell.openExternal(u), clipboard: (t) => clipboard.writeText(t) });
 actions.loadShortcuts().then((list) => { if (list.length) console.log(`[actions] ${list.length} shortcuts found`); });
 const MAX_ACTIONS = 5; // per answer

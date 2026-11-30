@@ -121,6 +121,11 @@ http.createServer((req, res) => {
         const bytes = Buffer.from(audio.input_audio.data, 'base64');
         text += ` (audio: ${((bytes.length - 44) / 32000).toFixed(1)} s)`;
       }
+      // Dictation (lib/notes.js): writes down the recording; a short one (under 1.2 s) says "stop".
+      if (audio && /^You write down speech exactly/.test(r.messages[0].content)) {
+        const secs = (Buffer.from(audio.input_audio.data, 'base64').length - 44) / 32000;
+        text = secs < 1.2 ? 'Stop.' : `Stand-in dictation of ${secs.toFixed(1)} s.`;
+      }
       // What happened to the previous answer's actions (renderer/dotags.js forModel).
       if (/What happened to the computer actions in your previous answer/.test(said)) text += ` (outcomes: ${(said.match(/: FAILED \(/g) || []).length} failed)`;
       // A voice question: asked to write down what it heard first (lib/heard.js).
@@ -166,6 +171,7 @@ http.createServer((req, res) => {
         const broken = asked.match(/^open broken (\w+)/i);
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
         if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';
+        if (/^take a note/i.test(asked)) text = 'Go ahead. <do action="dictate"/>';
         // An email "opened" as a file outside the home folder: the action fails.
         if (/^open the email/i.test(asked)) text = 'Opening the email. <do action="open_file" path="/Ticket.eml"/>';
         if (/^find/i.test(asked) || /\[File search added by the app/.test(said)) {

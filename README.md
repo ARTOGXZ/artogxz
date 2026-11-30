@@ -53,7 +53,7 @@ The **AI Vault** folder on the drive is encrypted. Open it with the lock button 
 
 - **What it holds:** your own private files (passports, contracts, statements…), what the AI remembers about you, the notes it saves for you, and your chats.
 - **Encryption:** AES-256-GCM with a random data key. The key is stored twice, sealed by your password and by a one-time recovery code (scrypt, N=2^17). File names and folders are encrypted too. Anyone who plugs in the drive sees only `vault.key`, `index.enc` and `items/<random>.pav`.
-- **Locking:** after 5, 15, 30 or 60 minutes without use, when the computer locks or sleeps, and when the app quits. Locking wipes the key from memory, removes the chat from the screen, and deletes any temporary decrypted copies.
+- **Locking:** after 5, 15, 30 or 60 minutes without use, when the computer locks or sleeps, and when the app quits. **Lock automatically** (vault → Settings, on by default) can be turned off: the vault then stays unlocked until **Lock now** or quitting Aeva, which always locks it. Locking wipes the key from memory, removes the chat from the screen, and deletes any temporary decrypted copies.
 - **What the AI can see:** only while the vault is unlocked, and only its memories and notes. It sees one of your own files only if you choose "Ask the AI about this file". While locked, it can't remember or save anything and says so.
 - **Opening other file types:** images and text open inside the app. Other files (PDF, Word…) open in another app from a temporary decrypted copy on that computer, which is deleted when the vault locks. Saving a copy is explicit and warns that the copy isn't protected.
 - **If you forget:** the recovery code resets the password. Without both, the data can't be recovered by anyone.

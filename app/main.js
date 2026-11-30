@@ -81,6 +81,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   tempUnit: 'auto',     // 'auto' | 'C' | 'F'
   memoryEnabled: true,  // the assistant may keep memories and notes in the vault
   saveChats: true,      // keep a text copy of each chat when a new one starts
+  vaultAutoLockOn: true, // lock the vault by itself (after vaultAutoLock minutes, and when the computer locks or sleeps)
   vaultAutoLock: 15,    // minutes without use before the vault locks itself
   voiceName: 'af_heart', // a Kokoro voice id, or 'system' for the computer's own voice
   voiceSpeed: 1,
@@ -1307,12 +1308,12 @@ ipcMain.on('chat:stop', (_e, id) => { const c = active.get(id); if (c) c.abort()
 ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
-  const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock',
+  const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
     'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -1515,7 +1516,7 @@ async function speak({ text, voice, speed }) {
 // ---------- vault ----------
 
 function vaultState() {
-  return { exists: vault.exists(), unlocked: vault.unlocked, autoLock: settings.get().vaultAutoLock, path: paths.vault };
+  return { exists: vault.exists(), unlocked: vault.unlocked, autoLock: settings.get().vaultAutoLock, autoLockOn: settings.get().vaultAutoLockOn !== false, path: paths.vault };
 }
 
 function lockVault(reason) {
@@ -1668,8 +1669,11 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(updateLive, 10 * 60 * 1000).unref();
     // Keep the clock shown in the window current.
     setInterval(() => publish({ live: live.snapshot() }), 60 * 1000).unref();
-    // Lock the vault when it hasn't been used for a while, or the computer is locked or asleep.
+    // Lock the vault when it hasn't been used for a while, or the computer is locked or asleep
+    // (unless "Lock automatically" is off; quitting Aeva always locks it).
+    const autoLockOn = () => settings.get().vaultAutoLockOn !== false;
     setInterval(() => {
+      if (!autoLockOn()) return;
       const mins = Number(settings.get().vaultAutoLock) || 15;
       if (vault.unlocked && Date.now() - lastActivity > mins * 60 * 1000) lockVault(`it was not used for ${mins} minutes`);
     }, 20 * 1000).unref();
@@ -1679,8 +1683,8 @@ if (!app.requestSingleInstanceLock()) {
     // The morning summary: checked every 30 s, and soon after the computer wakes up.
     setInterval(checkBrief, 30 * 1000).unref();
     powerMonitor.on('resume', () => setTimeout(checkBrief, 20 * 1000));
-    powerMonitor.on('lock-screen', () => lockVault('the computer was locked'));
-    powerMonitor.on('suspend', () => lockVault('the computer went to sleep'));
+    powerMonitor.on('lock-screen', () => { if (autoLockOn()) lockVault('the computer was locked'); });
+    powerMonitor.on('suspend', () => { if (autoLockOn()) lockVault('the computer went to sleep'); });
     thermal.pm = powerMonitor;
     thermal.start();
     // The app itself may run from a local cache, so watch for the drive being unplugged.

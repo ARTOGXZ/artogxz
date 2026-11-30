@@ -223,7 +223,9 @@ async function renderVaultMain() {
 
   const frag = document.createDocumentFragment();
   const status = el('div', 'status-line');
-  status.append(el('span', 'dot'), el('span', null, `Unlocked · locks after ${settings.vaultAutoLock || 15} min without use`));
+  const statusText = el('span', null, lockStatusText());
+  statusText.id = 'vault-lock-status';
+  status.append(el('span', 'dot'), statusText);
   status.append(button('Lock now', 'linkish', () => vcall('lock')));
   frag.append(status);
 
@@ -422,6 +424,12 @@ function chatsTab(o) {
   return box;
 }
 
+function lockStatusText() {
+  return settings.vaultAutoLockOn === false
+    ? 'Unlocked · stays unlocked until you lock it or Aeva quits'
+    : `Unlocked · locks after ${settings.vaultAutoLock || 15} min without use`;
+}
+
 function settingsTab() {
   const box = document.createDocumentFragment();
   const g1 = el('div', 'group');
@@ -429,17 +437,31 @@ function settingsTab() {
   g1.append(switchCell('Keep each chat when I start a new one', settings.saveChats, (v) => saveSetting({ saveChats: v })));
   box.append(g1);
 
-  box.append(el('p', 'group-title', 'Lock automatically after'));
+  // Lock automatically: on by default. Off, the vault stays open until "Lock now" or quitting.
+  const autoOn = settings.vaultAutoLockOn !== false;
+  const g0 = el('div', 'group');
+  const after = el('div');
+  const offNote = el('p', 'footnote warn-text', 'The vault stays unlocked until you press Lock now or quit Aeva. Anyone who uses this computer while Aeva is open can see your memories, notes and private files.');
+  g0.append(switchCell('Lock automatically', autoOn, (v) => {
+    saveSetting({ vaultAutoLockOn: v }).then(() => { const s = document.querySelector('#vault-lock-status'); if (s) s.textContent = lockStatusText(); });
+    after.hidden = !v;
+    offNote.hidden = v;
+  }));
+  box.append(g0, offNote);
+  offNote.hidden = autoOn;
+  after.hidden = !autoOn;
+  box.append(after);
+  after.append(el('p', 'group-title', 'Lock automatically after'));
   const seg = el('div', 'segmented');
   seg.id = 'vault-autolock';
   for (const m of [5, 15, 30, 60]) {
     const b = el('button', null, `${m} min`);
     b.dataset.value = String(m);
-    b.onclick = () => { setSegmented('#vault-autolock', String(m)); saveSetting({ vaultAutoLock: m }); };
+    b.onclick = () => { setSegmented('#vault-autolock', String(m)); saveSetting({ vaultAutoLock: m }).then(() => { const s = document.querySelector('#vault-lock-status'); if (s) s.textContent = lockStatusText(); }); };
     seg.append(b);
   }
-  box.append(seg);
-  box.append(el('p', 'footnote', 'It also locks when the computer locks or sleeps, and when Aeva quits.'));
+  after.append(seg);
+  after.append(el('p', 'footnote', 'It also locks when the computer locks or sleeps, and when Aeva quits.'));
 
   box.append(el('p', 'group-title', 'Change password'));
   const g2 = el('div', 'group');

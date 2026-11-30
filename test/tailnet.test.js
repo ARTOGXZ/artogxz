@@ -49,15 +49,42 @@ test('starts, asks to sign in, then serves the https address; the key never appe
   await until(h, (s) => !s.running);
 });
 
-test('HTTPS off in the tailnet is reported as a problem, not ready', async () => {
+test('HTTPS off in the tailnet: ready on the plain Tailscale address, problem still reported', async () => {
   const { h, dir } = setup({ MOCK_TAILNET_PROBLEM: 'https-off' });
   fs.writeFileSync(path.join(dir, 'signed-in'), '');
   h.start({ key: crypto.randomBytes(32), port: 8765 });
   const s = await until(h, (x) => x.state === 'Running');
   assert.strictEqual(s.problem, 'https-off');
+  assert.strictEqual(s.ready, true);
+  assert.strictEqual(s.secure, false);
+  assert.strictEqual(s.url, 'http://100.101.102.103');
+  h.stop();
+  await until(h, (x) => !x.running);
+});
+
+test('HTTPS off and no Tailscale address yet: not ready', async () => {
+  const { h, dir } = setup({ MOCK_TAILNET_PROBLEM: 'https-off', MOCK_TAILNET_IP: '' });
+  fs.writeFileSync(path.join(dir, 'signed-in'), '');
+  h.start({ key: crypto.randomBytes(32), port: 8765 });
+  const s = await until(h, (x) => x.state === 'Running');
   assert.strictEqual(s.ready, false);
   h.stop();
   await until(h, (x) => !x.running);
+});
+
+test('the address: HTTPS when set up, otherwise only a real Tailscale IP', () => {
+  const h = new TailnetHelper({ binDir: '/x', platformKey: 'linux-x64', statePath: '/x/s' });
+  const line = (o) => h.onLine(JSON.stringify({ event: 'status', state: 'Running', name: 'aeva.tail1.ts.net', ...o }));
+  line({ https: true, ip: '100.64.0.5' });
+  assert.deepStrictEqual([h.status.secure, h.status.url], [true, 'https://aeva.tail1.ts.net']);
+  line({ https: false, ip: '100.127.255.1', problem: 'magicdns-off' });
+  assert.deepStrictEqual([h.status.secure, h.status.url], [false, 'http://100.127.255.1']);
+  for (const ip of ['192.168.1.5', '100.128.0.1', '100.63.0.1', '100.64.0.1:80', 'evil.example']) {
+    line({ https: false, ip });
+    assert.strictEqual(h.status.ready, false, ip);
+  }
+  h.onLine(JSON.stringify({ event: 'status', state: 'NeedsLogin', ip: '100.64.0.5' }));
+  assert.strictEqual(h.status.ready, false);
 });
 
 test('only Tailscale sign-in links and ts.net names are passed on', () => {

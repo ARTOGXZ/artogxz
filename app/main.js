@@ -504,7 +504,7 @@ const tailnet = new TailnetHelper({
 // The phone server accepts the address of whichever Tailscale is serving it.
 function updateRemoteTailnet() {
   const d = tailnet.status;
-  if (d.ready) remote.tailnet = { name: d.name, url: d.url };
+  if (d.ready) remote.tailnet = { name: d.secure ? d.name : d.ip, url: d.url };
   else if (tailscaleStatus.serving) remote.tailnet = { name: tailscaleStatus.name, url: tailscaleStatus.url };
   else remote.tailnet = null;
 }

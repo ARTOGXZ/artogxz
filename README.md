@@ -191,11 +191,14 @@ On the phone you can chat, send photos (in Standard and Full mode), hear answers
 
 #### From anywhere: Tailscale from the drive (recommended)
 
-The drive carries its own Tailscale (`app/bin/<platform>/aeva-tailnet`, built from `tailnet/main.go` with Tailscale's tsnet library, v1.106.1). It joins your Tailscale network as its own device, **aeva**, and serves `https://aeva.<your-tailnet>.ts.net` for the phone page. Nothing is installed on the computer and no admin rights are needed, so the same address works on any computer you plug the drive into, and paired phones keep working.
+The drive carries its own Tailscale (`app/bin/<platform>/aeva-tailnet`, built from `tailnet/main.go` with Tailscale's tsnet library, v1.106.1). It joins your Tailscale network as its own device, **aeva**, and serves the phone page on its Tailscale address, `http://100.x.y.z` (always), and on `https://aeva.<your-tailnet>.ts.net` when HTTPS is on in your tailnet. Nothing is installed on the computer and no admin rights are needed, so the same address works on any computer you plug the drive into, and paired phones keep working.
 
 1. A free Tailscale account, and the Tailscale app on each phone, signed in.
-2. In the Tailscale admin console (login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS Certificates**.
-3. In Aeva: Settings → Phone & iPad → **Use Tailscale from the drive**, then **Sign in to Tailscale** (Tailscale's page opens in the browser; approve the device "aeva"). Pair each phone through the QR code.
+2. In Aeva: Settings → Phone & iPad → **Use Tailscale from the drive** (the vault must be unlocked), then **Sign in to Tailscale** (Tailscale's page opens in the browser; approve the device "aeva").
+3. Scan the QR code with each phone.
+
+- **Without any tailnet setting** the phone page is served on the device's Tailscale address over plain HTTP. That is only reachable inside your tailnet, where Tailscale (WireGuard) already encrypts everything, and pairing works the same. What it lacks is the **phone microphone**: browsers allow it only on secure (HTTPS) pages.
+- **Optional, for the phone microphone:** in the Tailscale admin console (login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS Certificates**. The helper tries every 20 s and Aeva switches to `https://aeva.<tailnet>.ts.net`; the QR code follows. Phones paired on the plain address pair again on the secure one (a different address, so the browser keeps a separate sign-in).
 
 - **The drive's keys are encrypted with the vault:** the device's Tailscale keys and its HTTPS certificate are kept in one file, `data/tailnet.enc` (AES-256-GCM), with a key derived from the vault's data key (HKDF-SHA256, `vault.deriveKey`). Someone with only the drive can't join your network. So it starts after the vault is unlocked; it then keeps running while Aeva is open, even when the vault locks again. The key is passed to the helper on its standard input, never on the command line.
 - **Nothing left on the computer:** Tailscale's working folder is a temporary folder on the computer, removed when the helper stops; the HTTPS certificate is copied back into the encrypted file (requesting a new certificate each time would run into Let's Encrypt's limits). On a Mac the helper runs from a copy in the temporary folder, because programs started from a USB drive can be refused. The Apple Silicon build carries the ad hoc signature macOS needs.

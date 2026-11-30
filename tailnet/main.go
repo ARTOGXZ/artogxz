@@ -1,8 +1,11 @@
 // aeva-tailnet: Tailscale running from the drive, for Aeva's phone access.
 //
 // It joins the user's tailnet as its own device (tsnet: no install, no admin rights, no
-// system service), serves https://<name>.<tailnet>.ts.net with Tailscale's certificate,
-// and passes each request on to Aeva's phone server on 127.0.0.1.
+// system service), serves http://<its Tailscale IP> (always) and https://<name>.<tailnet>.ts.net
+// with Tailscale's certificate (when MagicDNS and HTTPS are on in the tailnet), and passes
+// each request on to Aeva's phone server on 127.0.0.1. Plain HTTP is only reachable inside
+// the tailnet, where WireGuard already encrypts it; HTTPS adds the phone microphone (browsers
+// allow it only on secure pages).
 //
 // Everything secret is kept in one file on the drive, encrypted with a key Aeva derives
 // from the vault (AES-256-GCM): the device's Tailscale state (its keys) and the HTTPS
@@ -256,6 +259,12 @@ func main() {
 		},
 		FlushInterval: -1, // answers stream as they are written
 	}
+	// Plain HTTP on the device's Tailscale address, so it works without any tailnet setting.
+	go func() {
+		if ln, err := srv.Listen("tcp", ":80"); err == nil {
+			_ = http.Serve(ln, proxy)
+		}
+	}()
 	// HTTPS starts once the device is signed in (ListenTLS waits for that). If MagicDNS or
 	// HTTPS certificates are off in the tailnet, say so and try again every 20 s.
 	var problemMu sync.Mutex
@@ -304,6 +313,12 @@ func main() {
 			ev := map[string]any{"event": "status", "state": st.BackendState, "authURL": st.AuthURL}
 			if st.Self != nil {
 				ev["name"] = strings.TrimSuffix(st.Self.DNSName, ".")
+			}
+			for _, ip := range st.TailscaleIPs {
+				if ip.Is4() {
+					ev["ip"] = ip.String()
+					break
+				}
 			}
 			ev["https"] = len(srv.CertDomains()) > 0
 			problemMu.Lock()

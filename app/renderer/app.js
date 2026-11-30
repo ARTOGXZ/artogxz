@@ -1255,7 +1255,7 @@ async function tailnetDriveSection() {
   }
   if (!t.on) {
     g.append(button('Use Tailscale from the drive', 'accent', () => setOn(true)));
-    out.push(g, note('Your phones reach Aeva from anywhere, on any computer you plug the drive into, with nothing installed there. The drive joins your Tailscale network as its own device; its keys are encrypted with your vault password, so it starts after you unlock the vault. You need a free Tailscale account and the Tailscale app on your phones.'));
+    out.push(g, note('Your phones reach Aeva from anywhere, on any computer you plug the drive into, with nothing installed there. The drive joins your Tailscale network as its own device; its keys are encrypted with your vault password, so it starts after you unlock the vault. You need a free Tailscale account and the Tailscale app on your phones; no other Tailscale setting is needed.'));
     return { parts: out, on: false };
   }
   const stop = () => button('Turn off', 'danger', () => setOn(false));
@@ -1272,6 +1272,24 @@ async function tailnetDriveSection() {
     g.append(sign, stop());
     out.push(g, note(t.signIn ? 'Tailscale\'s page opens in your browser. Sign in with the account your phones use and approve the device "aeva".' : 'Waiting for Tailscale… (this needs the internet)'));
     return { parts: out, on: true };
+  } else if (t.ready) {
+    const r = el('div', 'cell');
+    r.append(el('span', 'label', 'Address'), el('span', 'value remote-value', t.url.replace(/^https?:\/\//, '')));
+    g.append(r, stop(), button('Forget this drive\'s Tailscale sign-in', 'danger', async () => {
+      if (!window.confirm('Forget the sign-in? To use it again, sign in to Tailscale again. Also remove the device "aeva" in the Tailscale admin console.')) return;
+      await window.pai.remote('tailnetForget');
+      renderRemoteSetting();
+    }));
+    out.push(g, note('On: your phones reach Aeva over Tailscale (encrypted, your devices only). The QR code above uses this address. It keeps running while Aeva is open, even after the vault locks. If you lose the drive, remove the device "aeva" in the Tailscale admin console; without your vault password the drive can\'t rejoin.'));
+    if (!t.secure) {
+      // Works as it is; HTTPS only adds the microphone on the phone page.
+      const f = el('div', 'footnote');
+      f.append('Optional, for talking to Aeva from the phone (browsers allow the microphone only on secure pages):', stepsList([
+        'Open login.tailscale.com/admin/dns.', 'Turn on MagicDNS, then HTTPS Certificates.', 'Aeva switches to the secure address by itself within a minute.',
+      ]));
+      out.push(f);
+    }
+    return { parts: out, on: true };
   } else if (t.problem === 'magicdns-off' || t.problem === 'https-off') {
     g.append(el('div', 'cell', `Signed in as ${t.name || 'aeva'}. One tailnet setting is missing.`), stop());
     out.push(g);
@@ -1280,16 +1298,6 @@ async function tailnetDriveSection() {
       'Open login.tailscale.com/admin/dns.', 'Turn on MagicDNS, then HTTPS Certificates.', 'Aeva tries again by itself every 20 seconds.',
     ]));
     out.push(f);
-    return { parts: out, on: true };
-  } else if (t.ready) {
-    const r = el('div', 'cell');
-    r.append(el('span', 'label', 'Address'), el('span', 'value remote-value', t.url.replace(/^https:\/\//, '')));
-    g.append(r, stop(), button('Forget this drive\'s Tailscale sign-in', 'danger', async () => {
-      if (!window.confirm('Forget the sign-in? To use it again, sign in to Tailscale again. Also remove the device "aeva" in the Tailscale admin console.')) return;
-      await window.pai.remote('tailnetForget');
-      renderRemoteSetting();
-    }));
-    out.push(g, note('On: your phones reach Aeva over Tailscale (encrypted, your devices only), with the microphone. The QR code above uses this address. It keeps running while Aeva is open, even after the vault locks. If you lose the drive, remove the device "aeva" in the Tailscale admin console; without your vault password the drive can\'t rejoin.'));
     return { parts: out, on: true };
   } else {
     g.append(el('div', 'cell', t.problemText ? `Tailscale: ${t.problemText}` : 'Starting Tailscale…'), stop());

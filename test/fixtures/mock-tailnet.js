@@ -4,6 +4,7 @@
 // line, JSON status lines out, stops when input closes. Behaviour:
 //   MOCK_TAILNET_DIR/signed-in exists  -> Running (otherwise NeedsLogin with a sign-in link)
 //   MOCK_TAILNET_PROBLEM=https-off     -> reports that problem once running
+//   MOCK_TAILNET_IP=<address>          -> its Tailscale address once running ('' for none)
 // It records its arguments and the key's hash in MOCK_TAILNET_DIR/calls.log.
 
 const fs = require('fs');
@@ -35,7 +36,7 @@ function tick() {
   const signedIn = fs.existsSync(path.join(dir, 'signed-in'));
   const name = `${arg('--name')}.tail1234.ts.net`;
   const ev = signedIn
-    ? { event: 'status', state: 'Running', authURL: '', name, https: process.env.MOCK_TAILNET_PROBLEM !== 'https-off', ...(process.env.MOCK_TAILNET_PROBLEM ? { problem: process.env.MOCK_TAILNET_PROBLEM } : {}) }
+    ? { event: 'status', state: 'Running', authURL: '', name, ip: process.env.MOCK_TAILNET_IP != null ? process.env.MOCK_TAILNET_IP : '100.101.102.103', https: process.env.MOCK_TAILNET_PROBLEM !== 'https-off', ...(process.env.MOCK_TAILNET_PROBLEM ? { problem: process.env.MOCK_TAILNET_PROBLEM } : {}) }
     : { event: 'status', state: 'NeedsLogin', authURL: 'https://login.tailscale.com/a/abc123def', name: '', https: false };
   const s = JSON.stringify(ev);
   if (s !== last) { last = s; out(ev); }

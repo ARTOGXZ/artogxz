@@ -39,6 +39,8 @@ function runnableCopy(file, { platform = process.platform, tmp = os.tmpdir() } =
 }
 
 const SIGN_IN = /^https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9]+$/;
+// Tailscale gives its devices addresses in 100.64.0.0/10.
+const TAILSCALE_IP = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/;
 
 class TailnetHelper extends EventEmitter {
   // binDir: app/bin; statePath: the encrypted file on the drive.
@@ -108,8 +110,12 @@ class TailnetHelper extends EventEmitter {
         problem: ['magicdns-off', 'https-off'].includes(ev.problem) ? ev.problem : (ev.problem ? 'other' : ''),
         problemText: ev.problem && !['magicdns-off', 'https-off'].includes(ev.problem) ? String(ev.problem).slice(0, 200) : '',
       };
-      this.status.ready = this.status.state === 'Running' && Boolean(name) && this.status.https && !this.status.problem;
-      this.status.url = this.status.ready ? `https://${name}` : '';
+      this.status.ip = TAILSCALE_IP.test(ev.ip || '') ? ev.ip : '';
+      // HTTPS when the tailnet has MagicDNS and HTTPS certificates on; otherwise the plain
+      // address, which needs no tailnet setting (WireGuard encrypts it; no phone microphone).
+      this.status.secure = this.status.state === 'Running' && Boolean(name) && this.status.https && !this.status.problem;
+      this.status.ready = this.status.secure || (this.status.state === 'Running' && Boolean(this.status.ip));
+      this.status.url = this.status.secure ? `https://${name}` : this.status.ready ? `http://${this.status.ip}` : '';
     } else return;
     this.emit('status', this.status);
   }
@@ -122,4 +128,4 @@ class TailnetHelper extends EventEmitter {
   }
 }
 
-module.exports = { TailnetHelper, helperPath, runnableCopy, SIGN_IN };
+module.exports = { TailnetHelper, helperPath, runnableCopy, SIGN_IN, TAILSCALE_IP };

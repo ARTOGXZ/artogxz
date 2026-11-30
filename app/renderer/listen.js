@@ -191,7 +191,8 @@
           } catch (err) {
             if (!background) throw err;
             this.bgFailedAt = Date.now();
-            if (this.h.wantWake() && !this.wakeWarned && this.h.onError) { this.wakeWarned = true; this.h.onError(err); }
+            if (this.h.onBackgroundError) this.h.onBackgroundError(err);
+            else if (this.h.wantWake() && !this.wakeWarned && this.h.onError) { this.wakeWarned = true; this.h.onError(err); }
             return;
           }
         }
@@ -258,6 +259,7 @@
         return;
       }
       this.bgFailedAt = 0; // it works now
+      if (this.h.onBackgroundError) this.h.onBackgroundError(null);
       if (!this.capture) return; // cancelled while the microphone opened
       const start = from != null ? from : this.ring.total - Math.round((preRollMs / 1000) * RATE);
       this.capture.chunks.push(this.ring.since(start));

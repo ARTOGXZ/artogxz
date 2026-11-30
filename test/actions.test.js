@@ -192,3 +192,78 @@ test('a tag written wrongly is found, and its JSON restatement is checked', () =
   const shown = DoTags.display('A <do action="dance"/> B <do action="open_app" name="Mail"/>', { results: [{ action: '', label: 'An action', ok: false }, { action: 'open_app', label: 'Open Mail', ok: true }] });
   assert.ok(shown.includes('⚙️ An action ✗') && shown.includes('🚀 Open Mail ✓'), shown);
 });
+
+test('Mac: Shortcuts run only by a name from the user\'s list', async () => {
+  let list = 'Focus On\nFocus Off\nMorning Lights\n';
+  const { a, calls } = setup('darwin', { shortcuts: (args) => (args[0] === 'list' ? { code: 0, stdout: list, stderr: '' } : { code: 0, stdout: '', stderr: '' }) });
+  assert.deepStrictEqual(await a.loadShortcuts(), ['Focus On', 'Focus Off', 'Morning Lights']);
+  const r = await a.perform({ action: 'shortcut', name: 'focus on' });
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(calls.pop().args, ['run', 'Focus On']); // the exact name from the list
+  const missing = await a.perform({ action: 'shortcut', name: 'Delete everything' });
+  assert.strictEqual(missing.ok, false);
+  assert.match(missing.message, /no shortcut called Delete everything/);
+  assert.ok(!calls.some((c) => c.args[0] === 'run' && c.args[1] === 'Delete everything'));
+  list += 'New One\n'; // made while Aeva runs: the list is read again
+  assert.strictEqual((await a.perform({ action: 'shortcut', name: 'New One' })).ok, true);
+  assert.strictEqual((await setup('win32').a.perform({ action: 'shortcut', name: 'x' })).ok, false);
+});
+
+test('copy puts text on the clipboard; nothing is typed into other apps', async () => {
+  const copied = [];
+  const { a } = setup('darwin');
+  assert.strictEqual((await a.perform({ action: 'copy', text: 'x' })).ok, false); // no clipboard given
+  a.clipboard = (t) => copied.push(t);
+  const r = await a.perform({ action: 'copy', text: 'Hello Sam,\nsee you Friday.' });
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(copied, ['Hello Sam,\nsee you Friday.']);
+  assert.strictEqual((await a.perform({ action: 'copy', text: '  ' })).ok, false);
+  await a.perform({ action: 'copy', text: 'y'.repeat(6000) });
+  assert.strictEqual(copied.pop().length, 5000);
+});
+
+test('Wi-Fi, dark mode and lock screen use fixed commands on each system', async () => {
+  const ports = 'Hardware Port: Ethernet\nDevice: en0\n\nHardware Port: Wi-Fi\nDevice: en1\n';
+  let mac = setup('darwin', { networksetup: (args) => (args[0] === '-listallhardwareports' ? { code: 0, stdout: ports, stderr: '' } : { code: 0, stdout: '', stderr: '' }) });
+  assert.strictEqual((await mac.a.perform({ action: 'wifi', on: 'false' })).ok, true);
+  assert.deepStrictEqual(mac.calls.pop().args, ['-setairportpower', 'en1', 'off']);
+  mac = setup('darwin', { networksetup: { code: 0, stdout: 'Hardware Port: Ethernet\nDevice: en0\n', stderr: '' } });
+  assert.match((await mac.a.perform({ action: 'wifi', on: 'true' })).message, /no Wi-Fi/);
+  mac = setup('darwin', { networksetup: (args) => (args[0] === '-listallhardwareports' ? { code: 0, stdout: ports, stderr: '' } : { code: 0, stdout: 'You cannot set Wi-Fi power because all AirPort network services are disabled.', stderr: '' }) });
+  assert.strictEqual((await mac.a.perform({ action: 'wifi', on: 'true' })).ok, false);
+  assert.strictEqual((await setup('win32').a.perform({ action: 'wifi', on: 'true' })).ok, false);
+  const lin = setup('linux');
+  await lin.a.perform({ action: 'wifi', on: 'true' });
+  assert.deepStrictEqual(lin.calls.pop(), { cmd: 'nmcli', args: ['radio', 'wifi', 'on'], arg: undefined });
+
+  const dm = setup('darwin');
+  await dm.a.perform({ action: 'dark_mode', mode: 'toggle' });
+  assert.match(dm.calls.pop().args[1], /set dark mode to not dark mode$/);
+  assert.strictEqual((await dm.a.perform({ action: 'dark_mode', mode: 'purple' })).ok, false);
+  const dw = setup('win32', { 'powershell.exe': { code: 0, stdout: 'on\r\n', stderr: '' } });
+  const w = await dw.a.perform({ action: 'dark_mode', mode: 'on' });
+  assert.strictEqual(w.message, 'dark mode on');
+  assert.strictEqual(dw.calls.pop().arg, 'on');
+  const dl = setup('linux', { gsettings: (args) => ({ code: 0, stdout: args[0] === 'get' ? "'prefer-dark'\n" : '', stderr: '' }) });
+  await dl.a.perform({ action: 'dark_mode', mode: 'toggle' });
+  assert.deepStrictEqual(dl.calls.pop().args, ['set', 'org.gnome.desktop.interface', 'color-scheme', 'default']);
+
+  for (const [platform, cmd] of [['darwin', 'pmset'], ['win32', 'rundll32.exe'], ['linux', 'loginctl']]) {
+    const s = setup(platform);
+    assert.strictEqual((await s.a.perform({ action: 'lock_screen' })).ok, true);
+    assert.strictEqual(s.calls.pop().cmd, cmd);
+  }
+});
+
+test('the new actions are parsed, described and offered only where they work', () => {
+  const { actionRules } = require('../app/lib/prompt');
+  const tags = DoTags.parse('<do action="shortcut" name="Focus On"/><do action="copy" text="hi"/><do action="wifi" on="false"/><do action="dark_mode" mode="on"/><do action="lock_screen"/>');
+  assert.deepStrictEqual(tags.map((t) => DoTags.describe(t)), ['Run the shortcut “Focus On”', 'Copy “hi” to the clipboard', 'Wi-Fi off', 'Dark mode on', 'Lock the screen']);
+  assert.strictEqual(DoTags.malformed('<do action="wifi"/>').length, 1);
+  const mac = actionRules('darwin', ['Focus On']);
+  assert.match(mac, /"Focus On"/);
+  assert.match(mac, /action="wifi"/);
+  assert.doesNotMatch(actionRules('darwin', []), /action="shortcut"/);
+  assert.doesNotMatch(actionRules('win32', ['x']), /action="shortcut"|action="wifi"/);
+  assert.match(actionRules('win32'), /action="lock_screen"/);
+});

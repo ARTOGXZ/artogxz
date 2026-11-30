@@ -11,6 +11,7 @@
   const OPEN_END = /<do\b[^>]*$/i;               // a tag opened but not finished yet
 
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
+    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete'];
   const LOOKUPS = ['find_file', 'calendar_list'];
   // Calendar changes are never carried out straight away: the user confirms each one.
@@ -48,6 +49,7 @@
   // missing name, a broken attribute). The app asks the model to restate each one in a
   // fixed JSON format instead of dropping it silently.
   const REQUIRED = { open_app: ['name'], open_url: ['url'], open_file: ['path'], find_file: ['query'], remind: ['at'], media: ['command'],
+    shortcut: ['name'], copy: ['text'], wifi: ['on'], dark_mode: ['mode'],
     calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'] };
   const RAW = /<do\b[^>]*>/gi;
   function malformed(text) {
@@ -95,13 +97,19 @@
       case 'calendar_add': return `Add to calendar: “${a.title || ''}”, ${a.start || ''}`;
       case 'calendar_move': return `Move${a.title ? ` “${a.title}”` : ' an event'} to ${a.start || ''}`;
       case 'calendar_delete': return `Delete${a.title ? ` “${a.title}”` : ' an event'} from the calendar`;
+      case 'shortcut': return `Run the shortcut “${a.name || ''}”`;
+      case 'copy': return `Copy ${String(a.text || '').length > 40 ? 'text' : `“${a.text || ''}”`} to the clipboard`;
+      case 'wifi': return `Wi-Fi ${/^(true|1|yes|on)$/i.test(a.on) ? 'on' : 'off'}`;
+      case 'dark_mode': return a.mode === 'toggle' ? 'Switch dark mode' : `Dark mode ${a.mode || ''}`;
+      case 'lock_screen': return 'Lock the screen';
       case 'volume': return a.level != null ? `Volume ${a.level}%` : a.mute != null ? (/^(true|1|yes|on)$/i.test(a.mute) ? 'Mute' : 'Unmute') : a.change === 'down' ? 'Volume down' : 'Volume up';
       default: return a.action;
     }
   }
 
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
-    calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅' };
+    calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

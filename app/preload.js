@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('pai', {
   dragMove: (x, y) => ipcRenderer.send('win:dragMove', { x, y }),
   dragEnd: () => ipcRenderer.send('win:dragEnd'),
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
-  send: (id, history, thinking, wake, template) => ipcRenderer.send('chat:send', { id, history, thinking, wake: Boolean(wake), template: template || null }),
+  send: (id, history, thinking, wake, template, voice) => ipcRenderer.send('chat:send', { id, history, thinking, wake: Boolean(wake), template: template || null, voice: Boolean(voice) }),
   templates: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`templates:${name}`, arg) : Promise.resolve(null)),
   onWake: on('wake'),
   onTimer: on('timer'),

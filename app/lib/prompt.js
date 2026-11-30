@@ -41,11 +41,21 @@ const SEARCH_RULES = [
 ].join('\n');
 
 // What the model may do on the computer (app/lib/actions.js carries it out).
-function actionRules(platform) {
+// shortcuts: the names of the user's Shortcuts (Mac), for the shortcut action.
+function actionRules(platform, shortcuts = []) {
   const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[platform] || platform;
+  const extra = [
+    '<do action="copy" text="the text"/>  put text on the clipboard, for the user to paste (you cannot type into other apps)',
+    platform !== 'win32' ? '<do action="wifi" on="false"/>  turn Wi-Fi off (on="true": on)' : '',
+    '<do action="dark_mode" mode="on"/>  dark mode on, off or toggle',
+    '<do action="lock_screen"/>  lock the screen',
+    platform === 'darwin' && shortcuts.length
+      ? `<do action="shortcut" name="exact name"/>  run one of the user's Shortcuts. Theirs are: ${shortcuts.map((s) => `"${s}"`).join(', ')}. Only these exist; use one when it clearly matches what they ask (for example a Focus or Do Not Disturb shortcut).`
+      : '',
+  ].filter(Boolean);
   return [
     `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries them out after your answer and shows each one. Only these exist:`,
-    '<do action="open_app" name="Safari"/>  open an app by its name',
+    '<do action="open_app" name="Safari"/>  open an app by its name, or switch to it if it is already open',
     '<do action="open_url" url="https://example.com"/>  open a web page in the browser',
     '<do action="find_file" query="budget"/>  find files whose name contains the words; write it and nothing after it: the app gives you the list, then continue',
     '<do action="open_file" path="/full/path/from/the/list"/>  open a file or folder from the file list',
@@ -54,7 +64,8 @@ function actionRules(platform) {
     '<do action="cancel_timer" label="Tea"/>  cancel a timer or reminder (no label: all)',
     '<do action="media" command="play"/>  music: play, pause, toggle, next or previous',
     '<do action="volume" level="40"/>  sound volume 0-100; or change="up" / change="down"; or mute="true" / mute="false"',
-    'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked: the app reports the result, and tells you at the start of the next message what happened to each action. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked.',
+    ...extra,
+    'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked: the app reports the result, and tells you at the start of the next message what happened to each action. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked. Brightness, Bluetooth and Do Not Disturb can only be changed through one of the user\'s Shortcuts, if they have one for it.',
   ].join('\n');
 }
 
@@ -75,7 +86,7 @@ const CALENDAR_RULES = [
 ].join('\n');
 
 // Kept identical between requests (no clock in it) so the engine can reuse its cache.
-function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, platform = process.platform, memoryBlock = '', preferences = '' }) {
+function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [] }) {
   const id = hw.identity || {};
   const chip = id.chip || hw.cpuModel;
   const lines = [
@@ -88,7 +99,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ];
-  if (canAct) lines.push(actionRules(platform));
+  if (canAct) lines.push(actionRules(platform, shortcuts));
   if (canAct && canCalendar) lines.push(CALENDAR_RULES);
   if (plan.tierId === 'basic') lines.push('Keep answers short: a few sentences unless the user asks for more.');
   if (inputs.includes('image')) lines.push('You can see images the user attaches, including screenshots of their screen and frames sampled from videos (each frame is labelled with its timestamp).');

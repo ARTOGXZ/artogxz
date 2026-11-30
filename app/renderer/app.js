@@ -641,7 +641,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   if (current.speak) speaker.begin(); else speaker.stop();
   document.body.classList.add('busy');
   updateSend();
-  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && tpl.id);
+  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && tpl.id, byVoice);
   return { msg: userMsg, el: userEl };
 }
 
@@ -750,6 +750,8 @@ pai.onChat((ev) => {
 // ---------- voice input ----------
 // One listener handles the mic button, push-to-talk, conversation mode, interrupting and
 // the wake word (see listen.js).
+let wakeMicError = '';
+let wakeMicWarned = false;
 const wakeReady = () => Boolean(settings.wakeWord && app.phase === 'ready' && app.features && (app.features.voice || sttOn()) && app.wake && app.wake.ready);
 const listener = new PaiListen.Listener({
   wantWake: wakeReady,
@@ -768,6 +770,15 @@ const listener = new PaiListen.Listener({
   onBargeIn: () => interrupt(),
   onNoSpeech: () => {},
   onError: (e) => toast(micHelp(e), 'error', 9000),
+  // The wake word couldn't open the microphone. With no microphone at all that is normal
+  // (a Mac mini has none built in), so it is only shown in Settings → Voice; other
+  // problems (blocked, in use) also show once as a message.
+  onBackgroundError: (e) => {
+    const was = wakeMicError;
+    wakeMicError = e ? micHelp(e) : '';
+    if (e && settings.wakeWord && !wakeMicWarned && e.name !== 'NotFoundError' && e.name !== 'OverconstrainedError') { wakeMicWarned = true; toast(wakeMicError, 'error', 9000); }
+    if (was !== wakeMicError && !$('#sheet-settings').hidden) refreshSettings();
+  },
   onQuestion: (samples, info) => {
     const secs = Math.max(1, Math.round(info.seconds));
     const label = info.source === 'wake' ? `🎤 “Aeva…” · ${secs} s` : `🎤 ${secs} s`;
@@ -1104,6 +1115,7 @@ function renderVoiceSetting() {
     ? 'Speech-to-text isn\'t on this drive. Run the drive setup again to add it (123 MB).'
     : `Shows what you said as text, offline (Moonshine tiny, English). ${(app.features || {}).voice ? 'The model still hears your recording too, so names and tone come through.' : 'In this mode the model can\'t hear, so it gets the written-down question.'}`;
   $('#set-conversation').checked = settings.conversation !== false;
+  $('#set-shortvoice').checked = settings.shortVoice !== false;
   $('#set-bargein').checked = settings.bargeIn !== false;
   $('#set-wake').checked = Boolean(settings.wakeWord);
   setSegmented('#set-wake-sens', settings.wakeSensitivity || 'normal');
@@ -1115,6 +1127,7 @@ function renderVoiceSetting() {
   let ws;
   if (!f.voice && !sttOn() && app.phase === 'ready') ws = 'The wake word needs Standard or Full mode, or speech-to-text.';
   else if (w.error) ws = `The wake word isn't working: ${w.error}`;
+  else if (settings.wakeWord && wakeMicError) ws = `Not listening: ${wakeMicError}`;
   else if (settings.wakeWord && w.ready) ws = 'Listening for "Aeva". If the name is heard by mistake, Aeva checks whether you were talking to her and stays quiet if not. The microphone stays on while this is turned on; the sound never leaves this computer.';
   else if (settings.wakeWord) ws = 'Starting…';
   else ws = 'Say "Aeva" (or "Hey Aeva") and your question. The microphone stays on while this is turned on; the sound never leaves this computer.';
@@ -1564,6 +1577,7 @@ $('#set-toggle').onchange = (e) => saveSetting({ toggleHotkey: e.target.value.tr
 $('#set-screen').onchange = (e) => saveSetting({ screenHotkey: e.target.value.trim() });
 $('#set-talk').onchange = (e) => saveSetting({ talkHotkey: e.target.value.trim() });
 $('#set-conversation').onchange = (e) => saveSetting({ conversation: e.target.checked });
+$('#set-shortvoice').onchange = (e) => saveSetting({ shortVoice: e.target.checked });
 $('#set-stt').onchange = (e) => saveSetting({ speechToText: e.target.checked });
 $('#set-bargein').onchange = (e) => saveSetting({ bargeIn: e.target.checked });
 $('#set-wake').onchange = async (e) => {

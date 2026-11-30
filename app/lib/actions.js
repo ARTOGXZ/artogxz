@@ -16,6 +16,16 @@
 //                 otherwise Music. Windows: the media keys. Linux: playerctl.
 //   volume        level 0-100, up, down, mute. Windows has no exact level: it presses
 //                 the volume keys (2% each).
+//   shortcut      Mac: runs one of the user's own Shortcuts (Shortcuts app) by its exact
+//                 name, only if it is in their list. What it does is what the user built.
+//   copy          puts text on the clipboard (instead of typing it into another app,
+//                 which could land in a terminal and run)
+//   wifi          on or off. Mac: networksetup. Linux: nmcli. Windows needs administrator
+//                 rights for this, so it isn't offered there.
+//   dark_mode     on, off or toggle. Mac: System Events. Windows: the theme registry
+//                 values of the current user. Linux (GNOME): gsettings.
+//   lock_screen   Windows and Linux lock. A Mac turns the screen off, which locks it when
+//                 the Mac asks for the password straight away (the usual setting).
 //
 // Commands are run with execFile (no shell); values are passed as arguments or, for
 // PowerShell, in an environment variable, so a name can't become a command.
@@ -38,7 +48,10 @@ const MAC_MEDIA = { play: 'play', pause: 'pause', toggle: 'playpause', next: 'ne
 const WIN_KEYS = { toggle: 0xB3, play: 0xB3, pause: 0xB3, next: 0xB0, previous: 0xB1, mute: 0xAD, down: 0xAE, up: 0xAF };
 const LINUX_MEDIA = { play: 'play', pause: 'pause', toggle: 'play-pause', next: 'next', previous: 'previous' };
 
+// An app that is already open is brought to the front first (AppActivate matches the start
+// of a window title); otherwise it is started.
 const WIN_OPEN_APP = `$n = $env:AEVA_ARG
+try { if ((New-Object -ComObject WScript.Shell).AppActivate($n)) { exit 0 } } catch {}
 try { Start-Process -FilePath $n -ErrorAction Stop; exit 0 } catch {}
 $dirs = @("$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs", "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs")
 $l = Get-ChildItem -Path $dirs -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -like "*$n*" } | Sort-Object { $_.BaseName.Length } | Select-Object -First 1
@@ -53,6 +66,18 @@ foreach ($k in $env:AEVA_ARG.Split(',')) { [AevaKeys.K]::keybd_event([byte]$k, 0
 const WIN_FIND = `$q = $env:AEVA_ARG
 $dirs = 'Desktop','Documents','Downloads','Pictures','Music','Videos','OneDrive' | ForEach-Object { Join-Path $env:USERPROFILE $_ } | Where-Object { Test-Path $_ }
 Get-ChildItem -Path $dirs -Recurse -Depth 6 -Filter "*$q*" -ErrorAction SilentlyContinue | Select-Object -First 10 -ExpandProperty FullName`;
+
+// Dark mode for the current Windows user: apps and the taskbar. AEVA_ARG: on, off or toggle.
+const WIN_DARK = `$k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
+$m = $env:AEVA_ARG
+if ($m -eq 'toggle') { $light = (Get-ItemProperty -Path $k -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme; $m = if ($light -eq 0) { 'off' } else { 'on' } }
+$v = if ($m -eq 'on') { 0 } else { 1 }
+Set-ItemProperty -Path $k -Name AppsUseLightTheme -Value $v -Type DWord
+Set-ItemProperty -Path $k -Name SystemUsesLightTheme -Value $v -Type DWord
+Write-Output $m`;
+
+const SHORTCUT_NAME = /^[^\n\r\0]{1,100}$/;
+const MAX_COPY = 5000;
 
 function macMediaScript(cmd) {
   return [
@@ -102,9 +127,10 @@ const fmtLeft = (ms) => {
 
 class Actions extends EventEmitter {
   // run(cmd, args, { env, timeout }) -> { code, stdout, stderr }
-  constructor({ platform = process.platform, home = require('os').homedir(), run, openPath, openExternal, now = () => Date.now() }) {
+  constructor({ platform = process.platform, home = require('os').homedir(), run, openPath, openExternal, clipboard = null, now = () => Date.now() }) {
     super();
-    Object.assign(this, { platform, home: path.resolve(home), run, openPath, openExternal, now });
+    Object.assign(this, { platform, home: path.resolve(home), run, openPath, openExternal, clipboard, now });
+    this.shortcuts = []; // the user's Shortcuts (Mac), from loadShortcuts()
     this.timers = new Map(); // id -> { id, label, text, due, kind, handle }
     this.nextId = 1;
   }
@@ -139,6 +165,11 @@ class Actions extends EventEmitter {
         case 'media': return done(...await this.media(a.command));
         case 'volume': return done(...await this.volume(a));
         case 'find_file': return done(true, 'searched');
+        case 'shortcut': return done(...await this.runShortcut(a.name));
+        case 'copy': return done(...this.copy(a.text));
+        case 'wifi': return done(...await this.wifi(a.on));
+        case 'dark_mode': return done(...await this.darkMode(a.mode));
+        case 'lock_screen': return done(...await this.lockScreen());
         default: return done(false, 'unknown action');
       }
     } catch (err) {
@@ -257,6 +288,91 @@ class Actions extends EventEmitter {
     return r.code === 0 ? [true, 'volume changed'] : [false, 'the volume could not be changed (pactl is needed)'];
   }
 
+  // ---------- shortcuts, clipboard and system settings ----------
+
+  // The names of the user's Shortcuts (Mac). Kept for the model's instructions.
+  async loadShortcuts() {
+    if (this.platform !== 'darwin') return [];
+    try {
+      const r = await this.run('shortcuts', ['list'], { timeout: 15000 });
+      if (r.code === 0) this.shortcuts = r.stdout.split('\n').map((s) => s.trim()).filter((s) => SHORTCUT_NAME.test(s)).slice(0, 60);
+    } catch { /* no Shortcuts app (macOS before 12) */ }
+    return this.shortcuts;
+  }
+
+  async runShortcut(name) {
+    if (this.platform !== 'darwin') return [false, 'Shortcuts are only on a Mac'];
+    const want = String(name || '').trim().toLowerCase();
+    if (!want) return [false, 'no shortcut name'];
+    let match = this.shortcuts.find((s) => s.toLowerCase() === want);
+    if (!match) {
+      await this.loadShortcuts(); // made since Aeva started?
+      match = this.shortcuts.find((s) => s.toLowerCase() === want);
+    }
+    if (!match) return [false, `there is no shortcut called ${String(name).trim()} in the Shortcuts app`];
+    const r = await this.run('shortcuts', ['run', match], { timeout: 120000 });
+    return r.code === 0 ? [true, `ran ${match}`] : [false, (r.stderr || 'the shortcut stopped with an error').trim().split('\n').pop()];
+  }
+
+  copy(text) {
+    const t = String(text == null ? '' : text);
+    if (!t.trim()) return [false, 'nothing to copy'];
+    if (!this.clipboard) return [false, 'the clipboard is not available'];
+    this.clipboard(t.slice(0, MAX_COPY));
+    return [true, t.length > MAX_COPY ? `copied the first ${MAX_COPY} characters` : 'copied; paste it with ⌘V or Ctrl+V'];
+  }
+
+  async wifi(on) {
+    if (on == null || on === '') return [false, 'say on or off'];
+    const want = bool(on);
+    if (this.platform === 'darwin') {
+      const ports = await this.run('networksetup', ['-listallhardwareports'], { timeout: 8000 });
+      const m = ports.stdout.match(/Hardware Port: (?:Wi-Fi|AirPort)\s*\nDevice: (\S+)/);
+      if (!m) return [false, 'this Mac has no Wi-Fi'];
+      const r = await this.run('networksetup', ['-setairportpower', m[1], want ? 'on' : 'off'], { timeout: 10000 });
+      return r.code === 0 && !/error|not/i.test(r.stdout + r.stderr) ? [true, `Wi-Fi ${want ? 'on' : 'off'}`] : [false, (r.stderr || r.stdout || 'Wi-Fi could not be switched').trim()];
+    }
+    if (this.platform === 'win32') return [false, 'Windows needs administrator rights to switch Wi-Fi; use the network button on the taskbar'];
+    const r = await this.run('nmcli', ['radio', 'wifi', want ? 'on' : 'off'], { timeout: 10000 });
+    return r.code === 0 ? [true, `Wi-Fi ${want ? 'on' : 'off'}`] : [false, 'Wi-Fi could not be switched (NetworkManager is needed)'];
+  }
+
+  async darkMode(mode) {
+    const m = String(mode || '').toLowerCase();
+    if (!['on', 'off', 'toggle'].includes(m)) return [false, 'say on, off or toggle'];
+    if (this.platform === 'darwin') {
+      const value = m === 'toggle' ? 'not dark mode' : String(m === 'on');
+      const r = await this.run('osascript', ['-e', `tell application "System Events" to tell appearance preferences to set dark mode to ${value}`], { timeout: 10000 });
+      if (r.code === 0) return [true, m === 'toggle' ? 'switched the appearance' : `dark mode ${m}`];
+      if (/-1743|not authori[sz]ed/i.test(r.stderr)) return [false, 'macOS did not allow Aeva to change the appearance. Allow it in System Settings > Privacy & Security > Automation (System Events)'];
+      return [false, 'the appearance could not be changed'];
+    }
+    if (this.platform === 'win32') {
+      const r = await this.ps(WIN_DARK, m, 15000);
+      return r.code === 0 ? [true, `dark mode ${r.stdout.trim() || m}`] : [false, 'the theme could not be changed'];
+    }
+    let dark = m === 'on';
+    if (m === 'toggle') {
+      const cur = await this.run('gsettings', ['get', 'org.gnome.desktop.interface', 'color-scheme'], { timeout: 5000 });
+      dark = !/prefer-dark/.test(cur.stdout);
+    }
+    const r = await this.run('gsettings', ['set', 'org.gnome.desktop.interface', 'color-scheme', dark ? 'prefer-dark' : 'default'], { timeout: 5000 });
+    return r.code === 0 ? [true, `dark mode ${dark ? 'on' : 'off'}`] : [false, 'the appearance could not be changed (GNOME is needed)'];
+  }
+
+  async lockScreen() {
+    if (this.platform === 'darwin') {
+      const r = await this.run('pmset', ['displaysleepnow'], { timeout: 5000 });
+      return r.code === 0 ? [true, 'screen off; it locks if your Mac asks for the password right away (System Settings > Lock Screen)'] : [false, 'the screen could not be turned off'];
+    }
+    if (this.platform === 'win32') {
+      const r = await this.run('rundll32.exe', ['user32.dll,LockWorkStation'], { timeout: 5000 });
+      return r.code === 0 ? [true, 'locked'] : [false, 'the computer could not be locked'];
+    }
+    const r = await this.run('loginctl', ['lock-session'], { timeout: 5000 });
+    return r.code === 0 ? [true, 'locked'] : [false, 'the screen could not be locked'];
+  }
+
   // ---------- timers and reminders ----------
 
   schedule(t) {
@@ -336,7 +452,9 @@ const ACTION_SCHEMA = {
     seconds: { type: 'integer', minimum: 0, maximum: 86400 },
     label: { type: 'string', maxLength: 60 },
     at: { type: 'string', maxLength: 20 },
-    text: { type: 'string', maxLength: 200 },
+    text: { type: 'string', maxLength: 2000 },
+    on: { type: 'boolean' },
+    mode: { type: 'string', enum: ['on', 'off', 'toggle'] },
     command: { type: 'string', enum: ['play', 'pause', 'toggle', 'next', 'previous'] },
     level: { type: 'integer', minimum: 0, maximum: 100 },
     change: { type: 'string', enum: ['up', 'down'] },
@@ -352,7 +470,8 @@ function repairPrompt(raw, context) {
     {
       role: 'system',
       content: 'You restate one computer action as JSON. Actions: open_app (name), open_url (url), open_file (path), timer (hours, minutes, seconds, label), '
-        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute). '
+        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute), '
+        + 'shortcut (name), copy (text), wifi (on), dark_mode (mode), lock_screen. '
         + 'Keep the values the assistant meant. If it is not one of these actions, use {"action": "none"}.',
     },
     { role: 'user', content: `The assistant wrote: ${String(context).slice(0, 600)}\n\nThe action tag it meant to write: ${String(raw).slice(0, 300)}` },

@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const {
   app, BrowserWindow, ipcMain, globalShortcut, screen, desktopCapturer,
-  Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage,
+  Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage, clipboard,
 } = require('electron');
 const { buildPaths } = require('./lib/paths');
 const { detect, run } = require('./lib/hardware');
@@ -44,6 +44,11 @@ const WAKE_NOTE = '[Voice message picked up by the wake word: the microphone hea
   + 'or your name was only part of another word), reply with exactly <ignore/> and nothing else. '
   + 'Otherwise answer normally. They may start with your name, or say only your name: then reply briefly, for example "Yes?"]';
 const IgnoreTag = /^<\s*ignore\b/i;
+// Added to a spoken question (Settings → Voice → Short spoken answers): the answer is heard,
+// not read, so it should be short and plain. Asking for detail still gets detail.
+const VOICE_NOTE = '[Spoken question: your answer will be read aloud. Answer in one to three short spoken sentences, like a capable assistant talking, with no lists, tables, headings or links. '
+  + 'For an action, say in a few words what you are doing. Give a longer answer only if the user asks for detail or steps.]';
+const VOICE_MAX_TOKENS = 400;
 const Points = require('./renderer/points');
 
 const paths = buildPaths(__dirname);
@@ -82,7 +87,8 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   speakVoiceReplies: true, // answer out loud when the question was asked by voice
   conversation: true,   // after a spoken answer to a spoken question, listen again for a reply
   bargeIn: true,        // talking over Aeva stops her and records the new question
-  wakeWord: false,      // listen for "Aeva" all the time (the microphone stays on)
+  wakeWord: true,       // listen for "Aeva" all the time (the microphone stays on)
+  shortVoice: true,     // answers to spoken questions are short and made to be heard
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
@@ -97,6 +103,8 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
 });
 // Preferences saved before the sources rule existed get it once (any edits are kept).
 if (!settings.get().prefsSourcesRule) settings.set({ preferences: withSourcesRule(settings.get().preferences), prefsSourcesRule: true });
+// The wake word is on by default now; drives that saved it as off get it turned on once.
+if (!settings.get().wakeDefaultOn) settings.set({ wakeWord: true, wakeDefaultOn: true });
 // Drives set up before the voice existed saved "speak answers" as off; turn it on once.
 if (!settings.get().voiceIntroduced) settings.set({ speakAnswers: true, voiceIntroduced: true });
 Vault.cleanStaleTemp(); // decrypted copies left behind if the app was closed abruptly
@@ -123,7 +131,8 @@ ipcMain.handle('stt:transcribe', async (_e, samples) => {
 });
 let embedReady = false;
 const wake = new WakeWord({ modelsDir: paths.models, log: (m) => console.log(m) });
-const actions = new Actions({ run, openPath: (p) => shell.openPath(p), openExternal: (u) => shell.openExternal(u) });
+const actions = new Actions({ run, openPath: (p) => shell.openPath(p), openExternal: (u) => shell.openExternal(u), clipboard: (t) => clipboard.writeText(t) });
+actions.loadShortcuts().then((list) => { if (list.length) console.log(`[actions] ${list.length} shortcuts found`); });
 const MAX_ACTIONS = 5; // per answer
 const templates = new Templates(paths.data);
 ipcMain.handle('templates:list', () => templates.list());
@@ -973,14 +982,14 @@ ipcMain.handle('chat:save', async (_e, history) => {
   return true;
 });
 
-ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template }) => {
+ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
-  runChat({ id, history, thinking, reply, wake: Boolean(byWake), template: template ? templates.get(String(template)) : null });
+  runChat({ id, history, thinking, reply, wake: Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null });
 });
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
 // sources and finally done or error. signal: the caller went away (phone closed).
-async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, template = null }) {
+async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null }) {
   // A question picked up by the wake word may not have been meant for Aeva. The model is
   // told to answer <ignore/> then; nothing is shown until the start of the answer says which.
   let gate = byWake ? { held: [] } : null;
@@ -1048,12 +1057,14 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const canSearch = Boolean(settings.get().webSearch);
     const canAct = local && Boolean(settings.get().computerActions);
     const canCalendar = canAct && gcal.connected;
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences });
+    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts });
+    // A spoken question gets a short answer made to be heard (unless a template sets the length).
+    const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
     const lastMsg = history[history.length - 1];
     const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false
       && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
-    const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '', byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : ''].filter(Boolean).join('\n\n');
+    const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '', byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
       system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote,
@@ -1067,7 +1078,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const searchTurns = []; // the answer so far and the results, for the next round
     let privateData = false; // set once calendar events are in this answer
     // Hot: shorter answers, so the processor works for less time.
-    const tierMax = maxTokensFor(template, plan.tier.maxAnswerTokens);
+    const tierMax = shortVoice ? Math.min(VOICE_MAX_TOKENS, plan.tier.maxAnswerTokens) : maxTokensFor(template, plan.tier.maxAnswerTokens);
     const maxTokens = thermal.level === 'hot' ? Math.round(tierMax * 0.6) : tierMax;
     const think = thinking && state.features.thinking && thermal.level !== 'hot';
     for (let round = 0; ; round++) {
@@ -1261,11 +1272,11 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;

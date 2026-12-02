@@ -37,6 +37,7 @@
         <div class="sub" id="sub"></div>
       </div>
       <button class="icon" id="btn-brief" aria-label="Morning summary" hidden><svg viewBox="0 0 24 24"><path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/></svg></button>
+      <button class="icon" id="btn-talk" aria-label="Voice chat" aria-pressed="false" hidden><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></button>
       <button class="icon" id="btn-speak" aria-label="Read answers aloud" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4V5.5l-4.5 4H4z"/><path class="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
       </button>
@@ -46,8 +47,15 @@
     <div class="banner" id="banner" hidden></div>
     <section class="messages" id="messages" aria-live="polite"></section>
     <footer class="composer">
+      <!-- Voice chat: listening, thinking or speaking, with a button to end it -->
+      <div class="talkbar" id="talkbar" hidden>
+        <span class="talk-dot"></span><span id="talk-state">Listening…</span>
+        <button id="talk-end">End</button>
+      </div>
       <div class="attachments" id="attachments" hidden></div>
+      <div class="tpl-chip" id="tpl-chip" hidden><span id="tpl-chip-name"></span><button id="tpl-chip-x" aria-label="Remove template">×</button></div>
       <div class="row">
+        <button class="round" id="btn-tpl" aria-label="Templates" hidden><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 16l4-8"/></svg></button>
         <button class="round" id="btn-photo" aria-label="Add a photo" hidden><svg viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="13" rx="2.5"/><circle cx="12" cy="12.5" r="3.3"/><path d="M9 6l1.3-2h3.4L15 6"/></svg></button>
         <input type="file" id="file" accept="image/*" multiple hidden>
         <textarea id="input" rows="1" placeholder="Ask Aeva" enterkeyhint="send" aria-label="Message"></textarea>
@@ -62,10 +70,13 @@
     <div class="sheet" role="dialog" aria-label="Options">
       <div class="group">
         <label class="cell"><span>Read answers aloud</span><input type="checkbox" id="set-speak" class="switch"></label>
+        <label class="cell" id="think-row" hidden><span>Think longer <small class="hint">better answers to hard questions, but slower</small></span><input type="checkbox" id="set-think" class="switch"></label>
+      </div>
+      <div class="group">
+        <button class="cell" id="btn-models"><span>Model</span><span class="value" id="menu-model"></span></button>
       </div>
       <div class="group info">
         <div class="cell"><span>Computer</span><span class="value" id="menu-computer"></span></div>
-        <div class="cell"><span>Model</span><span class="value" id="menu-model"></span></div>
         <div class="cell"><span>This device</span><span class="value" id="menu-device"></span></div>
         <div class="cell"><span>Vault (memories)</span><span class="value" id="menu-vault"></span></div>
       </div>
@@ -86,6 +97,32 @@
     </div>
   </div>
 
+  <!-- Models on the drive: switching loads the chosen one on the computer -->
+  <div class="sheet-bg" id="models" hidden>
+    <div class="sheet brief-sheet" role="dialog" aria-label="Model">
+      <div class="brief-head"><strong>Model</strong><button class="icon" id="models-close" aria-label="Close">✕</button></div>
+      <div class="group" id="models-list"></div>
+      <p class="footnote" id="models-note"></p>
+    </div>
+  </div>
+
+  <!-- Templates (Settings → Templates on the computer) -->
+  <div class="sheet-bg" id="tpls" hidden>
+    <div class="sheet brief-sheet" role="dialog" aria-label="Templates">
+      <div class="brief-head"><strong>Templates</strong><button class="icon" id="tpls-close" aria-label="Close">✕</button></div>
+      <div class="group" id="tpls-list"></div>
+      <p class="footnote">A template applies to your next question. Add or change them in Settings → Templates on the computer.</p>
+    </div>
+  </div>
+
+  <!-- Why the microphone can't be used here, and what to do -->
+  <div class="sheet-bg" id="mic-help" hidden>
+    <div class="sheet brief-sheet" role="dialog" aria-label="Asking by voice">
+      <div class="brief-head"><strong>Asking by voice</strong><button class="icon" id="mic-help-close" aria-label="Close">✕</button></div>
+      <div class="help" id="mic-help-body"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" role="status" hidden></div>
 
   <script src="/static/marked.js"></script>
@@ -94,6 +131,7 @@
   <script src="/static/memtags.js"></script>
   <script src="/static/searchtags.js"></script>
   <script src="/static/speech.js"></script>
+  <script src="/static/listen.js"></script>
   <script src="/static/remote.js"></script>
 </body>
 </html>

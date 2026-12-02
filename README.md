@@ -187,7 +187,14 @@ Use Aeva from a phone or iPad on the same Wi-Fi. The model keeps running on the 
 2. Scan the QR code with the phone's camera and tap the link. Or open the address shown (for example `http://192.168.1.20:8765`) in Safari or Chrome and type the 8-character code.
 3. Optional: in Safari, Share → **Add to Home Screen**, to open Aeva like an app. The page gives iOS a full-square 180 px icon (iOS rounds the corners) and Android a web app manifest with normal and maskable icons.
 
-On the phone you can chat, send photos (in Standard and Full mode), hear answers in the same voice, read the morning summary (sunrise button), and use web search, your preferences and, while the vault is unlocked on the computer, your memories. Chats from the phone are kept only in that browser tab.
+On the phone you can chat, send photos (in Standard and Full mode), hear answers in the same voice, read the morning summary (sunrise button), and use web search, your preferences and, while the vault is unlocked on the computer, your memories. Chats from the phone are kept only in that browser tab. Also on the phone and iPad:
+
+- **Ask by voice** (microphone button): speak, and recording stops by itself after a short pause (or tap again). The answer is read aloud and kept short, as on the computer ("Short spoken answers"). Tap the microphone while Aeva is speaking to interrupt her.
+- **Voice chat** (wave button at the top): Aeva listens again after each spoken answer, so you can keep talking hands-free. It ends with **End**, when nothing is said for 8 seconds, or when you leave the page (phones stop the microphone then).
+- Both need an **https** address and **Settings → Voice → Write down what I say** on the computer. Phone browsers allow the microphone only on https pages: the Tailscale address with HTTPS certificates turned on. On an http address the microphone button says this and how to fix it.
+- **Change the model** (⋯ → Model): lists the models on the drive, as Settings → This device does on the computer, with "Runs well" or "Too big". Choosing one loads it on the computer (a minute or two); the header shows the loading. Any answer being written on the computer at that moment is stopped.
+- **Templates** (template button, or type **/**): the same templates as on the computer, for the next question. Templates that take a screenshot of the computer are left out.
+- **Think longer** (⋯): shown when the computer runs in Full mode.
 
 #### From anywhere: Tailscale from the drive (recommended)
 
@@ -218,7 +225,7 @@ To use Aeva while away from home, with the computer (for example a Mac mini) lef
 3. In Aeva: Settings → Phone & iPad → **Use Aeva from anywhere**. Aeva runs `tailscale serve --bg http://127.0.0.1:<port>`, which gives it a private HTTPS address such as `https://mac-mini.tail1234.ts.net`. The QR code then uses that address. Pair each phone once through it (a phone paired over Wi-Fi pairs again, because the address is different).
 
 - Only devices signed in to your Tailscale account can open the address; phones still need a pairing code. Tailscale **Funnel** (public internet access) is never used. Settings says what is missing (Tailscale not installed, not signed in, HTTPS off) and how to fix it. **Stop using from anywhere** runs `tailscale serve --https=443 off`.
-- Over the HTTPS address the phone can **ask by voice**: tap the microphone, speak (30 s at most), tap again. The recording is sent to the computer as 16 kHz sound and written down there by the speech-to-text model (Settings → Voice → "Write down what I say" must be on), then asked as a question.
+- Over the HTTPS address the phone can **ask by voice** and use **voice chat** (see above). The recording (30 s at most) is sent to the computer as 16 kHz sound and written down there by the speech-to-text model, then asked as a question.
 - The traffic between the phone and the computer is end-to-end encrypted by Tailscale; Tailscale's servers help devices find each other and may relay encrypted traffic they can't read.
 - The computer must stay on and awake with Aeva running. On a Mac: System Settings → Energy → "Prevent automatic sleeping when the display is off".
 - On another computer (the drive plugged in somewhere else) this works only if Tailscale is installed and signed in there; otherwise use the same Wi-Fi as that computer.
@@ -226,7 +233,8 @@ To use Aeva while away from home, with the computer (for example a Mac mini) lef
 
 - **Pairing:** each code pairs one device and expires after 10 minutes; 5 wrong tries replace it. A paired device keeps a random key in a cookie; the drive stores only its hash (`data/remote-devices.json`). Remove a device in the same settings page, or with **Forget this device** on the phone.
 - **Security:** off by default. Only paired devices get answers. The server refuses requests addressed to anything but an IP address, `localhost`, a `.local` name or this computer's own Tailscale name, and requests sent from other websites. On the local network the connection is plain HTTP, so use it on networks you trust, such as your home Wi-Fi; from anywhere, use the Tailscale address.
-- **Not available on the phone:** voice questions over plain HTTP on Wi-Fi (phone browsers only allow the microphone on encrypted connections: use the Tailscale address), screenshots and pointing, video and audio files, the vault's files, and computer actions (including calendar changes).
+- **Not available on the phone:** voice questions over plain HTTP on Wi-Fi (phone browsers only allow the microphone on encrypted connections: use the Tailscale address with HTTPS certificates), the wake word (phone browsers stop the microphone when the page is in the background or the screen is locked), screenshots and pointing, video and audio files, the vault's files, and computer actions (including calendar changes: they would happen on a computer you may not be in front of, and a timer would ring there, not on the phone).
+- **Tested** (real app, stand-in model, emulated iPhone in Chromium with a recorded voice clip as the microphone): switching the model from the phone, templates, voice questions ending by themselves after a pause, voice chat listening again after the answer, and the explanation on an http address. The computer's speech-to-text was replaced by a fixed answer in that test, because its model isn't available on the test machine. **Not yet tried on a real iPhone or iPad.**
 - The computer must be on, awake, with the drive plugged in. The port is 8765.
 
 ### Mail & Calendar (Settings → Mail & Calendar)

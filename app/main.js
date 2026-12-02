@@ -468,8 +468,28 @@ const remote = new RemoteServer({
       heat: thermal.level,
       brief: Boolean(brief.latest()),
       stt: Boolean(state.stt && state.stt.ready),
+      thinking: Boolean(state.features && state.features.thinking),
+      shortVoice: settings.get().shortVoice !== false,
+      // The models on the drive, as Settings → This device lists them on the computer.
+      models: state.plan ? {
+        current: state.plan.model.id,
+        automatic: state.plan.automatic,
+        overridden: Boolean(state.plan.overridden),
+        options: state.plan.options.map(({ id, name, tier, sizeGB, fits, note }) => ({ id, name, tier, sizeGB, fits, note })),
+      } : null,
     }),
-    chat: ({ history, thinking, reply, signal }) => runChat({ id: `remote-${++remoteChats}`, history, thinking, reply, signal, local: false }),
+    chat: ({ history, thinking, voice, template, reply, signal }) => {
+      const t = template ? templates.get(template) : null;
+      if (t && t.screen) { reply({ type: 'error', message: 'That template needs a screenshot of the computer, so it works only there.' }); return null; }
+      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, reply, signal, local: false });
+    },
+    templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
+    useModel: (id) => {
+      if (id !== null && !(state.plan && state.plan.options.some((o) => o.id === id))) return { error: 'That model is not on this drive.' };
+      if (['detecting', 'loading', 'starting'].includes(state.phase)) return { error: 'Aeva is still loading a model. Try again in a moment.' };
+      useModel(id).catch((err) => console.log(`[model] ${err.message}`));
+      return { ok: true };
+    },
     tts: (req) => speak(req),
     // The morning summary, for paired phones (it is the user's own data, sent over their
     // Wi-Fi or their encrypted tailnet only).
@@ -1335,12 +1355,14 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   return next;
 });
-ipcMain.handle('model:use', async (_e, id) => {
+// Used by Settings → This device on the computer and by the model list on a phone.
+async function useModel(id) {
   settings.set({ modelOverride: id || null });
   for (const c of active.values()) c.abort();
   await boot();
   return state;
-});
+}
+ipcMain.handle('model:use', (_e, id) => useModel(id));
 ipcMain.handle('mic:ask', async () => {
   if (process.platform !== 'darwin') return true;
   return systemPreferences.askForMediaAccess('microphone');

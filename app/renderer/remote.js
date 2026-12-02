@@ -1,5 +1,5 @@
 'use strict';
-/* global marked, DOMPurify, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech */
+/* global marked, DOMPurify, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, PaiListen */
 // Aeva on a phone or iPad: a chat page served by the computer over the local
 // network. The model, memories and web search all run on the computer; this
 // page only sends the conversation and shows (and speaks) the answer.
@@ -22,6 +22,9 @@ let history = [];         // [{role, parts, sources?}]
 let current = null;       // the answer being written
 let pending = [];         // photos waiting to be sent: data URLs
 let speakOn = store.get('aeva-speak', true);
+let thinkOn = store.get('aeva-think', false);
+let templates = [];       // [{id, icon, name}] from the computer
+let tpl = null;           // the template chosen for the next question
 
 // ---------- network ----------
 async function api(path, opts = {}) {
@@ -97,8 +100,14 @@ function renderHeader(reachable) {
   }
   $('#btn-photo').hidden = !info.photos;
   $('#btn-brief').hidden = !info.brief;
-  // Phone browsers only allow the microphone on https pages (Tailscale address).
-  $('#btn-mic').hidden = !(window.isSecureContext && info.stt && navigator.mediaDevices);
+  // The voice buttons are always shown: where the microphone can't be used (an http
+  // address, or speech-to-text off on the computer), tapping one says why and what to do.
+  $('#btn-mic').hidden = false;
+  $('#btn-mic').classList.toggle('off', !micReady());
+  $('#btn-talk').hidden = false;
+  $('#think-row').hidden = !info.thinking;
+  $('#set-think').checked = thinkOn;
+  $('#btn-tpl').hidden = !templates.length;
   $('#menu-computer').textContent = info.computer || 'Your computer';
   $('#menu-device').textContent = info.device;
   $('#menu-vault').textContent = info.vault === 'unlocked' ? 'Unlocked' : info.vault === 'locked' ? 'Locked' : 'Not set up';
@@ -157,6 +166,7 @@ function renderMessage(m) {
       wrap.append(row);
     }
     const text = m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n').trim();
+    if (m.template) wrap.append(el('div', 'tpl-tag', m.template));
     if (text) wrap.append(el('div', 'bubble', text));
   } else {
     const b = el('div', 'bubble');
@@ -249,19 +259,24 @@ input.addEventListener('keydown', (e) => {
 
 $('#btn-send').onclick = () => (current ? stop() : send());
 
-async function send() {
-  if (current) return;
+// byVoice: the question was spoken. Its answer is read aloud (even with "Read answers
+// aloud" off) and kept short when the computer's "Short spoken answers" is on.
+async function send({ byVoice = false } = {}) {
+  if (current) return false;
   const text = input.value.trim();
-  if (!text && !pending.length) return;
+  if (!text && !pending.length) return false;
   if (!info || info.phase !== 'ready') {
     toast(info && info.phase === 'cooling' ? 'Aeva is paused while the computer cools down.' : 'Aeva isn\'t ready yet.');
-    return;
+    return false;
   }
   speaker.unlock(); // phones only allow sound that starts from a tap
   const parts = [];
   if (text) parts.push({ type: 'text', text });
   for (const url of pending) parts.push({ type: 'image', url });
   const userMsg = { role: 'user', parts };
+  const usedTpl = tpl;
+  if (usedTpl) userMsg.template = `${usedTpl.icon || ''} ${usedTpl.name}`.trim();
+  setTemplate(null);
   history.push(userMsg);
   if (history.length === 1) $('#messages').replaceChildren();
   const userEl = renderMessage(userMsg);
@@ -278,16 +293,23 @@ async function send() {
   scrollDown(true);
 
   const controller = new AbortController();
-  current = { text: '', sources: [], wrap, bubble, controller, userEl, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url) } };
+  const speak = speakOn || byVoice;
+  current = { text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), tpl: usedTpl } };
   updateSend();
-  if (speakOn) speaker.begin();
+  if (speak) speaker.begin();
   saveHistory();
+  talkState('thinking');
 
   let ended = null;
   try {
     const res = await api('/api/chat', {
       method: 'POST',
-      body: JSON.stringify({ history: history.map(({ role, parts: p }) => ({ role, parts: p })) }),
+      body: JSON.stringify({
+        history: history.map(({ role, parts: p }) => ({ role, parts: p })),
+        thinking: Boolean(thinkOn && info.thinking),
+        voice: byVoice,
+        template: usedTpl ? usedTpl.id : null,
+      }),
       signal: controller.signal,
     });
     if (!res.ok) {
@@ -319,6 +341,7 @@ async function send() {
     else ended = { type: 'error', message: err.message === 'Failed to fetch' || err.name === 'TypeError' ? 'Can\'t reach the computer.' : err.message };
   }
   finish(ended);
+  return true;
 }
 
 let paintFrame = 0;
@@ -331,7 +354,7 @@ function onEvent(ev) {
     c.sources = ev.sources || [];
   } else if (ev.type === 'delta' && ev.content) {
     c.text += ev.content;
-    if (speakOn) speaker.feed(c.text);
+    if (c.speak) { speaker.feed(c.text); talkState('speaking'); }
     if (!paintFrame) {
       paintFrame = requestAnimationFrame(() => {
         paintFrame = 0;
@@ -354,10 +377,12 @@ function finish(ev) {
     c.userEl.remove();
     input.value = c.restore.text;
     pending = c.restore.images;
+    setTemplate(c.restore.tpl);
     renderAttachments();
     autoSize();
     if (ev.message) toast(ev.message);
     if (!history.length) renderAll();
+    if (talk.on && ev.type === 'error') endTalk(ev.message ? '' : 'Voice chat ended.');
   } else {
     const text = c.text.trim() || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && r.error !== 'not found');
@@ -367,9 +392,13 @@ function finish(ev) {
     history.push(msg);
     c.wrap.remove();
     renderMessage(msg);
-    if (speakOn && !ev.stopped) speaker.feed(text, true);
+    if (c.speak && !ev.stopped) speaker.feed(text, true);
     else speaker.stop();
     saveHistory();
+    // Voice chat: listen again once the answer has been read out.
+    if (talk.on && c.byVoice && !ev.stopped) {
+      speaker.idle().then(() => { if (talk.on && !current) listen(); });
+    }
   }
   updateSend();
   scrollDown(false);
@@ -381,6 +410,7 @@ function stop() {
 }
 
 $('#btn-new').onclick = () => {
+  if (talk.on) endTalk();
   stop();
   history = [];
   saveHistory();
@@ -469,6 +499,12 @@ class Speaker {
   }
 
   speakText(text) { this.begin(); this.feed(text, true); }
+
+  // Resolves once everything queued so far has been spoken (or stopped).
+  async idle() {
+    let c;
+    do { c = this.chain; await c; } while (c !== this.chain);
+  }
 
   stop() {
     this.gen++;
@@ -604,23 +640,123 @@ $('#brief-close').onclick = () => { $('#brief').hidden = true; };
 $('#brief').onclick = (e) => { if (e.target.id === 'brief') $('#brief').hidden = true; };
 
 // ---------- asking by voice ----------
-// Tap to start, tap again to stop (30 s at most). The recording is turned into 16 kHz
-// 16-bit sound here and written down by the computer; the text is then sent as a question.
-const mic = { stream: null, ctx: null, node: null, chunks: [], rate: 48000, timer: 0 };
+// Tap the mic to ask one question: recording stops by itself after a short pause (or tap
+// again). Voice chat (the wave button) keeps going: after each answer is read out, Aeva
+// listens again, until End is tapped or nothing is said for 8 s.
+// The recording is turned into 16 kHz 16-bit sound here and written down by the computer;
+// the text is then sent as a question.
+const mic = { stream: null, ctx: null, node: null, chunks: [], rate: 48000, vad: null, frameLen: 960, cancel: false, starting: false };
+const talk = { on: false };
+
+// Phone browsers allow the microphone only on https pages (the Tailscale address with
+// HTTPS certificates), not on http addresses such as http://192.168.1.20:8765.
+const micAllowed = () => Boolean(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+const micReady = () => Boolean(micAllowed() && info && info.stt);
+
+function micHelp() {
+  const body = $('#mic-help-body');
+  body.replaceChildren();
+  const p = (html) => { const e = el('p'); e.innerHTML = html; body.append(e); };
+  if (!micAllowed()) {
+    const ts = /\.ts\.net$/.test(window.location.hostname);
+    p(`Phone browsers only let a page use the microphone over a secure (<b>https</b>) connection. This page is <code>${DOMPurify.sanitize(window.location.origin)}</code>, which isn't.`);
+    const ol = el('ol');
+    ol.innerHTML = ts || /^100\./.test(window.location.hostname)
+      ? '<li>On any computer, open <b>login.tailscale.com/admin/dns</b> and turn on <b>MagicDNS</b> and <b>HTTPS Certificates</b>.</li><li>On the computer running Aeva: Settings → Phone &amp; iPad. The address there changes to one starting with <b>https://</b>.</li><li>Scan the new QR code with this device (it pairs once more, because the address is new).</li>'
+      : '<li>Use Aeva through Tailscale: Settings → Phone &amp; iPad → <b>Use Tailscale from the drive</b> on the computer.</li><li>In Tailscale\'s admin page (<b>login.tailscale.com/admin/dns</b>) turn on <b>MagicDNS</b> and <b>HTTPS Certificates</b>.</li><li>Scan the QR code in Settings → Phone &amp; iPad again; the address starts with <b>https://</b>.</li>';
+    body.append(ol);
+    p('Until then you can type with your keyboard\'s own dictation (the microphone key on the keyboard). That is the phone\'s dictation, not Aeva\'s.');
+  } else if (!info || !info.stt) {
+    p('Speech-to-text is off on the computer. Turn on <b>Settings → Voice → Write down what I say</b> in Aeva on the computer, then try again.');
+  }
+  $('#mic-help').hidden = false;
+}
+$('#mic-help-close').onclick = () => { $('#mic-help').hidden = true; };
+$('#mic-help').onclick = (e) => { if (e.target.id === 'mic-help') $('#mic-help').hidden = true; };
+
+function talkState(st) {
+  const bar = $('#talkbar');
+  if (!talk.on) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.dataset.state = st;
+  $('#talk-state').textContent = { listening: 'Listening…', hearing: 'Writing down…', thinking: 'Thinking…', speaking: 'Speaking… (tap the mic to interrupt)' }[st] || '';
+}
+
 async function startRecording() {
   speaker.unlock();
-  mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   mic.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (mic.ctx.state === 'suspended') await mic.ctx.resume().catch(() => {});
   mic.rate = mic.ctx.sampleRate;
+  mic.frameLen = Math.round(mic.rate * 0.02); // 20 ms frames for the pause detector
+  mic.vad = new PaiListen.Vad();
+  mic.chunks = [];
+  mic.cancel = false;
   const src = mic.ctx.createMediaStreamSource(mic.stream);
   mic.node = mic.ctx.createScriptProcessor(4096, 1, 1);
-  mic.chunks = [];
-  mic.node.onaudioprocess = (e) => mic.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  mic.node.onaudioprocess = (e) => {
+    const data = new Float32Array(e.inputBuffer.getChannelData(0));
+    mic.chunks.push(data);
+    // Listen for the end of the question: a pause after speech, or nothing said at all.
+    for (let i = 0; i < data.length && mic.vad; i += mic.frameLen) {
+      const ev = mic.vad.push(PaiListen.rmsOf(data.subarray(i, i + mic.frameLen)));
+      if (ev === 'end') { stopRecording(); break; }
+      if (ev === 'timeout') { mic.cancel = true; stopRecording(); break; }
+    }
+  };
   src.connect(mic.node);
   mic.node.connect(mic.ctx.destination);
   $('#btn-mic').classList.add('rec');
-  mic.timer = setTimeout(stopRecording, 30000);
+  PaiListen.chime('start');
 }
+
+// Ends the recording. Unless it is cancelled (or nothing was said), it is written down
+// and sent as a question.
+async function stopRecording({ discard = false } = {}) {
+  $('#btn-mic').classList.remove('rec');
+  if (!mic.ctx) return;
+  const heard = mic.vad ? mic.vad.heard : true;
+  const cancel = discard || mic.cancel || !heard;
+  mic.vad = null;
+  mic.node.onaudioprocess = null;
+  mic.node.disconnect();
+  mic.stream.getTracks().forEach((t) => t.stop());
+  const rate = mic.rate;
+  const chunks = mic.chunks;
+  mic.chunks = [];
+  await mic.ctx.close().catch(() => {});
+  mic.ctx = null;
+  if (discard) return;
+  if (cancel) {
+    if (talk.on) endTalk('Voice chat ended: nothing was said.');
+    else toast('Didn\'t hear anything.');
+    return;
+  }
+  PaiListen.chime('end');
+  const pcm = toPcm16k(chunks, rate);
+  $('#btn-mic').disabled = true;
+  talkState('hearing');
+  try {
+    const res = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ pcm }) });
+    const r = await res.json();
+    if (r.error || !r.text || !r.text.trim()) {
+      toast(r.error || 'Didn\'t catch that.');
+      if (talk.on) { if (r.error) endTalk(); else listen(); }
+      return;
+    }
+    input.value = r.text;
+    autoSize();
+    updateSend();
+    const sent = await send({ byVoice: true });
+    if (!sent && talk.on) endTalk();
+  } catch (err) {
+    if (err.message !== 'not paired') toast('Couldn\'t send the recording.');
+    if (talk.on) endTalk();
+  } finally {
+    $('#btn-mic').disabled = false;
+  }
+}
+
 function toPcm16k(chunks, rate) {
   const total = chunks.reduce((n, c) => n + c.length, 0);
   const ratio = rate / 16000;
@@ -643,36 +779,147 @@ function toPcm16k(chunks, rate) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-async function stopRecording() {
-  clearTimeout(mic.timer);
-  $('#btn-mic').classList.remove('rec');
-  if (!mic.ctx) return;
-  mic.node.disconnect();
-  mic.stream.getTracks().forEach((t) => t.stop());
-  const rate = mic.rate;
-  await mic.ctx.close().catch(() => {});
-  mic.ctx = null;
-  const pcm = toPcm16k(mic.chunks, rate);
-  mic.chunks = [];
-  $('#btn-mic').disabled = true;
+
+// Starts listening for one question (stopping any answer being read out).
+async function listen() {
+  if (!micReady()) { if (talk.on) endTalk(); micHelp(); return; }
+  if (mic.ctx || mic.starting) return;
+  if (current) stop();
+  speaker.stop();
+  mic.starting = true;
   try {
-    const res = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ pcm }) });
-    const r = await res.json();
-    if (r.error || !r.text) { toast(r.error || 'Didn\'t catch that.'); return; }
-    input.value = r.text;
-    autoSize();
-    updateSend();
-    send();
-  } catch (err) {
-    if (err.message !== 'not paired') toast('Couldn\'t send the recording.');
+    await startRecording();
+    talkState('listening');
+  } catch {
+    if (talk.on) endTalk();
+    toast('Allow the microphone for this page to ask by voice.');
   } finally {
-    $('#btn-mic').disabled = false;
+    mic.starting = false;
   }
 }
-$('#btn-mic').onclick = async () => {
-  if (mic.ctx) { stopRecording(); return; }
-  try { await startRecording(); } catch { toast('Allow the microphone for this page to ask by voice.'); }
+
+function startTalk() {
+  if (!micReady()) { micHelp(); return; }
+  talk.on = true;
+  $('#btn-talk').classList.add('on');
+  $('#btn-talk').setAttribute('aria-pressed', 'true');
+  listen();
+}
+
+function endTalk(message) {
+  talk.on = false;
+  $('#btn-talk').classList.remove('on');
+  $('#btn-talk').setAttribute('aria-pressed', 'false');
+  talkState('');
+  if (mic.ctx) stopRecording({ discard: true });
+  speaker.stop();
+  if (message) toast(message);
+}
+
+$('#btn-mic').onclick = () => {
+  if (!micReady()) { micHelp(); return; }
+  if (mic.ctx) { stopRecording(); return; }   // done talking
+  listen();                                   // also interrupts an answer being read out
 };
+$('#btn-talk').onclick = () => (talk.on ? endTalk() : startTalk());
+$('#talk-end').onclick = () => { if (current) stop(); endTalk(); };
+// Phones stop the microphone when the page is hidden, so voice chat ends then.
+document.addEventListener('visibilitychange', () => { if (document.hidden && talk.on) endTalk(); });
+
+// ---------- think longer ----------
+$('#set-think').onchange = (e) => { thinkOn = e.target.checked; store.set('aeva-think', thinkOn); };
+
+// ---------- models ----------
+// The models on the drive. Choosing one loads it on the computer (as Settings → This
+// device does there); the header shows the loading.
+function renderModels() {
+  const list = $('#models-list');
+  list.replaceChildren();
+  const m = info && info.models;
+  if (!m) { list.append(el('div', 'brief-empty', 'Aeva is still finding the right model for the computer.')); $('#models-note').textContent = ''; return; }
+  for (const o of m.options) {
+    const isCur = o.id === m.current;
+    const row = el(isCur ? 'div' : 'button', 'cell opt');
+    const lab = el('span', 'label');
+    lab.append(el('span', 'opt-name', o.name));
+    lab.append(el('span', 'opt-sub', `${o.tier[0].toUpperCase()}${o.tier.slice(1)} · ${o.sizeGB} GB${o.id === m.automatic ? ' · automatic choice' : ''}`));
+    if (o.note) lab.append(el('span', 'opt-sub', o.note));
+    row.append(lab, el('span', `badge ${isCur ? 'cur' : o.fits ? 'ok' : 'no'}`, isCur ? 'In use' : o.fits ? 'Runs well' : 'Too big'));
+    if (!isCur) row.onclick = () => useModel(o, o.id === m.automatic ? null : o.id);
+    list.append(row);
+  }
+  if (m.overridden) {
+    const auto = el('button', 'cell accent', 'Go back to the automatic choice');
+    const a = m.options.find((o) => o.id === m.automatic);
+    auto.onclick = () => useModel(a || { name: 'the automatic choice', fits: true }, null);
+    list.append(auto);
+  }
+  $('#models-note').textContent = m.overridden
+    ? 'You chose this model. Bigger models are smarter but slower.'
+    : 'Chosen automatically for the computer. Bigger models are smarter but slower.';
+}
+
+async function useModel(o, id) {
+  const warn = o.fits ? '' : ' It is larger than the computer handles well, so answers may be slow.';
+  if (!window.confirm(`Use ${o.name}? Aeva loads it on the computer, which can take a minute or two. An answer being written there is stopped.${warn}`)) return;
+  try {
+    const res = await api('/api/model', { method: 'POST', body: JSON.stringify({ id }) });
+    const r = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(r.error || `HTTP ${res.status}`);
+    $('#models').hidden = true;
+    $('#menu').hidden = true;
+    toast(`Loading ${o.name} on the computer…`);
+    // Follow the loading more often than the usual 10 s.
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r2) => setTimeout(r2, 2000));
+      await refreshState();
+      if (info && i > 0 && ['ready', 'error'].includes(info.phase)) break;
+    }
+  } catch (err) {
+    if (err.message !== 'not paired') toast(err.message === 'Failed to fetch' ? 'Can\'t reach the computer.' : err.message);
+  }
+}
+$('#btn-models').onclick = () => { renderModels(); $('#models').hidden = false; };
+$('#models-close').onclick = () => { $('#models').hidden = true; };
+$('#models').onclick = (e) => { if (e.target.id === 'models') $('#models').hidden = true; };
+
+// ---------- templates ----------
+async function loadTemplates() {
+  try {
+    const r = await (await api('/api/templates')).json();
+    templates = Array.isArray(r.templates) ? r.templates : [];
+  } catch { /* keep the last list */ }
+  $('#btn-tpl').hidden = !templates.length;
+}
+function setTemplate(t) {
+  tpl = t || null;
+  $('#tpl-chip').hidden = !tpl;
+  $('#tpl-chip-name').textContent = tpl ? `${tpl.icon || ''} ${tpl.name}`.trim() : '';
+}
+async function openTemplates() {
+  await loadTemplates();
+  const list = $('#tpls-list');
+  list.replaceChildren();
+  if (!templates.length) list.append(el('div', 'brief-empty', 'No templates. Add them in Settings → Templates on the computer.'));
+  for (const t of templates) {
+    const b = el('button', 'cell opt');
+    b.append(el('span', 'label', `${t.icon || ''} ${t.name}`.trim()));
+    b.onclick = () => {
+      setTemplate(t);
+      $('#tpls').hidden = true;
+      if (input.value.trim() === '/') { input.value = ''; autoSize(); }
+      input.focus();
+    };
+    list.append(b);
+  }
+  $('#tpls').hidden = false;
+}
+$('#btn-tpl').onclick = openTemplates;
+$('#tpls-close').onclick = () => { $('#tpls').hidden = true; };
+$('#tpls').onclick = (e) => { if (e.target.id === 'tpls') $('#tpls').hidden = true; };
+$('#tpl-chip-x').onclick = () => setTemplate(null);
+// Typing "/" in an empty message box opens the list, as on the computer.
+input.addEventListener('input', () => { if (input.value === '/' && templates.length) openTemplates(); });
 
 // ---------- toast ----------
 let toastTimer = 0;
@@ -702,6 +949,7 @@ async function start() {
     return;
   }
   info = await res.json();
+  await loadTemplates();
   $('#pair').hidden = true;
   $('#chat').hidden = false;
   renderHeader(true);

@@ -214,3 +214,65 @@ test('phone page: every static file exists; the manifest lists the home screen i
   const html = fs.readFileSync(path.join(dir, 'remote.html'), 'utf8');
   for (const href of html.match(/href="(\/[^"]+)"/g).map((h) => h.slice(6, -1))) assert.ok(STATIC[href], href);
 });
+
+test('phone: templates, switching the model, and voice/template/thinking passed to the chat', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-remote-'));
+  const asked = [];
+  const switched = [];
+  const srv = new RemoteServer({
+    dataDir: dir, staticDir: STATIC,
+    handlers: {
+      state: () => ({ phase: 'ready' }),
+      chat: async (req) => { asked.push(req); req.reply({ type: 'done' }); },
+      templates: () => [{ id: 'reply', icon: '💬', name: 'Reply to a message' }],
+      useModel: (id) => { if (id === 'nope') return { error: 'That model is not on this drive.' }; switched.push(id); return { ok: true }; },
+    },
+  });
+  const base = `http://127.0.0.1:${await srv.start(0)}`;
+  try {
+    assert.strictEqual((await fetch(`${base}/api/templates`)).status, 401);
+    assert.strictEqual((await post(base, '/api/model', { id: 'gemma' })).status, 401);
+    const cookie = await paired(base, srv);
+    const t = await (await fetch(`${base}/api/templates`, { headers: { Cookie: cookie } })).json();
+    assert.deepStrictEqual(t.templates.map((x) => x.id), ['reply']);
+
+    assert.strictEqual((await post(base, '/api/model', { id: 'gemma-12b' }, { Cookie: cookie })).status, 200);
+    assert.strictEqual((await post(base, '/api/model', { id: null }, { Cookie: cookie })).status, 200);
+    const bad = await post(base, '/api/model', { id: 'nope' }, { Cookie: cookie });
+    assert.strictEqual(bad.status, 400);
+    assert.match((await bad.json()).error, /not on this drive/);
+    assert.deepStrictEqual(switched, ['gemma-12b', null]);
+    // Another site can't switch it.
+    assert.strictEqual((await post(base, '/api/model', { id: 'gemma-12b' }, { Cookie: cookie, Origin: 'https://evil.example' })).status, 403);
+
+    const history = [{ role: 'user', parts: [{ type: 'text', text: 'hi' }] }];
+    await (await post(base, '/api/chat', { history, voice: true, template: 'reply', thinking: true }, { Cookie: cookie })).text();
+    await (await post(base, '/api/chat', { history }, { Cookie: cookie })).text();
+    assert.deepStrictEqual(asked.map(({ voice, template, thinking }) => ({ voice, template, thinking })), [
+      { voice: true, template: 'reply', thinking: true },
+      { voice: false, template: null, thinking: false },
+    ]);
+  } finally { await srv.stop(); }
+});
+
+test('phone page: the pause detector is served, and it loads without the computer\'s bridge', () => {
+  const { STATIC } = require('../app/lib/remote');
+  assert.deepStrictEqual(STATIC['/static/listen.js'][0], 'listen.js');
+  const html = fs.readFileSync(path.join(STATIC_DIR(), 'remote.html'), 'utf8');
+  assert.ok(html.indexOf('/static/listen.js') < html.indexOf('/static/remote.js'));
+  // Loaded as a plain script, as the phone does: no "pai" bridge exists there.
+  const vm = require('vm');
+  const sandbox = { self: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(STATIC_DIR(), 'listen.js'), 'utf8'), sandbox);
+  const { Vad, rmsOf } = sandbox.self.PaiListen;
+  const vad = new Vad();
+  const loud = new Float32Array(960).fill(0.2);
+  const quiet = new Float32Array(960);
+  let ev = null;
+  for (let i = 0; i < 20 && ev !== 'start'; i++) ev = vad.push(rmsOf(loud));
+  assert.strictEqual(ev, 'start');
+  for (let i = 0; i < 100 && ev !== 'end'; i++) ev = vad.push(rmsOf(quiet));
+  assert.strictEqual(ev, 'end'); // a pause after speech ends the question
+});
+
+function STATIC_DIR() { return path.join(__dirname, '..', 'app', 'renderer'); }

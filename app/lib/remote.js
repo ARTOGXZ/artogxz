@@ -38,6 +38,7 @@ const STATIC = {
   '/static/memtags.js': ['memtags.js', 'text/javascript; charset=utf-8'],
   '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
   '/static/points.js': ['points.js', 'text/javascript; charset=utf-8'],
+  '/static/listen.js': ['listen.js', 'text/javascript; charset=utf-8'],
   '/static/marked.js': ['vendor/marked.umd.js', 'text/javascript; charset=utf-8'],
   '/static/purify.js': ['vendor/purify.min.js', 'text/javascript; charset=utf-8'],
   '/static/icon.png': ['../assets/icon.png', 'image/png'],
@@ -157,7 +158,8 @@ function cleanHistory(history) {
 }
 
 class RemoteServer {
-  // handlers: { state(): object, chat({ history, thinking, reply, signal }), tts({ text, voice, speed }) }
+  // handlers: { state(): object, chat({ history, thinking, voice, template, reply, signal }), tts({ text, voice, speed }),
+  //   brief(), transcribe(samples), templates(): [{ id, icon, name }], useModel(id | null) }
   constructor({ dataDir, staticDir, handlers, log = () => {}, now = () => Date.now() }) {
     this.file = path.join(dataDir, 'remote-devices.json');
     this.staticDir = staticDir;
@@ -350,6 +352,24 @@ class RemoteServer {
       return;
     }
 
+    // Templates the phone can pick (the ones that need a screenshot of the computer are left out).
+    if (p === '/api/templates' && req.method === 'GET') {
+      this.json(res, 200, { templates: this.handlers.templates ? this.handlers.templates() : [] });
+      return;
+    }
+
+    // Switch the model on the computer, as Settings → This device does there. The answer
+    // comes at once; the phone follows the loading through /api/state.
+    if (p === '/api/model' && req.method === 'POST') {
+      if (!this.handlers.useModel) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      const r = this.handlers.useModel(body.id == null || body.id === '' ? null : String(body.id));
+      if (r && r.error) { this.json(res, 400, { error: r.error }); return; }
+      this.log(`[remote] ${device.name} switched the model to ${body.id || 'the automatic choice'}`);
+      this.json(res, 200, { ok: true });
+      return;
+    }
+
     if (p === '/api/chat' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
       const history = cleanHistory(body.history);
@@ -360,7 +380,15 @@ class RemoteServer {
       const reply = (msg) => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(msg)}\n\n`); };
       const ping = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15000);
       try {
-        await this.handlers.chat({ history, thinking: Boolean(body.thinking), reply, signal: controller.signal, device: device.name });
+        await this.handlers.chat({
+          history,
+          thinking: Boolean(body.thinking),
+          voice: Boolean(body.voice),
+          template: body.template ? String(body.template).slice(0, 64) : null,
+          reply,
+          signal: controller.signal,
+          device: device.name,
+        });
       } finally {
         clearInterval(ping);
         res.end();

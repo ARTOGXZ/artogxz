@@ -659,7 +659,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
 function paint() {
   if (!current) return;
   current.frame = 0;
-  if (current.text) current.bubble.innerHTML = answerHtml(current.text, current.screen, current.sources, true).html;
+  if (current.text) current.bubble.innerHTML = answerHtml(current.text, current.screen, current.sources, true, current.actions).html;
   if (current.reasoning) { current.thinkEl.hidden = false; current.thinkEl.textContent = current.reasoning; }
   scrollDown(false);
 }
@@ -673,6 +673,13 @@ pai.onChat((ev) => {
   }
   if (ev.type === 'sources') {
     c.sources = ev.sources || [];
+    return;
+  }
+  if (ev.type === 'step') {
+    // A command was carried out mid-answer (lib/steps.js): show its ✓ or ✗ right away.
+    c.actions = c.actions || [];
+    c.actions[ev.index] = ev.result;
+    if (!c.frame) c.frame = requestAnimationFrame(paint);
     return;
   }
   if (ev.type === 'skill') {

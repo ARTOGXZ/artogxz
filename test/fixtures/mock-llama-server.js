@@ -106,7 +106,8 @@ http.createServer((req, res) => {
       const wantsDraft = /\[If the user asks you to make, create, save or change a template or a skill/.test(said);
       const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '')
         .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '');
-      const asked = /\[Saved notes[^\]]*relevant\]/.test(q2) ? q2.trim().split('\n\n').pop() : q2.trim();
+      const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');
+      const asked = /\[Saved notes[^\]]*relevant\]/.test(q3) ? q3.trim().split('\n\n').pop() : q3.trim();
       let text = `You said: **${asked}** (parts: ${kinds};${live}${notes}${skillName ? ` skill: ${skillName};` : ''} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
       // Asked to make a template or a skill: answer with a draft tag (lib/skills.js, drafttags.js).
       if (wantsDraft && /make a skill/i.test(asked)) {
@@ -181,6 +182,9 @@ http.createServer((req, res) => {
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
         if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';
         if (/^take a note/i.test(asked)) text = 'Go ahead. <do action="dictate"/>';
+        // Multi-step tasks (lib/steps.js): the same command over and over, or a new one each time.
+        if (/^loop forever/i.test(asked)) text = 'Again. <do action="timer" minutes="5" label="Loop"/>';
+        if (/^count up/i.test(asked)) text = 'Next. <do action="timer" minutes="5" label="C0"/>';
         // An email "opened" as a file outside the home folder: the action fails.
         if (/^open the email/i.test(asked)) text = 'Opening the email. <do action="open_file" path="/Ticket.eml"/>';
         if (/^find/i.test(asked) || /\[File search added by the app/.test(said)) {
@@ -188,6 +192,17 @@ http.createServer((req, res) => {
           if (found) text = `Found it: ${found[1].split('/').pop()}. <do action="open_file" path="${found[1]}"/>`;
           else text = 'Let me look. <do action="find_file" query="budget"/> THIS TEXT MUST BE CUT OFF';
         }
+        // After a step: go on, or finish with what the app reported.
+        const step = said.match(/\[Step (\d+) result, added by the app/);
+        if (step && !/\[File search added by the app/.test(said)) {
+          const all = JSON.stringify(r.messages);
+          const stopped = /The task has stopped/.test(said);
+          if (/loop forever/i.test(all) && !stopped) text = 'Again. <do action="timer" minutes="5" label="Loop"/>';
+          else if (/count up/i.test(all) && !stopped) text = `Next. <do action="timer" minutes="${Number(step[1]) + 5}" label="C${step[1]}"/>`;
+          else if (/open \w+ and \w+/i.test(all) && step[1] === '1') text = `And the next. <do action="open_app" name="${all.match(/open \w+ and (\w+)/i)[1]}"/>`;
+          else text = `Finished (step ${step[1]}: ${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting'}${stopped ? '; stopped' : ''}).${stopped ? ' <do action="timer" minutes="9" label="After"/>' : ''}`;
+        }
+        if (/^open \w+ and \w+/i.test(asked)) text = `Opening ${asked.split(' ')[1]}. <do action="open_app" name="${asked.split(' ')[1]}"/> THIS TEXT MUST BE CUT OFF`;
       }
       // The name comes from the system prompt.
       if (/your name/i.test(asked) && !/picked up by the wake word/.test(said)) text = `I'm ${(r.messages[0].content.match(/You are (\w+)/) || [])[1]}.`;

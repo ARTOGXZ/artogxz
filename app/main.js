@@ -29,6 +29,7 @@ const qrcode = require('./lib/vendor/qrcode');
 const { WakeWord } = require('./lib/wake');
 const { Templates, noteFor, maxTokensFor, clean: cleanTemplate } = require('./lib/templates');
 const Skills = require('./lib/skills');
+const { StepRunner, MAX_STEPS } = require('./lib/steps');
 const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
@@ -181,7 +182,6 @@ ipcMain.handle('notes:add', async (_e, { id, data, samples }) => {
 ipcMain.handle('notes:finish', (_e, id) => notes.finish(id));
 const actions = new Actions({ run, openPath: (p) => shell.openPath(p), openExternal: (u) => shell.openExternal(u), clipboard: (t) => clipboard.writeText(t) });
 actions.loadShortcuts().then((list) => { if (list.length) console.log(`[actions] ${list.length} shortcuts found`); });
-const MAX_ACTIONS = 5; // per answer
 const templates = new Templates(paths.data);
 ipcMain.handle('templates:list', () => templates.list());
 ipcMain.handle('templates:save', (_e, t) => templates.save(t || {}));
@@ -252,7 +252,10 @@ const web = new WebSearch({
   ...(process.env.PORTABLE_AI_SEARCH_DDG ? { ddgUrl: process.env.PORTABLE_AI_SEARCH_DDG } : {}),
   ...(process.env.PORTABLE_AI_SEARCH_WIKI ? { wikiUrl: process.env.PORTABLE_AI_SEARCH_WIKI } : {}),
 });
-const MAX_SEARCHES = 2; // per answer
+const MAX_SEARCHES = 3; // per answer: enough to check a fact from a second source
+const MAX_ROUNDS = MAX_SEARCHES + MAX_STEPS + 2; // a hard stop for the answer loop, whatever happens
+// As renderer/dotags.js. Made fresh for each use: a shared /g pattern keeps its position.
+const doTag = () => /<do\b([^>]*?)\/?>(?:\s*<\/do\s*>)?/gi;
 
 // ---------- Mail & Calendar ----------
 // Passwords and tokens are encrypted with this computer's key store (lib/secrets.js), so
@@ -1129,6 +1132,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
   if (state.phase !== 'ready') { reply({ type: 'error', message: 'The model is not ready yet.' }); return; }
   const { plan, hw, inputs } = state;
   const controller = new AbortController();
+  let doneSteps = []; // commands already carried out: reported even when the answer is stopped
   if (signal) {
     if (signal.aborted) controller.abort();
     else signal.addEventListener('abort', () => controller.abort(), { once: true });
@@ -1215,6 +1219,31 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const tierMax = shortVoice ? Math.min(VOICE_MAX_TOKENS, plan.tier.maxAnswerTokens) : maxTokensFor(template, plan.tier.maxAnswerTokens);
     const maxTokens = thermal.level === 'hot' ? Math.round(tierMax * 0.6) : tierMax;
     const think = thinking && state.features.thinking && thermal.level !== 'hot';
+    // Multi-step tasks (lib/steps.js): each command is carried out as soon as it is written,
+    // and the model is told the result before it goes on.
+    const limitTo = skillHow === 'chosen' ? activeSkill : null;
+    const runner = new StepRunner({
+      describe: (a) => DoTags.describe(a),
+      allows: (a) => (Skills.allows(limitTo, a.action) ? '' : `not allowed in the skill “${limitTo.name}”`),
+      perform: async (a) => {
+        if (a.action === 'calendar_list') {
+          const r = await calendarLookup(a);
+          privateData = true; // the answer now holds calendar details: no web searches after this
+          console.log(`[calendar] listed ${a.from} to ${a.to || a.from}`);
+          return { label: DoTags.describe(a), ok: !/could not be read|not connected|give from and to|at most two months/.test(r.note), message: 'looked up', note: r.note };
+        }
+        if (a.action === 'find_file') {
+          const r = await actions.lookup(a);
+          const n = r.files ? r.files.length : 0;
+          console.log(`[actions] find_file "${a.query}": ${n} found`);
+          return { label: DoTags.describe(a), ok: true, message: `${n} found`, note: r.note };
+        }
+        if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
+        return actions.perform(a);
+      },
+    });
+    doneSteps = runner.results;
+    let searches = 0;
     for (let round = 0; ; round++) {
       const extra = searchTurns.reduce((n, m) => n + Math.ceil(m.content.length / 3.5) + 8, 0);
       const messages = [...build(extra), ...searchTurns];
@@ -1233,11 +1262,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
             content = heardFilter.push(content);
             if (heardFilter.heard && !heardFilter.sent) { heardFilter.sent = true; reply({ type: 'heard', text: heardFilter.heard }); }
           }
-          if (content && (canSearch || canAct) && round < MAX_SEARCHES) {
-            found = canSearch ? SearchTags.find(text + content) : null;
-            let look = canAct ? DoTags.findLookup(text + content) : null;
-            if (look && !Skills.allows(activeSkill, look.action.action, { chosen: skillHow === 'chosen' })) look = null; // not in this skill
-            if (look && (!found || look.index < found.index)) found = { end: look.end, lookup: look.action };
+          if (content && round < MAX_ROUNDS && ((canSearch && searches < MAX_SEARCHES) || (canAct && runner.canAct))) {
+            found = canSearch && searches < MAX_SEARCHES ? SearchTags.find(text + content) : null;
+            if (canAct && runner.canAct) {
+              const m = doTag().exec(text + content);
+              if (m && (!found || m.index < found.index)) found = { end: m.index + m[0].length, tag: m[0], attrs: m[1], at: m.index };
+            }
             if (found) content = (text + content).slice(text.length, found.end); // nothing after the tag
           }
           if (content || d.reasoning) {
@@ -1259,22 +1289,25 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       full += text;
       if (ignored) break;
       if (!found) break;
-      if (found.lookup) {
-        let r;
-        if (found.lookup.action === 'calendar_list') {
-          r = await calendarLookup(found.lookup);
-          privateData = true; // the answer now holds calendar details: no web searches after this
-          console.log(`[calendar] listed ${found.lookup.from} to ${found.lookup.to || found.lookup.from}`);
-        } else {
-          r = await actions.lookup(found.lookup);
-          console.log(`[actions] find_file "${found.lookup.query}": ${r.files ? r.files.length : 0} found`);
+      if (found.tag) {
+        // A computer command: carry it out now (a broken tag is restated first), then go on.
+        let a = DoTags.toAction(found.attrs);
+        if (!a || DoTags.malformed(found.tag).length) {
+          const context = full.slice(Math.max(0, full.length - text.length + found.at - 300));
+          a = await repairAction(found.tag, context, controller.signal);
+          console.log(`[actions] repaired ${found.tag} -> ${a ? JSON.stringify(a) : 'nothing usable'}`);
         }
-        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: r.note });
+        const { result, note } = await runner.step(a, { signal: controller.signal });
+        console.log(`[steps] ${runner.results.length}: ${result.label}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'} (${result.message})`);
+        reply({ type: 'step', index: runner.results.length - 1, result });
+        if (controller.signal.aborted) throw new Error('stopped'); // reported as stopped below
+        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: note });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
         continue;
       }
       if (!found.query) break;
+      searches++;
       if (privateData) {
         searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains the user\'s calendar.] Answer without searching.' });
         full += '\n\n';
@@ -1306,8 +1339,14 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const memoryResults = memActions.length
       ? (vault.exists() ? await memory.apply(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
       : [];
-    // Carry out the computer actions, in order (at most MAX_ACTIONS).
-    const actionResults = canAct ? await carryOutActions(full, controller.signal, skillHow === 'chosen' ? activeSkill : null) : [];
+    // Each command was carried out as it was written. Any written after the task stopped
+    // (step limit, failures) is listed as not done, so every tag in the answer has a result.
+    let actionResults = [];
+    if (canAct) {
+      const tags = [...full.matchAll(doTag())];
+      actionResults = [...runner.results, ...runner.leftover(tags.slice(runner.results.length).map((m) => DoTags.toAction(m[1])))];
+      if (runner.stopped) console.log(`[steps] stopped: ${runner.stopped}`);
+    }
     // Templates and skills it drafted: shown for the user to save or not.
     const drafts = prepareDrafts(full);
     reply({
@@ -1317,7 +1356,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,
     });
   } catch (err) {
-    if (controller.signal.aborted) reply({ type: 'done', stopped: true, note: controller.signal.reason === 'heat' ? 'Stopped so the computer can cool down' : '' });
+    if (controller.signal.aborted) reply({ type: 'done', stopped: true, actions: doneSteps, note: controller.signal.reason === 'heat' ? 'Stopped so the computer can cool down' : '' });
     else reply({ type: 'error', message: err.message });
   } finally {
     active.delete(id);
@@ -1369,28 +1408,6 @@ async function condenseDocuments(history, { plan, reply, signal }) {
 
 // One result per <do> tag, in order (the chat shows them in the same order). A tag the
 // app can't use as written is restated by the model in a fixed JSON format first.
-async function carryOutActions(full, signal, skill = null) {
-  const results = [];
-  const bad = new Map(DoTags.malformed(full).map((x) => [x.index, x.raw]));
-  for (const m of full.matchAll(/<do\b([^>]*?)\/?>(?:\s*<\/do\s*>)?/gi)) {
-    let a = DoTags.toAction(m[1]);
-    if (bad.has(m.index)) {
-      a = await repairAction(m[0], full.slice(Math.max(0, m.index - 300), m.index + m[0].length + 100), signal);
-      console.log(`[actions] repaired ${m[0]} -> ${a ? JSON.stringify(a) : 'nothing usable'}`);
-    }
-    let r;
-    if (!a) r = { action: '', label: 'An action', ok: false, message: 'the request was not understood' };
-    else if (results.length >= MAX_ACTIONS) r = { action: a.action, label: DoTags.describe(a), ok: false, message: 'too many actions in one answer' };
-    else if (!Skills.allows(skill, a.action)) r = { action: a.action, label: DoTags.describe(a), ok: false, message: `not allowed in the skill “${skill.name}”` };
-    else if (DoTags.CONFIRM.includes(a.action)) r = await prepareCalendar(a); // waits for the user
-    else if (a.action === 'calendar_list') r = { action: a.action, label: DoTags.describe(a), ok: true, message: 'looked up' };
-    else r = await actions.perform(a);
-    console.log(`[actions] ${r.label}: ${r.ok ? 'ok' : 'failed'} (${r.message})`);
-    results.push(r);
-  }
-  return results;
-}
-
 async function repairAction(raw, context, signal) {
   let text = '';
   try {

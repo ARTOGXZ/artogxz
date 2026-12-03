@@ -85,7 +85,18 @@ Voice questions need Standard or Full mode, because the model itself listens to 
 
 ### Doing things on the computer (Settings → Answers)
 
-Aeva can carry out a fixed list of actions when you ask (on by default). The model writes a tag such as `<do action="open_app" name="Safari"/>`; the app (`app/lib/actions.js`) carries it out after the answer and shows each action with ✓ or ✗. If one fails, the reason is shown under the answer and spoken.
+Aeva can carry out a fixed list of actions when you ask (on by default). The model writes a tag such as `<do action="open_app" name="Safari"/>`; the app (`app/lib/actions.js`) carries it out **as soon as it is written** and shows it with ✓ or ✗. If one fails, the reason is shown under the answer and spoken.
+
+**Tasks with several steps** ("find my budget file and open it", "open Notes and Safari"): the answer stops at each command, the app carries it out and tells the model the result, and the model writes the next step from that, so a later step can use an earlier one's result and nothing is claimed before it happened. The rules are in the app's code (`app/lib/steps.js`), not left to the model:
+
+- at most **6 commands per answer**; then the model is told to stop and say what was and wasn't done, and any command it still writes is shown as "not done"
+- the **same command is never carried out twice** in one answer; asking for it again twice stops the task
+- after **3 failed steps** the task stops
+- **Stop** (the send button while Aeva works) ends it at once; steps already done stay listed with their results
+- calendar changes are only prepared: each still waits for your **Confirm**, and the model is told it isn't done
+- a skill you chose with **/** allows only its own commands
+
+Each step costs one more short round of the model (a few seconds on a Mac mini). What can't be ruled out: the model choosing a wrong or unnecessary step within these limits. Tested with the real app and a stand-in model (two steps, find then open, the step limit, a repeating loop, Stop); **not yet with the real Gemma models**.
 
 | Action | Mac | Windows | Linux |
 |---|---|---|---|
@@ -308,7 +319,9 @@ When a question needs current or specific facts (news, prices, recent versions, 
 2. The app searches DuckDuckGo (`html.duckduckgo.com`), or Wikipedia's search if DuckDuckGo fails or finds nothing. In Standard and Full mode it also opens the top 2 or 3 results and reads their main text. Basic mode uses the result summaries only, to fit its smaller memory.
 3. The model continues its answer with the results and cites them as [1], [2]. The citations link to the pages, and a Sources row under the answer lists them.
 
-The answer shows each search (🔎 Searched the web for "…"). At most 2 searches per answer. Pages are read as information, never as instructions, and the model is told not to put personal details in searches. If the computer is offline, the model says it could not check and answers from what it knows.
+The answer shows each search (🔎 Searched the web for "…"). At most 3 searches per answer.
+
+**Checking instead of guessing:** the model is told to search before stating any fact it isn't completely sure is right and current (names, numbers, prices, dates, versions, specifications, rules, health, money and safety facts, recent events, whether something still exists), to say so when results disagree or don't settle it, and to mark anything said from memory as unchecked when a search fails. How often a small model actually notices its own doubt is not measured; with web search off, it is told to say when it isn't sure. Pages are read as information, never as instructions, and the model is told not to put personal details in searches. If the computer is offline, the model says it could not check and answers from what it knows.
 
 **Privacy:** only the search words go to DuckDuckGo or Wikipedia, and the opened pages see a normal visit from this computer. Chats, files and memories stay on the drive. Turn it off in Settings → Answers → Search the web when needed. The code is in `app/lib/websearch.js` and `app/renderer/searchtags.js`.
 

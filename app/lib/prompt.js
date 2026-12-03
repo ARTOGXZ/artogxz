@@ -36,8 +36,10 @@ function withSourcesRule(saved) {
 const MAX_PREFERENCES = 2000;
 
 const SEARCH_RULES = [
-  'Web search: you can look things up on the internet. When the question needs current or specific facts you do not reliably know (news, prices, recent releases or versions, sports results, opening hours, less-known people, places or products), write <search>a few search words</search> and nothing after it. The app runs the search and gives you the results; then answer with them and cite sources as [1], [2].',
-  'Do not search for things you already know well, for chit-chat, maths or writing tasks, or about the user\'s screen, files or memories. Never put the user\'s personal details in a search. Search at most twice per answer.',
+  'Web search: you can look things up on the internet by writing <search>a few search words</search> and nothing after it. The app runs the search and gives you the results; then answer with them and cite sources as [1], [2].',
+  'Check instead of assuming: if you are not completely sure a fact is right and current, search before you state it. That includes names, numbers, prices, dates, versions, specifications, opening hours, rules and laws, health, money and safety facts, recent events, and whether something still exists or is still true. Your own knowledge may be out of date or wrong; a search costs a few seconds, a wrong answer costs more.',
+  'If the results disagree or don\'t settle it, say so and say what is uncertain; never fill the gap with a guess. If the search fails, say you couldn\'t check, and mark what you say from memory as unchecked.',
+  'No need to search for chit-chat, maths, writing or rewriting tasks, explaining well-established basics, or questions about the user\'s screen, files or memories. Never put the user\'s personal details in a search. Search at most 3 times per answer.',
 ].join('\n');
 
 // What the model may do on the computer (app/lib/actions.js carries it out).
@@ -55,7 +57,7 @@ function actionRules(platform, shortcuts = []) {
       : '',
   ].filter(Boolean);
   return [
-    `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries them out after your answer and shows each one. Only these exist:`,
+    `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries out each one as soon as you write it, stops your answer there and tells you the result; then you continue. For a task with several steps, write one tag, wait for its result, then write the next (at most 6 per answer; the same command is never done twice). Only these exist:`,
     '<do action="open_app" name="Safari"/>  open an app by its name, or switch to it if it is already open',
     '<do action="open_url" url="https://example.com"/>  open a web page in the browser',
     '<do action="find_file" query="budget"/>  find files whose name contains the words; write it and nothing after it: the app gives you the list, then continue',
@@ -66,7 +68,7 @@ function actionRules(platform, shortcuts = []) {
     '<do action="media" command="play"/>  music: play, pause, toggle, next or previous',
     '<do action="volume" level="40"/>  sound volume 0-100; or change="up" / change="down"; or mute="true" / mute="false"',
     ...extra,
-    'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked: the app reports the result, and tells you at the start of the next message what happened to each action. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked. Brightness, Bluetooth and Do Not Disturb can only be changed through one of the user\'s Shortcuts, if they have one for it.',
+    'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked before the app reports it done. If a step failed, say so; don\'t pretend it worked or try something the user didn\'t ask for. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked. Brightness, Bluetooth and Do Not Disturb can only be changed through one of the user\'s Shortcuts, if they have one for it.',
   ].join('\n');
 }
 
@@ -96,7 +98,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     `You are running in ${plan.tier.label} mode on the ${plan.model.name} model.`,
     'Answer in the language the user writes in. Be clear and direct. Use Markdown for lists, tables and code.',
     'The app adds a [Live info] note in front of the user\'s latest message with the current local time, their approximate location and the weather forecast. Use it for questions about the time, date, weather or their area, and for anything time-sensitive. Do not mention the note otherwise.',
-    canSearch ? SEARCH_RULES : 'You cannot browse the internet. For news, prices, sports results or anything else not in the live info, say you cannot check it and answer from what you know.',
+    canSearch ? SEARCH_RULES : 'You cannot browse the internet (web search is off in Settings → Answers). For news, prices, sports results or anything else not in the live info, say you cannot check it. When you are not sure a fact is right or current, say so plainly instead of guessing.',
     NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ];

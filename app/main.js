@@ -1515,6 +1515,185 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   return next;
 });
+// ---------- Check everything (lib/selftest.js) ----------
+// Each part of Aeva, tried on this computer. Fixed test questions only, so the report holds
+// no search words, file names or anything private. The model tests show what the model wrote
+// for a command, a multi-step task, a search and a skill draft: nothing is carried out.
+const SelfTest = require('./lib/selftest');
+let selfTestRunning = null;
+
+async function modelSays(question, { act = false, search = false, note = '' } = {}) {
+  const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts });
+  const messages = buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: question }] }], contextTokens: state.plan.tier.contextTokens, maxAnswerTokens: 300, liveNote: note });
+  let text = '';
+  let tps = 0;
+  for await (const d of engine.chat({ messages, maxTokens: 300, thinking: false, temperature: 0 })) {
+    text += d.content || '';
+    if (d.tokensPerSecond) tps = d.tokensPerSecond;
+  }
+  return { text, tps };
+}
+const oneLine = (t, n = 160) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+function selfTestChecks(fromWindow = {}) {
+  const ready = () => state.phase === 'ready';
+  const needModel = (fn) => async () => (ready() ? fn() : { ok: false, detail: `the model isn't ready (${state.message})` });
+  const speeds = [];
+  const appName = process.platform === 'darwin' ? 'Safari' : process.platform === 'win32' ? 'Notepad' : 'Firefox';
+  return [
+    { id: 'model', group: 'Model', name: 'Model loaded', run: async () => (ready()
+      ? { ok: true, detail: `${state.plan.model.name}, ${state.plan.tier.label} mode, hears audio: ${state.inputs.includes('audio') ? 'yes' : 'no'}, sees images: ${state.inputs.includes('image') ? 'yes' : 'no'}` }
+      : { ok: false, detail: `${state.message}${state.error ? ` (${oneLine(state.error, 200)})` : ''}` }) },
+    { id: 'speed', group: 'Model', name: 'Answer speed', run: needModel(async () => {
+      const r = await modelSays('Write the numbers from 1 to 40, separated by commas, and nothing else.');
+      speeds.push(r.tps);
+      return { ok: r.tps > 0, warn: r.tps > 0 && r.tps < 6, detail: r.tps ? `${r.tps.toFixed(1)} tokens/s${r.tps < 6 ? ' (slow)' : ''}${state.plan.draft ? `, with the helper model ${state.plan.draft.name}` : ''}` : 'no speed reported', data: { tps: r.tps } };
+    }) },
+    { id: 'tag-command', group: 'Commands', name: 'Writes a command', run: needModel(async () => {
+      const r = await modelSays(`Open ${appName}.`, { act: true });
+      const tags = DoTags.parse(r.text);
+      const ok = tags.length >= 1 && tags[0].action === 'open_app' && new RegExp(appName, 'i').test(tags[0].name || '');
+      return { ok, detail: ok ? `wrote ${oneLine((r.text.match(/<do\b[^>]*>/) || [''])[0], 120)}` : `expected an open_app tag, got: ${oneLine(r.text)}` };
+    }) },
+    { id: 'tag-timer', group: 'Commands', name: 'Writes a timer', run: needModel(async () => {
+      const r = await modelSays('Set a timer for 10 minutes called Tea.', { act: true });
+      const t = DoTags.parse(r.text).find((a) => a.action === 'timer');
+      const ok = Boolean(t && (Number(t.minutes) === 10 || Number(t.seconds) === 600));
+      return { ok, detail: ok ? 'correct timer tag' : `got: ${oneLine(r.text)}` };
+    }) },
+    { id: 'tag-steps', group: 'Commands', name: 'Multi-step task: one step at a time', run: needModel(async () => {
+      const r = await modelSays('Find my budget file and open it.', { act: true });
+      const tags = DoTags.parse(r.text);
+      const first = tags[0];
+      const ok = Boolean(first && first.action === 'find_file');
+      return { ok, warn: ok && tags.length > 1, detail: ok ? (tags.length > 1 ? 'searched first, but also wrote a later step at once (the app stops it there anyway)' : 'searched first and waited for the result') : `expected find_file first, got: ${oneLine(r.text)}` };
+    }) },
+    { id: 'tag-search', group: 'Commands', name: 'Asks for a web search when unsure', run: needModel(async () => {
+      if (!settings.get().webSearch) return { skip: true, ok: true, detail: 'web search is off' };
+      const r = await modelSays('What is the newest version of Firefox, and when did it come out?', { search: true });
+      const ok = Boolean(SearchTags.find(r.text));
+      return { ok, detail: ok ? 'wrote a search' : `answered without searching: ${oneLine(r.text)}` };
+    }) },
+    { id: 'tag-draft', group: 'Commands', name: 'Drafts a skill', run: needModel(async () => {
+      const r = await modelSays('Make a skill for planning my week.', { act: true, note: draftNote(true) });
+      const d = DraftTags.parse(r.text)[0];
+      let ok = false;
+      let why = '';
+      if (d && d.kind === 'skill') { try { Skills.clean(d.item); ok = true; } catch (e) { why = e.message; } }
+      return { ok, detail: ok ? `draft "${oneLine(d.item.name, 40)}", use it ${oneLine(d.item.when, 80)}` : `${why || 'no usable skill draft'}: ${oneLine(r.text)}` };
+    }) },
+    { id: 'skills', group: 'Skills', name: 'Picks skills from questions', run: async () => {
+      const cases = [['What does inflation mean?', 'explain-simply'], ['Where is my tax document? Open it.', 'find-open-file'], ['Tell me a joke.', null], ['What is the weather like?', null]];
+      const all = skills.list();
+      const has = (id) => all.some((x) => x.id === id && x.on);
+      let right = 0;
+      let counted = 0;
+      const wrong = [];
+      for (const [q, want] of cases) {
+        if (want && !has(want)) continue;
+        counted++;
+        const m = await skills.match(q, { embedder });
+        const got = m ? m.skill.id : null;
+        if (got === want) right++; else wrong.push(`"${q}" → ${got || 'none'}`);
+      }
+      const how = embedder.ready() ? 'by meaning' : 'by words (the note-search model is not running)';
+      return { ok: right === counted, warn: right === counted && !embedder.ready(), detail: `${right} of ${counted} right, ${how}${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}` };
+    } },
+    { id: 'tor', group: 'Internet', name: 'Hide my IP (Tor)', timeoutMs: 200000, run: async () => {
+      if (!hidingIp()) return { ok: true, warn: true, detail: 'off: searches show this computer\'s IP address' };
+      if (!tor.available) return { ok: false, detail: 'Tor is not on this drive: run the drive setup again' };
+      if (!torWanted()) return { skip: true, ok: true, detail: 'web search and weather are off' };
+      for (let i = 0; i < 180 && tor.status.state === 'starting'; i++) await new Promise((r) => setTimeout(r, 1000));
+      const t = torState();
+      return t.ready ? { ok: true, detail: 'connected' } : { ok: false, detail: `${t.state}${t.error ? `: ${t.error}` : ` ${t.progress || 0}%`}` };
+    } },
+    { id: 'search', group: 'Internet', name: 'Web search', timeoutMs: 120000, run: async () => {
+      if (!settings.get().webSearch) return { skip: true, ok: true, detail: 'web search is off' };
+      const r = await web.lookup('Tor Project', { tier: state.plan ? state.plan.tierId : 'standard', first: 1 });
+      return r.sources.length
+        ? { ok: true, warn: r.source !== 'DuckDuckGo', detail: `${r.sources.length} results from ${r.source}${r.source !== 'DuckDuckGo' && r.error ? ` (${oneLine(r.error, 160)})` : ''}${hidingIp() ? ', through Tor' : ''}` }
+        : { ok: false, detail: oneLine(r.error || 'no results', 240) };
+    } },
+    { id: 'weather', group: 'Internet', name: 'Location and weather', run: async () => {
+      if (!settings.get().liveInternet) return { skip: true, ok: true, detail: 'off' };
+      const s = await live.refresh({ force: true });
+      publish({ live: s });
+      if (!s.location) return { ok: false, detail: hidingIp() ? 'no city set: set it in Settings → Location & weather (it isn\'t found from the IP address while it is hidden)' : (s.error || 'no location') };
+      return s.weather ? { ok: true, detail: `weather for the ${s.location.source === 'manual' ? 'city you set' : 'approximate location'}` } : { ok: false, detail: oneLine(s.error || 'no weather', 200) };
+    } },
+    { id: 'voice', group: 'Voice', name: 'Natural voice (Kokoro)', run: async () => {
+      if (settings.get().voiceName === 'system') return { ok: true, warn: true, detail: 'the computer\'s own voice is chosen' };
+      const r = await speak({ text: 'This is a test.', voice: settings.get().voiceName, speed: 1 });
+      return r && r.wav ? { ok: true, detail: `spoke a test sentence (${Math.round(r.wav.length / 1024)} KB)` } : { ok: false, detail: (r && r.error) || state.voice.error || 'not available' };
+    } },
+    { id: 'mic', group: 'Voice', name: 'Microphone', run: async () => {
+      const m = fromWindow.mic || {};
+      if (m.error) return { ok: false, detail: m.error };
+      if (!m.inputs) return { ok: false, detail: 'no microphone found (a Mac mini has none built in: plug in a headset or USB microphone)' };
+      return { ok: m.permission !== 'denied', detail: `${m.inputs} input${m.inputs > 1 ? 's' : ''} found; permission: ${m.permission || 'not asked yet'}` };
+    } },
+    { id: 'stt', group: 'Voice', name: 'Speech-to-text', run: async () => {
+      const st = stt.state();
+      if (!settings.get().speechToText) return { ok: true, warn: true, detail: 'off (Settings → Voice)' };
+      if (!st.available) return { ok: false, detail: 'not on this drive' };
+      return st.ready ? { ok: true, detail: 'ready' } : { ok: false, detail: st.error || 'not started yet' };
+    } },
+    { id: 'wake', group: 'Voice', name: 'Wake word ("Aeva")', run: async () => {
+      const w = wake.state();
+      if (!settings.get().wakeWord) return { ok: true, warn: true, detail: 'off (Settings → Voice)' };
+      if (!w.available) return { ok: false, detail: 'not on this drive' };
+      if (!(fromWindow.mic && fromWindow.mic.inputs)) return { ok: false, detail: 'no microphone, so it can\'t listen' };
+      return w.ready ? { ok: true, detail: 'listening' } : { ok: false, detail: w.error || 'not running' };
+    } },
+    { id: 'actions', group: 'This computer', name: 'Computer actions', run: async () => {
+      if (!settings.get().computerActions) return { ok: true, warn: true, detail: 'off (Settings → Answers)' };
+      return { ok: true, detail: `on${process.platform === 'darwin' ? `; ${actions.shortcuts.length} Shortcuts found` : ''}` };
+    } },
+    { id: 'vault', group: 'This computer', name: 'Vault and backup', run: async () => {
+      if (!vault.exists()) return { ok: true, warn: true, detail: 'no vault yet' };
+      const b = typeof backupInfo === 'function' ? backupInfo() : null;
+      if (!b || !b.folder) return { ok: true, warn: true, detail: `${vault.unlocked ? 'unlocked' : 'locked'}; no backup folder chosen (Settings → Private vault)` };
+      return { ok: b.reachable, warn: b.reachable && b.overdue, detail: `${vault.unlocked ? 'unlocked' : 'locked'}; last backup ${b.last ? `${Math.round((Date.now() - b.last) / 86400000)} days ago` : 'never'}${b.reachable ? '' : '; the backup folder can\'t be reached'}` };
+    } },
+    { id: 'drive', group: 'This computer', name: 'Free space on the drive', run: async () => {
+      const st = fs.statfsSync(paths.root);
+      const gb = (st.bavail * st.bsize) / 1e9;
+      return { ok: gb > 1, warn: gb > 1 && gb < 5, detail: `${gb.toFixed(1)} GB free` };
+    } },
+    { id: 'heat', group: 'This computer', name: 'Temperature', run: async () => ({ ok: thermal.level !== 'critical', warn: ['warm', 'hot'].includes(thermal.level), detail: thermal.level }) },
+    { id: 'phone', group: 'Phone & iPad', name: 'Phone access', run: async () => {
+      if (!remote.running) return { skip: true, ok: true, detail: 'off' };
+      const i = remote.info();
+      const https = /^https:/.test(i.anywhere || '');
+      return { ok: true, warn: !https, detail: `on, ${i.devices.length} paired; ${i.anywhere ? `Tailscale address ${https ? '(https: voice works)' : '(http: no microphone on phones; turn on HTTPS Certificates in Tailscale)'}` : 'Wi-Fi only'}` };
+    } },
+  ];
+}
+
+ipcMain.handle('selftest:run', async (e, fromWindow) => {
+  if (selfTestRunning) return selfTestRunning;
+  const send = (m) => { if (!e.sender.isDestroyed()) e.sender.send('selftest:progress', m); };
+  selfTestRunning = (async () => {
+    console.log('[selftest] started');
+    const results = await SelfTest.runChecks(selfTestChecks(fromWindow || {}), {
+      onProgress: (p) => send({ index: p.index, total: p.total, name: p.name, running: p.running, results: p.results }),
+    });
+    const hw = state.hw || {};
+    const text = SelfTest.report(results, { header: [
+      `Date: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`,
+      `Computer: ${(hw.identity && hw.identity.name) || hw.osName || process.platform} (${process.platform} ${process.arch}), ${hw.totalRamGB || '?'} GB memory`,
+      `Aeva: Electron ${process.versions.electron}, catalog ${catalog.engine.tag}`,
+    ] });
+    try { fs.writeFileSync(path.join(paths.logs, 'selftest.txt'), `${text}\n`); } catch { /* read-only drive */ }
+    const s = SelfTest.summary(results);
+    console.log(`[selftest] done: ${s.passed} passed, ${s.warnings} warnings, ${s.failed} failed`);
+    return { results, text, summary: s };
+  })().finally(() => { selfTestRunning = null; });
+  return selfTestRunning;
+});
+ipcMain.handle('selftest:copy', (_e, text) => { clipboard.writeText(String(text || '').slice(0, 20000)); return true; });
+ipcMain.handle('selftest:openReport', () => shell.showItemInFolder(path.join(paths.logs, 'selftest.txt')));
+
 // Used by Settings → This device on the computer and by the model list on a phone.
 async function useModel(id) {
   settings.set({ modelOverride: id || null });

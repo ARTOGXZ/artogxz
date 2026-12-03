@@ -583,3 +583,10 @@ body.mic-standby #orb::after { content: ''; position: absolute; right: 2px; top:
 .draft-sub { color: var(--text-2); margin-top: 2px; }
 .draft-body { white-space: pre-wrap; margin: 8px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--bg, rgba(0, 0, 0, 0.04)); line-height: 1.4; max-height: 220px; overflow-y: auto; }
 .draft-card .btn.ghost { margin-top: 6px; }
+
+/* Check everything (selftest-ui.js) */
+.st-row { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; gap: 10px; }
+.st-row .label { flex: 1; min-width: 0; }
+.st-row .sub { white-space: normal; overflow-wrap: anywhere; }
+.st-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
+.st-mark.good { background: var(--green); } .st-mark.warn { background: var(--orange); } .st-mark.bad { background: var(--red); } .st-mark.skip { background: var(--fill-2); color: var(--text-2); }

@@ -78,6 +78,7 @@
         <div class="page" data-page="root" data-title="Settings">
           <div class="group">
             <button class="cell link" data-goto="device"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6"/></svg></span><span class="label">This device</span><span class="value" id="v-device"></span></button>
+            <button class="cell link" data-goto="selftest"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="label">Check everything</span><span class="value" id="v-selftest"></span></button>
             <button class="cell link" id="row-vault"><span class="tile t-green"><svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg></span><span class="label">Private vault</span><span class="value" id="v-vault"></span></button>
           </div>
           <div class="group">
@@ -100,6 +101,10 @@
 
         <div class="page" data-page="device" data-title="This device">
           <div id="device-body"></div>
+        </div>
+
+        <div class="page" data-page="selftest" data-title="Check everything">
+          <div id="selftest-body"></div>
         </div>
 
         <div class="page" data-page="accounts" data-title="Mail &amp; Calendar">
@@ -265,6 +270,7 @@
   <script src="vault-ui.js"></script>
   <script src="templates-ui.js"></script>
   <script src="skills-ui.js"></script>
+  <script src="selftest-ui.js"></script>
   <script src="voice.js"></script>
   <script src="mail-ui.js"></script>
 </body>

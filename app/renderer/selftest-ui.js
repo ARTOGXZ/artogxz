@@ -93,3 +93,54 @@ pai.onSelfTestProgress((p) => {
 });
 
 Object.assign(window, { renderSelfTestPage, startSelfTest });
+
+// ---------- Settings → Vault backup (main.js, lib/backup.js) ----------
+async function renderBackupPage(extraError) {
+  const body = $('#backup-body');
+  if (!body) return;
+  const b = await pai.backup('info');
+  body.replaceChildren();
+  const g = el('div', 'group');
+  const where = el('div', 'cell');
+  const lab = el('span', 'label');
+  lab.append(el('span', null, 'Backup folder'));
+  lab.append(el('span', 'sub', b.folder ? `${b.folder}${b.reachable ? '' : ' (not found on this computer)'}` : 'None chosen'));
+  where.append(lab);
+  g.append(where);
+  const last = el('div', 'cell');
+  last.append(el('span', 'label', 'Last backup'), el('span', 'value', b.running ? 'Backing up…' : b.last ? new Date(b.last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'));
+  g.append(last);
+  body.append(g);
+  const err = extraError || b.error;
+  if (err) body.append(el('p', 'footnote warn-text', err));
+
+  const g2 = el('div', 'group');
+  const choose = el('button', 'cell accent');
+  choose.append(el('span', 'label', b.folder ? 'Choose another folder' : 'Choose a backup folder'));
+  choose.onclick = async () => { const r = await pai.backup('choose'); renderBackupPage(r && r.error); };
+  g2.append(choose);
+  if (b.folder) {
+    const now = el('button', 'cell accent');
+    now.disabled = b.running || !b.reachable || !b.vault;
+    now.append(el('span', 'label', b.running ? 'Backing up…' : 'Back up now'));
+    now.onclick = async () => {
+      now.disabled = true;
+      const r = await pai.backup('now');
+      if (r.ok) toast(`Backed up (${(r.bytes / 1e6).toFixed(1)} MB)`, 'ok', 3000);
+      renderBackupPage(r.error);
+    };
+    const show = el('button', 'cell');
+    show.append(el('span', 'label', `Show the backups${b.backups.length ? ` (${b.backups.length})` : ''}`));
+    show.disabled = !b.reachable;
+    show.onclick = () => pai.backup('show');
+    const off = el('button', 'cell danger');
+    off.append(el('span', 'label', 'Stop backing up'));
+    off.onclick = async () => { if (window.confirm('Stop making backups? Backups already made are kept.')) { await pai.backup('off'); renderBackupPage(); } };
+    g2.append(now, show, off);
+  }
+  body.append(g2);
+  body.append(el('p', 'footnote', 'Your vault (memories, notes, chats and your own files) exists only on this drive. A backup is a copy of the encrypted vault folder: it can be opened only with your vault password or recovery code, so it is safe in iCloud Drive or Dropbox. '
+    + 'Aeva makes one every week while the vault is locked, keeps the newest 3, and skips it on computers where the folder isn\'t there.'));
+  body.append(el('p', 'footnote', 'To restore: quit Aeva, rename "AI Vault" on the drive (for example to "AI Vault old"), then copy a backup folder to the drive and name it "AI Vault".'));
+}
+Object.assign(window, { renderBackupPage });

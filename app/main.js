@@ -1515,6 +1515,70 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   return next;
 });
+// ---------- Vault backup (lib/backup.js) ----------
+// The encrypted vault folder, copied as it is to a folder the user chose: weekly, while the
+// vault is locked (nothing changes then), or when they press Back up now.
+const Backup = require('./lib/backup');
+const BACKUP_EVERY_MS = 7 * 86400000;
+let backupRunning = false;
+function backupInfo() {
+  const s = settings.get();
+  const folder = s.backupFolder || '';
+  const reachable = Boolean(folder) && fs.existsSync(folder);
+  const last = Number(s.backupLast) || 0;
+  return {
+    folder, reachable, last, running: backupRunning, error: s.backupError || '',
+    overdue: Boolean(folder) && vault.exists() && Date.now() - last > BACKUP_EVERY_MS,
+    backups: reachable ? Backup.list(folder) : [],
+    vault: vault.exists(),
+  };
+}
+async function runBackup(reason) {
+  if (backupRunning) return { error: 'A backup is already running.' };
+  const folder = settings.get().backupFolder;
+  if (!folder) return { error: 'Choose a backup folder first.' };
+  backupRunning = true;
+  publish({ backup: backupInfo() });
+  try {
+    // Copying is synchronous file work; let the window draw "Backing up…" first.
+    await new Promise((r) => setTimeout(r, 50));
+    const r = Backup.backup({ vaultDir: paths.vault, dest: folder });
+    settings.set({ backupLast: Date.now(), backupError: '' });
+    console.log(`[backup] ${reason}: ${r.files} files, ${(r.bytes / 1e6).toFixed(1)} MB${r.removed.length ? `, ${r.removed.length} older removed` : ''}`);
+    return { ok: true, ...r };
+  } catch (err) {
+    settings.set({ backupError: err.message });
+    console.log(`[backup] ${reason} failed: ${err.message.replace(/\/[^\s]+/g, '…')}`);
+    return { error: err.message };
+  } finally {
+    backupRunning = false;
+    publish({ backup: backupInfo() });
+  }
+}
+// Hourly: back up when a week has passed and the vault is locked (or when it is more than a
+// day overdue, even if unlocked). Quietly skipped when the folder isn't there (another computer).
+function maybeBackup() {
+  const b = backupInfo();
+  if (!b.folder || !b.reachable || !b.vault || backupRunning) return;
+  const late = Date.now() - b.last - BACKUP_EVERY_MS;
+  if (late < 0) return;
+  if (vault.unlocked && late < 86400000) return;
+  runBackup('weekly');
+}
+ipcMain.handle('backup:info', () => backupInfo());
+ipcMain.handle('backup:choose', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose where to keep vault backups', properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Use this folder' });
+  if (r.canceled || !r.filePaths[0]) return backupInfo();
+  const folder = r.filePaths[0];
+  if (Backup.inside(folder, paths.root)) return { ...backupInfo(), error: 'Choose a folder on the computer or in a cloud folder (iCloud Drive, Dropbox…), not on this drive: a backup on the same drive is lost with it.' };
+  settings.set({ backupFolder: folder, backupError: '' });
+  publish({ backup: backupInfo() });
+  return backupInfo();
+});
+ipcMain.handle('backup:now', async () => ({ ...(await runBackup('asked')), info: backupInfo() }));
+ipcMain.handle('backup:show', () => { const f = settings.get().backupFolder; if (f && fs.existsSync(f)) shell.openPath(f); return true; });
+ipcMain.handle('backup:off', () => { settings.set({ backupFolder: '', backupError: '' }); publish({ backup: backupInfo() }); return backupInfo(); });
+
 // ---------- Check everything (lib/selftest.js) ----------
 // Each part of Aeva, tried on this computer. Fixed test questions only, so the report holds
 // no search words, file names or anything private. The model tests show what the model wrote
@@ -2033,6 +2097,9 @@ if (!app.requestSingleInstanceLock()) {
     const updateLive = () => live.refresh().then((s) => publish({ live: s })).catch(() => {});
     updateLive();
     setInterval(updateLive, 10 * 60 * 1000).unref();
+    // Vault backup: check now and then every hour.
+    setTimeout(maybeBackup, 60 * 1000).unref();
+    setInterval(maybeBackup, 60 * 60 * 1000).unref();
     // Keep the clock shown in the window current.
     setInterval(() => publish({ live: live.snapshot() }), 60 * 1000).unref();
     // Lock the vault when it hasn't been used for a while, or the computer is locked or asleep

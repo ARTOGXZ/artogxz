@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('pai', {
   send: (id, history, thinking, wake, template, voice, skill) => ipcRenderer.send('chat:send', { id, history, thinking, wake: Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null }),
   skills: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`skills:${name}`, arg) : Promise.resolve(null)),
   decideDraft: (id, save) => ipcRenderer.invoke('drafts:decide', id, Boolean(save)),
+  backup: (name) => (['info', 'choose', 'now', 'show', 'off'].includes(name) ? ipcRenderer.invoke(`backup:${name}`) : Promise.resolve(null)),
   selfTest: (fromWindow) => ipcRenderer.invoke('selftest:run', fromWindow || {}),
   onSelfTestProgress: (cb) => ipcRenderer.on('selftest:progress', (_e, m) => cb(m)),
   copySelfTest: (text) => ipcRenderer.invoke('selftest:copy', text),

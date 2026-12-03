@@ -40,7 +40,10 @@ const DoTags = require('../renderer/dotags');
 // Opening these would run a program or script.
 const BLOCKED = new Set(['app', 'exe', 'bat', 'cmd', 'com', 'command', 'sh', 'bash', 'zsh', 'ps1', 'psm1', 'vbs', 'vbe', 'js', 'jse', 'wsf', 'wsh',
   'msi', 'msp', 'scr', 'pif', 'cpl', 'hta', 'jar', 'pkg', 'mpkg', 'dmg', 'scpt', 'applescript', 'workflow', 'action', 'lnk', 'url', 'reg',
-  'py', 'pl', 'rb', 'php', 'tool', 'terminal', 'inf', 'appimage', 'desktop', 'run', 'bin', 'deb', 'rpm', 'iso']);
+  'py', 'pl', 'rb', 'php', 'tool', 'terminal', 'inf', 'appimage', 'desktop', 'run', 'bin', 'deb', 'rpm', 'iso',
+  // Also run code or change the system when opened.
+  'msc', 'scf', 'ws', 'wsc', 'chm', 'gadget', 'application', 'appref-ms', 'settingcontent-ms', 'library-ms', 'diagcab', 'mst', 'xbap',
+  'ps1xml', 'psc1', 'psd1', 'vhd', 'vhdx', 'img', 'mobileconfig', 'prefpane', 'kext', 'plugin', 'saver', 'xpc', 'csh', 'ksh', 'fish', 'apk']);
 
 const APP_NAME = /^[\p{L}\p{N} .&'+()-]{1,60}$/u;
 const MAX_TIMER_MS = 24 * 3600 * 1000;

@@ -388,7 +388,7 @@ function onEvent(ev) {
   const c = current;
   if (!c) return;
   if (ev.type === 'status') {
-    if (!c.text) c.bubble.innerHTML = `<span class="muted">${DOMPurify.sanitize(ev.message)}</span>`;
+    if (!c.text) c.bubble.replaceChildren(el('span', 'muted', String(ev.message || '')));
   } else if (ev.type === 'sources') {
     c.sources = ev.sources || [];
   } else if (ev.type === 'delta' && ev.content) {

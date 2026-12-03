@@ -276,3 +276,14 @@ test('phone page: the pause detector is served, and it loads without the compute
 });
 
 function STATIC_DIR() { return path.join(__dirname, '..', 'app', 'renderer'); }
+
+test('phone: a body that is not JSON is a bad request, not a server error', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-remote-'));
+  const srv = new RemoteServer({ dataDir: dir, staticDir: STATIC, handlers: { state: () => ({}), chat: async () => {} } });
+  const base = `http://127.0.0.1:${await srv.start(0)}`;
+  try {
+    const res = await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{not json' });
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual((await res.json()).error, 'Bad request.');
+  } finally { await srv.stop(); }
+});

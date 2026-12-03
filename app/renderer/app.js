@@ -684,7 +684,8 @@ pai.onChat((ev) => {
   if (!current || ev.id !== current.id) return;
   const c = current;
   if (ev.type === 'status') {
-    if (!c.text) c.bubble.innerHTML = `<span class="muted small">${ev.message}</span>`;
+    // As text: a status can hold a file name, which must not become markup.
+    if (!c.text) c.bubble.replaceChildren(el('span', 'muted small', String(ev.message || '')));
     return;
   }
   if (ev.type === 'sources') {

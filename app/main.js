@@ -201,7 +201,12 @@ ipcMain.handle('skills:reset', () => skills.reset());
 // Nothing is saved until the user presses Save; a draft waits 30 minutes.
 const pendingDrafts = new Map();
 const DRAFT_WAIT_MS = 30 * 60 * 1000;
+// Removes entries older than maxAge from a Map of { at } (expired drafts and confirmations).
+function dropExpired(map, maxAge) {
+  for (const [k, v] of map) if (Date.now() - v.at > maxAge) map.delete(k);
+}
 function prepareDrafts(text) {
+  dropExpired(pendingDrafts, DRAFT_WAIT_MS);
   return DraftTags.parse(text).map((d) => {
     try {
       const item = d.kind === 'skill' ? Skills.clean({ ...d.item, id: '' }) : cleanTemplate({ ...d.item, id: '', screen: false });
@@ -505,6 +510,7 @@ async function prepareCalendar(a) {
     return fail(/Not Found|404/.test(err.message) ? 'no event with that id (list the events first)' : err.message);
   }
   const confirmId = require('crypto').randomBytes(9).toString('hex');
+  dropExpired(pendingCalendar, CALENDAR_WAIT_MS);
   pendingCalendar.set(confirmId, { change, at: Date.now() });
   const when = fmtWhen(change.start, change.end, change.allDay);
   const text = change.kind === 'add' ? `Add “${change.title}”, ${when}${change.location ? `, at ${change.location}` : ''}`
@@ -779,7 +785,9 @@ function featuresFor(plan, inputs) {
   };
 }
 
-async function startEngine(hw, installed) {
+// gen: which boot this is. A newer boot (another model chosen meanwhile) makes this one stop
+// trying: otherwise each would stop the other's engine and fall back to a smaller model.
+async function startEngine(hw, installed, gen) {
   const cool = Boolean(settings.get().coolMode);
   let plan = makePlan(catalog, installed, hw.budget, heatModel || settings.get().modelOverride, { cool });
   // Try the chosen model; if it cannot load, fall back to smaller ones.
@@ -790,6 +798,7 @@ async function startEngine(hw, installed) {
     if (model.id !== plan.model.id) plan = makePlan(catalog, installed, hw.budget, model.id, { cool });
     const files = modelFiles(model, paths.models);
     for (const engineDir of engineDirs) {
+      if (gen !== bootGen) throw new Error('superseded');
       publish({ phase: 'loading', plan, loadSeconds: 0, message: `Loading ${model.name} (${model.sizeGB} GB) from the drive…` });
       try {
         const { inputs } = await engine.start({
@@ -799,6 +808,7 @@ async function startEngine(hw, installed) {
         });
         return { plan, inputs, engineDir };
       } catch (err) {
+        if (gen !== bootGen) throw new Error('superseded');
         lastError = err;
         console.error(`[engine] ${model.id} via ${engineDir}: ${err.message}`);
       }
@@ -807,10 +817,13 @@ async function startEngine(hw, installed) {
   throw lastError || new Error('No model could be loaded.');
 }
 
+let bootGen = 0;
 async function boot() {
+  const gen = ++bootGen;
   try {
     publish({ phase: 'detecting', message: 'Checking this device…', error: null });
     const hw = await detect(paths.engineDirs);
+    if (gen !== bootGen) return;
     thermal.hasNvidia = hw.gpus.some((g) => /nvidia/i.test(g.name));
     publish({ hw });
     if (!hw.engineDir) {
@@ -818,7 +831,8 @@ async function boot() {
     }
     const installed = installedModels(catalog, paths.models);
     if (installed.length === 0) throw new Error(`No models found in ${paths.models}. Run the drive setup (make-drive) first.`);
-    const { plan, inputs } = await startEngine(hw, installed);
+    const { plan, inputs } = await startEngine(hw, installed, gen);
+    if (gen !== bootGen) return;
     publish({ phase: 'ready', plan, inputs, features: featuresFor(plan, inputs), message: 'Ready', error: null });
     console.log(`[engine] ready: ${plan.model.name}, ${plan.tier.label} mode, hears audio: ${inputs.includes('audio') ? 'yes' : 'no'}`);
     applyWake();
@@ -829,6 +843,7 @@ async function boot() {
     publish({ stt: stt.state() });
     if (settings.get().speechToText && stt.available) setTimeout(() => { stt.start().catch(() => {}); }, 6000);
   } catch (err) {
+    if (gen !== bootGen) return; // a newer boot is under way
     publish({ phase: 'error', message: 'Could not start', error: err.message });
   }
 }
@@ -1281,7 +1296,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           const r = await actions.lookup(a);
           const n = r.files ? r.files.length : 0;
           console.log(`[actions] find_file "${a.query}": ${n} found`);
-          return { label: DoTags.describe(a), ok: true, message: `${n} found`, note: r.note };
+          return { label: DoTags.describe(a), ok: r.ok !== false, message: r.ok === false ? 'the search did not work' : `${n} found`, note: r.note };
         }
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
         return actions.perform(a);

@@ -239,7 +239,8 @@ class RemoteServer {
     const server = http.createServer((req, res) => {
       this.handle(req, res).catch((err) => {
         this.log(`[remote] ${err.message}`);
-        if (!res.headersSent) this.json(res, err.status || 500, { error: err.status ? err.message : 'Something went wrong on the computer.' });
+        const status = err.status || (err instanceof SyntaxError ? 400 : 500); // SyntaxError: a body that isn't JSON
+        if (!res.headersSent) this.json(res, status, { error: err.status ? err.message : status === 400 ? 'Bad request.' : 'Something went wrong on the computer.' });
         else res.end();
       });
     });

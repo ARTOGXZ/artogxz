@@ -112,7 +112,15 @@ test('lookup: falls back to Wikipedia, and explains when nothing works', async (
   const offline = new WebSearch({ fetchFn: async () => { throw new Error('getaddrinfo ENOTFOUND'); } });
   const o = await offline.lookup('anything');
   assert.deepStrictEqual(o.sources, []);
-  assert.match(o.note, /did not work \(getaddrinfo ENOTFOUND; getaddrinfo ENOTFOUND\)/);
+  assert.match(o.note, /did not work \(DuckDuckGo: getaddrinfo ENOTFOUND; Wikipedia: getaddrinfo ENOTFOUND\)/);
+  // DuckDuckGo's page for suspected robots (it often shows it to Tor) is named as a refusal.
+  const blocked = new WebSearch({
+    fetchFn: fakeFetch([
+      ['https://html.duckduckgo.com/html/', () => ({ body: '<html>Unfortunately, bots use DuckDuckGo too.</html>', status: 202 })],
+      ['https://en.wikipedia.org/w/api.php', () => ({ body: JSON.stringify({ query: { search: [] } }), type: 'application/json' })],
+    ]),
+  });
+  assert.match((await blocked.lookup('news today')).error, /DuckDuckGo: refused the request \(it sometimes blocks Tor\); Wikipedia: no results/);
   assert.match(formatNote('q', [], ''), /no results/);
 });
 

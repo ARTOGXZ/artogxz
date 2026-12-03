@@ -42,7 +42,7 @@ test('voice: "speaking" ends after every answer, also one that ends with an acti
 });
 
 test('log file: private lines are left out, quotes blanked, and it rolls over', () => {
-  assert.strictEqual(forFile('[search] "bus ticket": 3 results'), null);
+  assert.strictEqual(forFile('[search] "bus ticket": 0 results (DuckDuckGo: timed out)'), '[search] "…": 0 results (DuckDuckGo: timed out)');
   assert.strictEqual(forFile('[actions] Open Ticket.eml: failed'), null);
   assert.strictEqual(forFile('[stt] heard "hello there" in 300 ms'), '[stt] heard "…" in 300 ms');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-log-'));

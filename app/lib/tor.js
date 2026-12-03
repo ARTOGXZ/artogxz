@@ -91,6 +91,7 @@ class Tor extends EventEmitter {
     }
     const torrc = path.join(this.dataDir, 'torrc');
     fs.writeFileSync(torrc, '');
+    this.logged = 0;
     this.set({ state: 'starting', progress: 0, port: null, error: '' });
     this.log('[tor] starting');
     const proc = this.spawnFn(torProgram(bin, this.platform), torArgs({ dataDir: this.dataDir, torrc }), {
@@ -115,6 +116,8 @@ class Tor extends EventEmitter {
         }
       }
       if (/\[err\]/.test(line)) this.lastError = line.replace(/^.*\[err\]\s*/, '').slice(0, 200);
+      // Tor's warnings and errors go to the log (at most 30 per start), for finding problems.
+      if (/\[(warn|err)\]/.test(line) && (this.logged = (this.logged || 0) + 1) <= 30) this.log(`[tor] ${line.replace(/^.*?\[(warn|err)\]/, '$1:').slice(0, 300)}`);
     };
     const feed = (d) => {
       buf += d.toString();

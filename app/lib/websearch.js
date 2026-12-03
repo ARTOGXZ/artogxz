@@ -178,7 +178,13 @@ class WebSearch {
         signal: sig, headers: { Accept: 'text/html', 'Accept-Language': 'en' },
       });
       if (!res.ok) throw new Error(`DuckDuckGo: HTTP ${res.status}`);
-      return parseDuckDuckGo(await readLimited(res, MAX_PAGE_BYTES));
+      const html = await readLimited(res, MAX_PAGE_BYTES);
+      const results = parseDuckDuckGo(html);
+      // DuckDuckGo answers suspected robots (often Tor) with a challenge page, not results.
+      if (!results.length && (res.status === 202 || /anomaly-modal|captcha|challenge-form|bots use DuckDuckGo/i.test(html))) {
+        throw new Error('DuckDuckGo: refused the request (it sometimes blocks Tor)');
+      }
+      return results;
     });
   }
 
@@ -200,7 +206,7 @@ class WebSearch {
       errors.push('DuckDuckGo: no results');
     } catch (err) {
       if (signal && signal.aborted) throw err;
-      errors.push(err.message);
+      errors.push(/^DuckDuckGo/.test(err.message) ? err.message : `DuckDuckGo: ${err.message}`);
     }
     try {
       const r = await this.searchWikipedia(query, signal);
@@ -208,7 +214,7 @@ class WebSearch {
       errors.push('Wikipedia: no results');
     } catch (err) {
       if (signal && signal.aborted) throw err;
-      errors.push(err.message);
+      errors.push(/^Wikipedia/.test(err.message) ? err.message : `Wikipedia: ${err.message}`);
     }
     return { results: [], source: '', error: errors.join('; ') };
   }

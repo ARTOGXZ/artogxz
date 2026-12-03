@@ -2,9 +2,10 @@
 // Copies the app's own messages (console.log, .warn, .error) into data/logs/aeva.log on
 // the drive, with the time. On a Mac the launcher keeps only error output, so without this
 // nothing showed what happened (for example whether the wake word heard "Aeva").
-// The drive's log isn't encrypted, so it gets less than the console: lines about searches,
-// actions, documents and calendar dates are left out (they name files, places and search
-// words), and anything in quotes is replaced with "…". At 2 MB the log is renamed to
+// The drive's log isn't encrypted, so it gets less than the console: lines about actions,
+// documents and calendar dates are left out (they name files and places), and anything in
+// quotes is replaced with "…" (search lines are kept that way: whether a search worked and
+// why not, without its words). At 2 MB the log is renamed to
 // aeva.old.log and a new one starts.
 
 const fs = require('fs');
@@ -12,7 +13,7 @@ const path = require('path');
 const util = require('util');
 
 const MAX_BYTES = 2 * 1024 * 1024;
-const LEFT_OUT = /^\[(search|actions|workflow|calendar)\]/;
+const LEFT_OUT = /^\[(actions|workflow|calendar)\]/;
 
 // The text written to the file for a console line, or null to leave it out.
 function forFile(text) {

@@ -1379,7 +1379,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         result = await web.lookup(found.query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
       } catch (err) {
         if (controller.signal.aborted) throw err;
-        result = { sources: [], note: `[Web search for "${found.query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
+        result = { sources: [], error: err.message, note: `[Web search for "${found.query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
       }
       console.log(`[search] "${found.query}": ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
       sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));

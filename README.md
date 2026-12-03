@@ -298,6 +298,28 @@ Promotions, Social and Forums are left out by Gmail's own search and are never d
 - Existing protections: the windows run sandboxed with a strict content policy (`script-src 'self'`); the vault is AES-256-GCM; computer actions are a fixed list run without a shell; the phone server only answers paired devices.
 - **Not covered:** the guard checks host names, not the addresses they resolve to, so a public name pointing into a home network isn't caught. Hidden-text removal is best effort (deeply nested or CSS-class-based hiding can get through; such text is still marked as untrusted). The sender checks rely on Gmail's own results.
 
+### Devices: projectors, TVs and lights (Settings → Devices)
+
+Aeva controls devices on your own network: "turn on the projector", "switch the TV to HDMI 2", "open YouTube on the TV", "dim the lights to 30%", "make the bedroom lights warm". **Find devices on this network** lists what answers; Android TVs and many projectors don't announce themselves, so they are added by address (shown in the device's network settings or the router's list). **Try** asks a device for its status; Check everything tries every device.
+
+| Kind | How | Commands | First time |
+|---|---|---|---|
+| Projectors with a network port (Epson, BenQ, Optoma, NEC, Sony, Panasonic…) | PJLink, TCP 4352 | power, input (HDMI 1-4 = digital inputs 1-4), blank, status (power, lamp hours, errors) | Enter its PJLink password if it has one; some need PJLink or network control turned on |
+| Android TV, Google TV, Android projectors (XGIMI, Nebula, Dangbei…) | ADB over the network, TCP 5555 | power, volume, remote keys, open apps by name, input (opens the input list), status | Developer options → Network debugging (ADB over network) on; "Allow debugging?" on the screen the first time |
+| Samsung TVs (2016 on) | Samsung's remote API, wss 8002 | power off, input HDMI 1-4, volume, keys, status | "Allow?" on the TV the first time |
+| Roku TVs and players | Roku ECP, HTTP 8060 | power, input HDMI 1-4, volume, keys, apps, status | Control by mobile apps → Network access on |
+| WiZ bulbs | UDP 38899 | power, brightness, colour, warmth, status | Nothing |
+| Philips Hue | Hue bridge, API v1 | power, brightness, colour, warmth, status; one room or light by name, or all | Press the bridge's button, then Add |
+| Yeelight | TCP 55443 | power, brightness, colour, warmth, status | LAN Control on in the Yeelight app |
+| Govee | LAN API, UDP 4003 | power, brightness, colour, warmth, status | LAN Control on in the Govee app (not every model) |
+
+- **Limits:** only devices you added; only at private network addresses (192.168…, 10…, 172.16-31…), written as numbers; only the commands above, with values checked and turned into each device's own codes (nothing the model writes reaches a device as is). Aeva can't install apps, change a device's firmware, or run anything else on it; on Android devices only Aeva's own fixed shell commands (key presses, opening an app by its package, reading the model) are sent. A Samsung TV can only be turned off over the network, not on.
+- **Not possible:** a projector's own built-in menus (brightness, keystone, inputs screen) are firmware and can't be changed over the network. On Android projectors Aeva can open apps and settings screens and press remote keys.
+- **Pairings** (Hue key, Samsung token, PJLink password, this computer's ADB key) are kept in `data/devices.enc`, encrypted with this computer's key store; on another computer a TV asks again. The list of devices (no secrets) is `data/devices.json`.
+- **On a Mac,** macOS asks once whether Aeva may find devices on the local network: choose Allow.
+- **Not supported yet:** LG TVs (webOS), Apple TV, Chromecast, Tuya/Smart Life bulbs (need their cloud), TP-Link Tapo.
+- **How it was made and tested:** each protocol from its documentation and a widely used open-source implementation (samsung-tv-ws-api, adb_shell, pywizlight, python-yeelight, govee-local-api), with stand-ins that follow them, including the ADB key exchange and signature and a Samsung TLS server; a stand-in projector controlled from the chat in the real app. **No real device has been tried.** Tell me which ones work.
+
 ### Check everything (Settings → Check everything)
 
 Tries each part of Aeva on this computer in one to three minutes and shows ✓, ! (works, with a caveat) or ✗ with the reason: the model and its speed; whether the model writes a command, a timer, a one-step-at-a-time task, a web search and a skill draft correctly (fixed test questions; nothing is carried out); skill picking; Tor; a test search; weather; the voice; the microphone; speech-to-text; the wake word; the vault backup; free space; temperature; phone access. **Copy the report** puts it on the clipboard to send; it is also saved as `Aeva System/data/logs/selftest.txt`. The report holds no searches, file names, mail, notes or chats (`app/lib/selftest.js`).

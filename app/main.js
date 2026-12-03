@@ -10,6 +10,8 @@ const {
 } = require('electron');
 const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
+const { Devices } = require('./lib/devices');
+const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
 const { ThermalGuard, LEVELS } = require('./lib/thermal');
 const { loadCatalog, installedModels, plan: makePlan, modelFiles } = require('./lib/catalog');
@@ -339,6 +341,12 @@ function testCipher(pass) {
 }
 const keystore = process.env.PORTABLE_AI_TEST_KEYSTORE ? testCipher(process.env.PORTABLE_AI_TEST_KEYSTORE) : electronCipher(safeStorage);
 const accounts = new SecretFile({ dir: paths.data, name: 'accounts', cipher: keystore });
+// Projectors, TVs and lights on the local network (lib/devices). Pairings are encrypted with
+// this computer's key store, like the mail password.
+const devices = new Devices({
+  dataDir: paths.data, secrets: new SecretFile({ dir: paths.data, name: 'devices', cipher: keystore }), log: (m) => console.log(m),
+  testHosts: (process.env.PORTABLE_AI_TEST_DEVICE_HOSTS || '').split(',').filter(Boolean), // tests only: stand-ins on this computer
+});
 const imapOptions = {
   host: process.env.PORTABLE_AI_IMAP_HOST || 'imap.gmail.com',
   port: Number(process.env.PORTABLE_AI_IMAP_PORT) || 993,
@@ -1292,7 +1300,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       reply({ type: 'skill', skill: { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } });
     }
     const canCalendar = canAct && gcal.connected;
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts });
+    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [] });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -1338,6 +1346,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           return { label: DoTags.describe(a), ok: r.ok !== false, message: r.ok === false ? 'the search did not work' : `${n} found`, note: r.note };
         }
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
+        if (a.action === 'device') {
+          return devices.command(a, { onNeedsApproval: (dev) => notify(`Allow Aeva on ${dev.name}: it is asking on its screen.`) });
+        }
         return actions.perform(a);
       },
     });
@@ -1560,6 +1571,29 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   return next;
 });
+// ---------- Devices (Settings → Devices; lib/devices) ----------
+const deviceView = () => devices.list().map(({ id, kind, name, host, port }) => ({ id, kind, name, host, port, label: (devices.drivers[kind] || {}).label || kind }));
+ipcMain.handle('devices:list', () => ({ devices: deviceView(), kinds: devices.kinds(), keystore: keystore.available() }));
+ipcMain.handle('devices:discover', async () => {
+  console.log('[devices] looking for devices on the network');
+  const known = new Set(devices.list().map((d) => `${d.kind}:${d.host}`));
+  const found = (await discoverDevices({ timeoutMs: 3000 })).filter((d) => !known.has(`${d.kind}:${d.host}`));
+  console.log(`[devices] ${found.length} found`);
+  return found.map((d) => ({ ...d, label: (devices.drivers[d.kind] || {}).label || d.kind }));
+});
+ipcMain.handle('devices:add', async (_e, d) => {
+  try { const dev = await devices.add(d || {}); return { ok: true, device: dev, list: deviceView() }; } catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('devices:rename', (_e, id, name) => { try { devices.rename(String(id), name); return { ok: true, list: deviceView() }; } catch (err) { return { error: err.message }; } });
+ipcMain.handle('devices:password', (_e, id, pw) => { try { devices.setPassword(String(id), pw); return { ok: true }; } catch (err) { return { error: err.message }; } });
+ipcMain.handle('devices:remove', (_e, id) => { devices.remove(String(id)); return { ok: true, list: deviceView() }; });
+// Try a device from Settings: its status (or a command), the same way the model's commands run.
+ipcMain.handle('devices:try', async (_e, id, command, value) => {
+  const dev = devices.list().find((d) => d.id === String(id));
+  if (!dev) return { ok: false, message: 'not found' };
+  return devices.command({ device: dev.name, command: String(command || 'status'), value: value == null ? '' : String(value) }, { onNeedsApproval: () => notify(`Allow Aeva on ${dev.name}: it is asking on its screen.`) });
+});
+
 // ---------- Vault backup (lib/backup.js) ----------
 // The encrypted vault folder, copied as it is to a folder the user chose: weekly, while the
 // vault is locked (nothing changes then), or when they press Back up now.
@@ -1770,6 +1804,11 @@ function selfTestChecks(fromWindow = {}) {
       return { ok: gb > 1, warn: gb > 1 && gb < 5, detail: `${gb.toFixed(1)} GB free` };
     } },
     { id: 'heat', group: 'This computer', name: 'Temperature', run: async () => ({ ok: thermal.level !== 'critical', warn: ['warm', 'hot'].includes(thermal.level), detail: thermal.level }) },
+    // One line per device the user added: does it answer?
+    ...devices.list().map((d) => ({ id: `device-${d.id}`, group: 'Devices', name: d.name, timeoutMs: 20000, run: async () => {
+      const r = await devices.command({ device: d.name, command: 'status' });
+      return { ok: r.ok, detail: r.ok ? `${(devices.drivers[d.kind] || {}).label}: ${r.message}` : r.message };
+    } })),
     { id: 'phone', group: 'Phone & iPad', name: 'Phone access', run: async () => {
       if (!remote.running) return { skip: true, ok: true, detail: 'off' };
       const i = remote.info();

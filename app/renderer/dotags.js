@@ -11,7 +11,7 @@
   const OPEN_END = /<do\b[^>]*$/i;               // a tag opened but not finished yet
 
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
-    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate',
+    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'device',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete'];
   const LOOKUPS = ['find_file', 'calendar_list'];
   // Calendar changes are never carried out straight away: the user confirms each one.
@@ -49,7 +49,7 @@
   // missing name, a broken attribute). The app asks the model to restate each one in a
   // fixed JSON format instead of dropping it silently.
   const REQUIRED = { open_app: ['name'], open_url: ['url'], open_file: ['path'], find_file: ['query'], remind: ['at'], media: ['command'],
-    shortcut: ['name'], copy: ['text'], wifi: ['on'], dark_mode: ['mode'],
+    shortcut: ['name'], copy: ['text'], wifi: ['on'], dark_mode: ['mode'], device: ['device', 'command'],
     calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'] };
   const RAW = /<do\b[^>]*>/gi;
   function malformed(text) {
@@ -80,6 +80,7 @@
   function describe(a) {
     switch (a.action) {
       case 'open_app': return `Open ${a.name || 'an app'}`;
+      case 'device': return `${a.device || 'Device'}: ${a.command || ''}${a.value ? ` ${a.value}` : ''}${a.target ? ` (${a.target})` : ''}`.slice(0, 80);
       case 'open_url': return `Open ${String(a.url || '').replace(/^https?:\/\//, '').slice(0, 60)}`;
       case 'open_file': return `Open ${String(a.path || '').split(/[\\/]/).pop()}`;
       case 'find_file': return `Find files named “${a.query || ''}”`;
@@ -110,7 +111,7 @@
 
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
-    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝' };
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', device: '📺' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

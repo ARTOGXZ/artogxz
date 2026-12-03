@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -1113,6 +1113,7 @@ function renderPage(name) {
   if (name === 'skills' && typeof renderSkillsPage === 'function') renderSkillsPage();
   if (name === 'selftest' && typeof renderSelfTestPage === 'function') renderSelfTestPage();
   if (name === 'backup' && typeof renderBackupPage === 'function') renderBackupPage();
+  if (name === 'devices' && typeof renderDevicesPage === 'function') renderDevicesPage();
   if (name === 'location') renderLocationSetting();
   if (name === 'remote') renderRemoteSetting();
   if (name === 'accounts') renderAccountsPage();

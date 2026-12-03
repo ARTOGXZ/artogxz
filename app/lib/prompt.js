@@ -44,7 +44,8 @@ const SEARCH_RULES = [
 
 // What the model may do on the computer (app/lib/actions.js carries it out).
 // shortcuts: the names of the user's Shortcuts (Mac), for the shortcut action.
-function actionRules(platform, shortcuts = []) {
+// devices: [{ name, label, commands }] the user added in Settings → Devices (lib/devices).
+function actionRules(platform, shortcuts = [], devices = []) {
   const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[platform] || platform;
   const extra = [
     '<do action="copy" text="the text"/>  put text on the clipboard, for the user to paste (you cannot type into other apps)',
@@ -54,6 +55,9 @@ function actionRules(platform, shortcuts = []) {
     '<do action="dictate"/>  take a note by dictation: after your answer the app writes down everything the user says next, word for word, into a text file (Documents/Aeva Notes) and opens it; they finish by pausing or saying "stop". Use it when they ask you to take a note, take dictation, or type or write down what they say next. Answer only "Go ahead." with the tag.',
     platform === 'darwin' && shortcuts.length
       ? `<do action="shortcut" name="exact name"/>  run one of the user's Shortcuts. Theirs are: ${shortcuts.map((s) => `"${s}"`).join(', ')}. Only these exist; use one when it clearly matches what they ask (for example a Focus or Do Not Disturb shortcut).`
+      : '',
+    devices.length
+      ? `<do action="device" device="exact name" command="power" value="on"/>  control a device on the user's network. Theirs: ${devices.map((d) => `"${d.name}" (${d.label}: ${d.commands.join(', ')})`).join('; ')}. Commands and values: power on|off|toggle; input hdmi1..hdmi4; volume up|down|mute|unmute; key home|back|up|down|left|right|ok|menu|play|pause; app <app name>; brightness 0-100; color <name or #rrggbb>; warmth warm|neutral|cool|<kelvin>; blank on|off (projector picture); status. For Hue, add target="room or light name" to control one room; without it, all lights. Use only a command that device lists.`
       : '',
   ].filter(Boolean);
   return [
@@ -89,7 +93,7 @@ const CALENDAR_RULES = [
 ].join('\n');
 
 // Kept identical between requests (no clock in it) so the engine can reuse its cache.
-function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [] }) {
+function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [] }) {
   const id = hw.identity || {};
   const chip = id.chip || hw.cpuModel;
   const lines = [
@@ -102,7 +106,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ];
-  if (canAct) lines.push(actionRules(platform, shortcuts));
+  if (canAct) lines.push(actionRules(platform, shortcuts, devices));
   if (canAct && canCalendar) lines.push(CALENDAR_RULES);
   if (plan.tierId === 'basic') lines.push('Keep answers short: a few sentences unless the user asks for more.');
   if (inputs.includes('image')) lines.push('You can see images the user attaches, including screenshots of their screen and frames sampled from videos (each frame is labelled with its timestamp).');

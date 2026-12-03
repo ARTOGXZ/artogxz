@@ -188,6 +188,12 @@ http.createServer((req, res) => {
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
         if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';
         if (/^take a note/i.test(asked)) text = 'Go ahead. <do action="dictate"/>';
+        // Devices: only when the system prompt lists them.
+        if (/action="device"/.test(r.messages[0].content)) {
+          const dv = (r.messages[0].content.match(/Theirs: "([^"]+)"/) || [])[1];
+          if (/^turn on the projector/i.test(asked)) text = `Turning it on. <do action="device" device="${dv}" command="power" value="on"/>`;
+          if (/^switch the projector to hdmi ?(\d)/i.test(asked)) text = `Switching. <do action="device" device="${dv}" command="input" value="hdmi${asked.match(/hdmi ?(\d)/i)[1]}"/>`;
+        }
         // Multi-step tasks (lib/steps.js): the same command over and over, or a new one each time.
         if (/^loop forever/i.test(asked)) text = 'Again. <do action="timer" minutes="5" label="Loop"/>';
         if (/^count up/i.test(asked)) text = 'Next. <do action="timer" minutes="5" label="C0"/>';

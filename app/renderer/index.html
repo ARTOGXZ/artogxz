@@ -84,6 +84,7 @@
           </div>
           <div class="group">
             <button class="cell link" data-goto="remote"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/></svg></span><span class="label">Phone &amp; iPad</span><span class="value" id="v-remote"></span></button>
+            <button class="cell link" data-goto="devices"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="11" rx="1.8"/><path d="M8.5 19.5h7M12 16.5v3"/></svg></span><span class="label">Devices</span><span class="value" id="v-devices"></span></button>
             <button class="cell link" data-goto="accounts"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></svg></span><span class="label">Mail &amp; Calendar</span><span class="value" id="v-accounts"></span></button>
             <button class="cell link" data-goto="voice"><span class="tile t-pink"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg></span><span class="label">Voice</span><span class="value" id="v-voice"></span></button>
             <button class="cell link" data-goto="location"><span class="tile t-orange"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="label">Location &amp; weather</span><span class="value" id="v-location"></span></button>
@@ -102,6 +103,10 @@
 
         <div class="page" data-page="device" data-title="This device">
           <div id="device-body"></div>
+        </div>
+
+        <div class="page" data-page="devices" data-title="Devices">
+          <div id="devices-body"></div>
         </div>
 
         <div class="page" data-page="backup" data-title="Vault backup">
@@ -276,6 +281,7 @@
   <script src="templates-ui.js"></script>
   <script src="skills-ui.js"></script>
   <script src="selftest-ui.js"></script>
+  <script src="devices-ui.js"></script>
   <script src="voice.js"></script>
   <script src="mail-ui.js"></script>
 </body>

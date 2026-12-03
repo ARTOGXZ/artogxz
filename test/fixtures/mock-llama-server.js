@@ -59,6 +59,12 @@ http.createServer((req, res) => {
     });
     return;
   }
+  // Slots: speculative is true when started with a helper model (--spec-draft-model).
+  if (req.url === '/slots' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify([{ id: 0, n_ctx: 4096, speculative: args.includes('--spec-draft-model') && !process.env.MOCK_NO_SPEC, is_processing: false }]));
+    return;
+  }
   // Embedding server (--embedding): words map to a few fixed concepts, so "company" and
   // "brand" match. Enough to test the plumbing, not a real model.
   if (args.includes('--embedding') && req.url === '/v1/embeddings' && req.method === 'POST') {

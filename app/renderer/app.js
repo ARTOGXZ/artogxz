@@ -1175,6 +1175,22 @@ function renderDevice() {
   gc.append(coolRow);
   body.append(gc, el('p', 'footnote', 'Puts less load on the computer, so it should stay cooler and quieter (not measured), and answers come a bit slower: the AI uses fewer processor threads and smaller batches, waits 5 s between answers, and takes 10 s breaks while making the morning summary. The 12B models are used only if you choose one below; otherwise Gemma 4 E4B. Turning it on or off reloads the model.'));
 
+  // Faster answers (main.js draftFor): a small helper model drafts, the big one checks.
+  const gf = el('div', 'group');
+  const fastRow = el('label', 'cell');
+  const fastSw = el('input', 'switch');
+  fastSw.type = 'checkbox';
+  fastSw.id = 'set-fast';
+  fastSw.checked = Boolean(settings.fastAnswers);
+  fastSw.onchange = (e) => saveSetting({ fastAnswers: e.target.checked });
+  fastRow.append(el('span', 'label', 'Faster answers (helper model)'), fastSw);
+  gf.append(fastRow);
+  const d = p && p.draft;
+  const fastStatus = !settings.fastAnswers ? '' : !d ? 'Starts with the next model load.'
+    : d.active ? `In use: ${d.name} drafts, ${p.model.name} checks.` : `Not in use: ${d.why}.`;
+  body.append(gf, el('p', 'footnote', `${fastStatus ? `${fastStatus} ` : ''}For Gemma 4 12B and 26B: the smallest Gemma 4 on the drive guesses the next words and the big model checks several at once, so answers can come faster with the same quality. `
+    + 'It needs memory for both models and reloads the model when switched. How much faster on this computer isn\'t known until tried: run Check everything before and after.'));
+
   body.append(el('p', 'group-title', 'Hardware'));
   const accel = { metal: 'Apple GPU (Metal)', gpu: b.gpuName || 'Graphics card', cpu: 'Processor only' }[b.accel];
   const g1 = el('div', 'group');

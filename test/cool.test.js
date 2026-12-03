@@ -43,3 +43,13 @@ test('cool: the morning summary pauses between model requests, not before the fi
   await quick.ask('important', [1, 2, 3].map(mail));
   assert.strictEqual(pauses.length, 2); // off: no breaks
 });
+
+test('faster answers: the helper model and the type llama.cpp b12822 needs for it', () => {
+  const { serverArgs: args } = require('../app/lib/engine');
+  const base = { modelPath: '/m/12b.gguf', mmprojPath: '/m/mm.gguf', contextTokens: 8192, port: 9000 };
+  assert.ok(!args(base).includes('--spec-draft-model'));
+  const a = args({ ...base, draftPath: '/m/e2b.gguf' });
+  assert.deepStrictEqual(a.slice(a.indexOf('--spec-draft-model'), a.indexOf('--spec-draft-model') + 4), ['--spec-draft-model', '/m/e2b.gguf', '--spec-type', 'draft-simple']);
+  assert.ok(!a.includes('--draft-max'), 'removed in b12822');
+  assert.ok(!args({ ...base, draftPath: '/m/e2b.gguf', embedding: true }).includes('--spec-draft-model'));
+});

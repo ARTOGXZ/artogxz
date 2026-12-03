@@ -110,6 +110,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   shortVoice: true,     // answers to spoken questions are short and made to be heard
   skillsAuto: true,     // use a skill by itself when the question matches it (lib/skills.js)
   coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
+  fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
@@ -785,6 +786,19 @@ function featuresFor(plan, inputs) {
   };
 }
 
+// Faster answers: the smallest Gemma 4 on the drive drafts words for a bigger Gemma 4, which
+// checks them in one go. Only for Full-mode models, not in Keep it cool, and only when the
+// computer has room for both. Returns the helper's catalog entry, or null (with why).
+function draftFor(model, installed, hw) {
+  if (!settings.get().fastAnswers) return { draft: null, why: 'off' };
+  if (settings.get().coolMode) return { draft: null, why: 'not with Keep it cool' };
+  if (!/^gemma4-(12b|26b)/.test(model.id)) return { draft: null, why: 'only for the 12B and 26B models' };
+  const helper = installed.filter((m) => /^gemma4-e/.test(m.id)).sort((a, b) => a.needGB - b.needGB)[0];
+  if (!helper) return { draft: null, why: 'Gemma 4 E2B or E4B is not on the drive' };
+  if (hw.budget && hw.budget.budgetGB && model.needGB + helper.needGB > hw.budget.budgetGB) return { draft: null, why: `not enough memory for both (${model.needGB + helper.needGB} GB needed, about ${hw.budget.budgetGB} GB free for models)` };
+  return { draft: helper, why: '' };
+}
+
 // gen: which boot this is. A newer boot (another model chosen meanwhile) makes this one stop
 // trying: otherwise each would stop the other's engine and fall back to a smaller model.
 async function startEngine(hw, installed, gen) {
@@ -800,13 +814,31 @@ async function startEngine(hw, installed, gen) {
     for (const engineDir of engineDirs) {
       if (gen !== bootGen) throw new Error('superseded');
       publish({ phase: 'loading', plan, loadSeconds: 0, message: `Loading ${model.name} (${model.sizeGB} GB) from the drive…` });
+      const { draft, why } = draftFor(model, installed, hw);
+      const opts = {
+        engineDir, modelPath: files.model, mmprojPath: files.mmproj, contextTokens: plan.tier.contextTokens,
+        // Keep it cool: a third of the processor threads (at least 2).
+        cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
+      };
       try {
-        const { inputs } = await engine.start({
-          engineDir, modelPath: files.model, mmprojPath: files.mmproj, contextTokens: plan.tier.contextTokens,
-          // Keep it cool: a third of the processor threads (at least 2).
-          cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
-        });
-        return { plan, inputs, engineDir };
+        let r;
+        if (draft) {
+          try {
+            r = await engine.start({ ...opts, draftPath: modelFiles(draft, paths.models).model });
+          } catch (err) {
+            // The helper may not load (memory, an engine that refuses it): start without it.
+            if (gen !== bootGen) throw err;
+            console.error(`[engine] with the helper model ${draft.id}: ${err.message.split('\n')[0]}; starting without it`);
+            r = { ...(await engine.start(opts)), helperFailed: err.message.split('\n')[0] };
+          }
+        } else {
+          r = await engine.start(opts);
+        }
+        plan.draft = draft
+          ? { id: draft.id, name: draft.name, active: Boolean(r.speculative), why: r.helperFailed ? `it could not be loaded (${r.helperFailed})` : r.speculative ? '' : 'the engine did not use it (the two models may not match)' }
+          : { id: null, name: '', active: false, why };
+        if (draft) console.log(`[engine] helper model ${draft.id}: ${plan.draft.active ? 'in use' : `not used: ${plan.draft.why}`}`);
+        return { plan, inputs: r.inputs, engineDir };
       } catch (err) {
         if (gen !== bootGen) throw new Error('superseded');
         lastError = err;
@@ -1488,11 +1520,11 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -1504,7 +1536,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();
   // Keep it cool changes the engine's settings and maybe the model: load it again.
-  if ('coolMode' in clean && clean.coolMode !== before.coolMode) {
+  if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)) {
     for (const c of active.values()) c.abort();
     boot();
   }

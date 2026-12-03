@@ -37,13 +37,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 //   chip works less hard at once. It does not change the work per word, so it helps most
 //   while the engine reads a question (prompt, images, audio); answers come a little slower.
 const COOL = { batch: 256, ubatch: 128 };
-function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0 }) {
+// draftPath: a small model of the same family that drafts words for the big one to check
+// (speculative decoding). llama.cpp b12822 needs --spec-type draft-simple for a plain model;
+// if the two vocabularies don't match it carries on without it.
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null }) {
   const args = ['-m', modelPath, '--host', '127.0.0.1', '--port', String(port),
     '-c', String(contextTokens), '-np', '1', '--no-webui', '--alias', 'local',
     '--cache-ram', '0', '--ctx-checkpoints', '4'];
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
+  if (draftPath && !embedding) args.push('--spec-draft-model', draftPath, '--spec-type', 'draft-simple');
   if (cool && !embedding) {
     if (threads > 0) args.push('-t', String(threads), '-tb', String(threads));
     args.push('-b', String(COOL.batch), '-ub', String(COOL.ubatch));
@@ -67,10 +71,10 @@ class Engine extends EventEmitter {
   }
 
   // Resolves when the model is loaded; rejects with the engine's last log lines if it fails.
-  async start({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0 }) {
+  async start({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null }) {
     await this.stop();
     const port = await freePort();
-    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads });
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath });
 
     fs.mkdirSync(this.logDir, { recursive: true });
     const log = fs.createWriteStream(path.join(this.logDir, this.logName));
@@ -114,7 +118,19 @@ class Engine extends EventEmitter {
       await sleep(500);
     }
     this.inputs = await this.readInputs();
-    return { port, inputs: this.inputs };
+    this.speculative = draftPath ? await this.readSpeculative() : false;
+    return { port, inputs: this.inputs, speculative: this.speculative };
+  }
+
+  // Whether the helper model is really in use (llama-server's /slots says so per slot).
+  async readSpeculative() {
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.port}/slots`);
+      const slots = await res.json();
+      return Array.isArray(slots) && slots.length > 0 && slots.every((s) => s.speculative === true);
+    } catch {
+      return false;
+    }
   }
 
   async readInputs() {

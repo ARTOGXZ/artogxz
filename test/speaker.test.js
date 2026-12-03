@@ -24,7 +24,7 @@ async function speak(pieces) {
   };
   sandbox.self = sandbox;
   vm.createContext(sandbox);
-  for (const f of ['speech.js', 'memtags.js', 'points.js', 'searchtags.js', 'dotags.js', 'voice.js']) vm.runInContext(fs.readFileSync(path.join(R, f), 'utf8'), sandbox, { filename: f });
+  for (const f of ['speech.js', 'memtags.js', 'points.js', 'searchtags.js', 'dotags.js', 'drafttags.js', 'voice.js']) vm.runInContext(fs.readFileSync(path.join(R, f), 'utf8'), sandbox, { filename: f });
   const sp = vm.runInContext('speaker', sandbox);
   sp.begin();
   let text = '';

@@ -117,6 +117,22 @@ Aeva can carry out a fixed list of actions when you ask (on by default). The mod
 
 Saved prompts you pick for a question: type **/** in the message box, or use the template button next to it, and the chosen one shows as a chip. It applies to the next question, typed or spoken. A template has short instructions, an optional example (what you give it and the answer you want; small models follow an example better than a list of rules), an answer length, and whether to take a screenshot when chosen. Five starter templates are included; **Settings → Templates** adds, edits and deletes them. The template's text goes in front of that one question, so the system prompt stays the same and the engine keeps its cache. Stored in `data/templates.json` on the drive (not encrypted). There is no per-template model choice: changing the model means loading another file from the drive, which takes long enough to cancel out the gain.
 
+### Skills (Settings → Skills)
+
+Instructions Aeva uses **by herself** when a question matches what a skill is for. A template you pick for one question; a skill she picks (and you can also pick one with **/**, where skills are marked "skill"). The answer then shows **🧩 Using skill: …** above it.
+
+- **A skill has** a name, **Use it when** (in your words, for example "when I ask for my plan for the week"), instructions (numbered steps work best with a small model), an optional example, the **computer commands** it uses, and a switch for whether Aeva may pick it by herself.
+- **How she picks:** a skill named in the question is used. Otherwise the question is compared with each skill's name and "Use it when": by meaning with the note-search model (nomic-embed-text), or, without it, by at least two shared words. Only what you typed counts, not files or notes the app adds. No skill is picked when a template is chosen, or while you ask her to make a template or skill. **Use skills by themselves** in Settings → Skills turns picking off. The similarity needed (0.65) has **not been measured with the real model and real questions** yet, so a skill can be picked when it shouldn't be, or missed; the instructions tell the model to ignore a skill that doesn't fit, and "Using skill" shows when one was used.
+- **Commands:** when you choose a skill with **/**, Aeva can use only its commands; any other is refused and shown as "not allowed in the skill". When she picks it herself, its commands are a guide, not a limit, because the pick can be wrong and without a skill every command is allowed anyway. Commands still need **Computer actions** on, and calendar changes still ask you first.
+- Two starter skills: **Explain simply** and **Find and open a file**. Stored in `data/skills.json` on the drive (not encrypted, like templates).
+
+### Aeva makes templates and skills
+
+Ask "make a template for meeting notes", "make a skill for my weekly plan", or "save this as a skill" after a chat. Aeva writes a **draft**, shown under the answer with the name, when it is used, its commands and instructions, and **Save** / **Don't save**. Nothing is saved until you press Save (a draft expires after 30 minutes); then **Edit in Settings** opens it. She can't change or delete existing ones herself. On the phone the same card appears, and Save stores it on the computer.
+
+- How it works: when the question mentions a template or skill, a short note tells the model to write `<new_template …>` or `<new_skill …>` tags; the app checks them with the same rules as the Settings forms (`app/renderer/drafttags.js`, `app/lib/skills.js`).
+- **Tested** with the real app, a stand-in model and an emulated iPhone: a skill picked from the question, no skill for an unrelated one, drafts saved and not saved (computer and phone), a chosen skill refusing another command, and picking turned off. **Not tested with the real Gemma models**: how reliably they write the draft tags, and how well picking by meaning works, are unknown until tried on your Mac.
+
 ### Long documents
 
 A text file longer than the mode takes at once (about 40,000 characters in Full mode, 12,000 in Standard) is read in parts instead of being cut off (`app/lib/workflows.js`). The model writes short notes for your question from each part, then answers from the notes. The chat shows "Reading … part 3 of 5", and keeps the notes rather than the whole file, so follow-up questions stay quick. Up to 300,000 characters are read; how long that takes depends on the computer and hasn't been measured on real hardware. When the computer is hot it pauses between parts.

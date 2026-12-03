@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, calendarCards, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global pai, calendarCards, draftCards, renderSkillsPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -90,7 +90,7 @@ document.addEventListener('click', (e) => {
 
 // The model's answer with its tags turned into clickable markers.
 function answerHtml(text, screen, sources, streaming = false, actions = null) {
-  const acted = PaiDoTags.display(text, { streaming, results: actions });
+  const acted = PaiDoTags.display(PaiDraftTags.display(text, { streaming }), { streaming, results: actions });
   const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming }), sources);
   const shown = PaiMemTags.display(searched).text;
   const r = PaiPoints.extract(shown, { imageSize: screen && screen.imageSize, linkable: Boolean(screen) });
@@ -364,6 +364,7 @@ function renderMessage(m, animate = false) {
     }
     if (d.text) wrap.append(el('div', 'bubble', d.text));
   } else {
+    if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
     const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions);
     b.innerHTML = r.html;
@@ -414,6 +415,15 @@ function addMeta(wrap, m) {
   if (m.meta && !m.tps && !m.warn) meta.append(el('span', null, m.meta)); // chats saved by older versions
   wrap.append(meta);
   if (typeof calendarCards === 'function') calendarCards(wrap, m); // calendar changes to confirm (mail-ui.js)
+  if (typeof draftCards === 'function') draftCards(wrap, m); // templates and skills to save (skills-ui.js)
+}
+
+// "Using skill: …" above an answer (lib/skills.js picks it, or the user did with "/").
+function skillNote(s) {
+  const how = { chosen: 'you chose it', name: 'you named it', meaning: 'it matches your question', words: 'it matches your question' }[s.how] || '';
+  const n = el('div', 'skill-note', `${s.icon || '🧩'} Using skill: ${s.name}`);
+  n.title = `Aeva used this skill because ${how}. Settings → Skills changes it, or turns off picking skills by itself.`;
+  return n;
 }
 
 // 0.4 s, 6.2 s, 14 s, 1 min 5 s
@@ -609,7 +619,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   }
   if (extraParts) parts.push(...extraParts);
   if (extraDisplay) chips.push(extraDisplay);
-  const tpl = takeTemplate();
+  const tpl = takeTemplate(); // a template, or a skill chosen with "/" (kind: 'skill')
   if (tpl) chips.unshift(`${tpl.icon} ${tpl.name}`);
   parts.push({ type: 'text', text: text || (extraParts ? 'Answer the question in this voice message.' : 'Describe what you see and anything notable.') });
 
@@ -641,7 +651,8 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   if (current.speak) speaker.begin(); else speaker.stop();
   document.body.classList.add('busy');
   updateSend();
-  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && tpl.id, byVoice);
+  const isSkill = Boolean(tpl && tpl.kind === 'skill');
+  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null);
   return { msg: userMsg, el: userEl };
 }
 
@@ -662,6 +673,11 @@ pai.onChat((ev) => {
   }
   if (ev.type === 'sources') {
     c.sources = ev.sources || [];
+    return;
+  }
+  if (ev.type === 'skill') {
+    c.skill = ev.skill;
+    if (ev.skill && !c.wrap.querySelector('.skill-note')) c.wrap.insertBefore(skillNote(ev.skill), c.wrap.firstChild);
     return;
   }
   if (ev.type === 'heard') {
@@ -716,7 +732,7 @@ pai.onChat((ev) => {
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
       tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
-      actions: ev.actions || [],
+      actions: ev.actions || [], drafts: ev.drafts || [], skill: ev.skill || c.skill || null,
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
@@ -1037,6 +1053,7 @@ function renderPage(name) {
   if (name === 'device') renderDevice();
   if (name === 'voice') renderVoiceSetting();
   if (name === 'templates') renderTemplatesPage();
+  if (name === 'skills' && typeof renderSkillsPage === 'function') renderSkillsPage();
   if (name === 'location') renderLocationSetting();
   if (name === 'remote') renderRemoteSetting();
   if (name === 'accounts') renderAccountsPage();

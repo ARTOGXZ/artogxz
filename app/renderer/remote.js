@@ -1,5 +1,5 @@
 'use strict';
-/* global marked, DOMPurify, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, PaiListen */
+/* global marked, DOMPurify, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, PaiListen, PaiDraftTags */
 // Aeva on a phone or iPad: a chat page served by the computer over the local
 // network. The model, memories and web search all run on the computer; this
 // page only sends the conversation and shows (and speaks) the answer.
@@ -23,7 +23,7 @@ let current = null;       // the answer being written
 let pending = [];         // photos waiting to be sent: data URLs
 let speakOn = store.get('aeva-speak', true);
 let thinkOn = store.get('aeva-think', false);
-let templates = [];       // [{id, icon, name}] from the computer
+let templates = [];       // [{id, icon, name, kind?}] from the computer; skills have kind: 'skill'
 let tpl = null;           // the template chosen for the next question
 
 // ---------- network ----------
@@ -118,7 +118,7 @@ function renderHeader(reachable) {
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text || ''), { ADD_ATTR: ['target'] });
 
 function answerHtml(text, sources, streaming = false) {
-  let t = PaiSearchTags.linkCitations(PaiSearchTags.display(text, { streaming }), sources);
+  let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(text, { streaming }), { streaming }), sources);
   t = PaiMemTags.display(t, { linkable: true }).text;
   t = PaiPoints.extract(t, { linkable: false }).text;
   // Web searches and memories are notes about what Aeva did, not part of the answer:
@@ -169,9 +169,11 @@ function renderMessage(m) {
     if (m.template) wrap.append(el('div', 'tpl-tag', m.template));
     if (text) wrap.append(el('div', 'bubble', text));
   } else {
+    if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
     b.innerHTML = answerHtml(m.parts[0].text, m.sources);
     wrap.append(b);
+    for (const d of m.drafts || []) wrap.append(draftCard(d));
     if (m.sources && m.sources.length) wrap.append(sourcesRow(m.sources));
     const meta = el('div', 'meta');
     const read = el('button', 'meta-btn');
@@ -184,6 +186,42 @@ function renderMessage(m) {
   }
   $('#messages').append(wrap);
   return wrap;
+}
+
+function skillNote(s) {
+  return el('div', 'skill-note', `${s.icon || '🧩'} Using skill: ${s.name}`);
+}
+
+// A template or skill Aeva drafted: saved on the computer only if Save is tapped.
+function draftCard(d) {
+  const card = el('div', 'draft-card');
+  const it = d.item || {};
+  const kind = d.kind === 'skill' ? 'skill' : 'template';
+  if (!d.pending) {
+    card.append(el('div', d.ok ? 'draft-done' : 'draft-sub', `${d.ok ? '✓' : d.cancelled ? '✗' : '⚠️'} ${d.message || ''}`));
+    return card;
+  }
+  card.append(el('div', 'draft-title', `${it.icon || ''} New ${kind}: ${it.name}`));
+  if (kind === 'skill') card.append(el('div', 'draft-sub', `Use it ${it.when}`));
+  card.append(el('div', 'draft-body', it.instructions || ''));
+  const row = el('div', 'draft-actions');
+  const yes = el('button', 'draft-yes', 'Save');
+  const no = el('button', 'draft-no', 'Don\'t save');
+  const decide = async (save) => {
+    yes.disabled = true; no.disabled = true;
+    let r;
+    try { r = await (await api('/api/draft', { method: 'POST', body: JSON.stringify({ id: d.draftId, save }) })).json(); } catch { r = { ok: false, message: 'Can\'t reach the computer.' }; }
+    if (!r.ok && !r.cancelled && r.message === 'Can\'t reach the computer.') { yes.disabled = false; no.disabled = false; toast(r.message); return; }
+    Object.assign(d, { pending: false, ok: Boolean(r.ok), cancelled: Boolean(r.cancelled), message: r.message || '' });
+    card.replaceWith(draftCard(d));
+    saveHistory();
+    if (r.ok) loadTemplates();
+  };
+  yes.onclick = () => decide(true);
+  no.onclick = () => decide(false);
+  row.append(yes, no);
+  card.append(row);
+  return card;
 }
 
 function renderAll() {
@@ -308,7 +346,8 @@ async function send({ byVoice = false } = {}) {
         history: history.map(({ role, parts: p }) => ({ role, parts: p })),
         thinking: Boolean(thinkOn && info.thinking),
         voice: byVoice,
-        template: usedTpl ? usedTpl.id : null,
+        template: usedTpl && usedTpl.kind !== 'skill' ? usedTpl.id : null,
+        skill: usedTpl && usedTpl.kind === 'skill' ? usedTpl.id : null,
       }),
       signal: controller.signal,
     });
@@ -355,6 +394,9 @@ function onEvent(ev) {
   } else if (ev.type === 'delta' && ev.content) {
     c.text += ev.content;
     if (c.speak) { speaker.feed(c.text); talkState('speaking'); }
+  } else if (ev.type === 'skill' && ev.skill) {
+    c.skill = ev.skill;
+    if (!c.wrap.querySelector('.skill-note')) c.wrap.insertBefore(skillNote(ev.skill), c.wrap.firstChild);
     if (!paintFrame) {
       paintFrame = requestAnimationFrame(() => {
         paintFrame = 0;
@@ -386,7 +428,7 @@ function finish(ev) {
   } else {
     const text = c.text.trim() || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && r.error !== 'not found');
-    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources };
+    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [] };
     if (ev.stopped) msg.note = 'Stopped';
     else if (failed.length) msg.note = failed[0].error === 'locked' ? 'Not saved: the vault is locked on the computer' : 'Not saved to the vault';
     history.push(msg);
@@ -489,7 +531,7 @@ class Speaker {
 
   begin() {
     this.stop();
-    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(t), { linkable: false, speech: true }).text, { linkable: false }).text);
+    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDraftTags.strip(t)), { linkable: false, speech: true }).text, { linkable: false }).text);
   }
 
   feed(full, final = false) {
@@ -887,7 +929,7 @@ $('#models').onclick = (e) => { if (e.target.id === 'models') $('#models').hidde
 async function loadTemplates() {
   try {
     const r = await (await api('/api/templates')).json();
-    templates = Array.isArray(r.templates) ? r.templates : [];
+    templates = [...(Array.isArray(r.templates) ? r.templates : []), ...(Array.isArray(r.skills) ? r.skills : []).map((x) => ({ ...x, kind: 'skill' }))];
   } catch { /* keep the last list */ }
   $('#btn-tpl').hidden = !templates.length;
 }
@@ -900,10 +942,11 @@ async function openTemplates() {
   await loadTemplates();
   const list = $('#tpls-list');
   list.replaceChildren();
-  if (!templates.length) list.append(el('div', 'brief-empty', 'No templates. Add them in Settings → Templates on the computer.'));
+  if (!templates.length) list.append(el('div', 'brief-empty', 'No templates or skills yet.'));
   for (const t of templates) {
     const b = el('button', 'cell opt');
     b.append(el('span', 'label', `${t.icon || ''} ${t.name}`.trim()));
+    if (t.kind === 'skill') b.append(el('span', 'badge', 'skill'));
     b.onclick = () => {
       setTemplate(t);
       $('#tpls').hidden = true;

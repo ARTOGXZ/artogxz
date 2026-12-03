@@ -5,11 +5,13 @@
 // spoken. Settings → Templates edits them. See app/lib/templates.js.
 
 let templateList = [];
+let skillList = []; // skills can be chosen here too (kind: 'skill'); see skills-ui.js
 let chosenTemplate = null;
 let menuIndex = 0;
 
 async function loadTemplates() {
   try { templateList = (await pai.templates('list')) || []; } catch { templateList = []; }
+  try { skillList = ((await pai.skills('list')) || []).map((x) => ({ ...x, kind: 'skill' })); } catch { skillList = []; }
   return templateList;
 }
 
@@ -52,27 +54,31 @@ function closeTemplateMenu() {
 }
 
 async function openTemplateMenu(filter = '') {
-  if (!templateList.length) await loadTemplates();
+  if (!filter) await loadTemplates(); // skills or templates may have been saved from a chat
   const m = templateMenu();
   const q = filter.toLowerCase();
-  const items = templateList.filter((t) => !q || t.name.toLowerCase().includes(q));
+  const items = [...templateList, ...skillList].filter((t) => !q || t.name.toLowerCase().includes(q));
   m.replaceChildren();
   if (!items.length) {
-    m.append(el('div', 'tpl-empty', templateList.length ? 'No template with that name' : 'No templates yet'));
+    m.append(el('div', 'tpl-empty', templateList.length || skillList.length ? 'No template or skill with that name' : 'No templates yet'));
   }
   menuIndex = Math.min(menuIndex, Math.max(0, items.length - 1));
   items.forEach((t, i) => {
     const b = el('button', `tpl-item${i === menuIndex ? ' on' : ''}`);
     b.append(el('span', 'tpl-icon', t.icon), el('span', 'tpl-name', t.name));
     if (t.screen) b.append(el('span', 'tpl-tag', 'screen'));
+    if (t.kind === 'skill') b.append(el('span', 'tpl-tag', 'skill'));
     b.onmousedown = (e) => e.preventDefault(); // keep the focus in the message box
     b.onclick = () => chooseTemplate(t);
     m.append(b);
   });
   const edit = el('button', 'tpl-item tpl-edit', 'Edit templates…');
+  const editSkills = el('button', 'tpl-item tpl-edit', 'Edit skills…');
+  editSkills.onmousedown = (e) => e.preventDefault();
+  editSkills.onclick = () => { closeTemplateMenu(); openSettings('skills'); };
   edit.onmousedown = (e) => e.preventDefault();
   edit.onclick = () => { closeTemplateMenu(); openSettings('templates'); };
-  m.append(edit);
+  m.append(edit, editSkills);
   m.hidden = false;
   m.items = items;
 }

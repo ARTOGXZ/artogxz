@@ -39,6 +39,7 @@ const STATIC = {
   '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
   '/static/points.js': ['points.js', 'text/javascript; charset=utf-8'],
   '/static/listen.js': ['listen.js', 'text/javascript; charset=utf-8'],
+  '/static/drafttags.js': ['drafttags.js', 'text/javascript; charset=utf-8'],
   '/static/marked.js': ['vendor/marked.umd.js', 'text/javascript; charset=utf-8'],
   '/static/purify.js': ['vendor/purify.min.js', 'text/javascript; charset=utf-8'],
   '/static/icon.png': ['../assets/icon.png', 'image/png'],
@@ -159,7 +160,8 @@ function cleanHistory(history) {
 
 class RemoteServer {
   // handlers: { state(): object, chat({ history, thinking, voice, template, reply, signal }), tts({ text, voice, speed }),
-  //   brief(), transcribe(samples), templates(): [{ id, icon, name }], useModel(id | null) }
+  //   brief(), transcribe(samples), templates(): [{ id, icon, name }], skills(): [{ id, icon, name }],
+//   useModel(id | null), decideDraft(id, save) }
   constructor({ dataDir, staticDir, handlers, log = () => {}, now = () => Date.now() }) {
     this.file = path.join(dataDir, 'remote-devices.json');
     this.staticDir = staticDir;
@@ -354,7 +356,10 @@ class RemoteServer {
 
     // Templates the phone can pick (the ones that need a screenshot of the computer are left out).
     if (p === '/api/templates' && req.method === 'GET') {
-      this.json(res, 200, { templates: this.handlers.templates ? this.handlers.templates() : [] });
+      this.json(res, 200, {
+        templates: this.handlers.templates ? this.handlers.templates() : [],
+        skills: this.handlers.skills ? this.handlers.skills() : [],
+      });
       return;
     }
 
@@ -367,6 +372,14 @@ class RemoteServer {
       if (r && r.error) { this.json(res, 400, { error: r.error }); return; }
       this.log(`[remote] ${device.name} switched the model to ${body.id || 'the automatic choice'}`);
       this.json(res, 200, { ok: true });
+      return;
+    }
+
+    // Save (or not) a template or skill Aeva drafted in an answer to this device.
+    if (p === '/api/draft' && req.method === 'POST') {
+      if (!this.handlers.decideDraft) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      this.json(res, 200, this.handlers.decideDraft(String(body.id || ''), body.save === true));
       return;
     }
 
@@ -385,6 +398,7 @@ class RemoteServer {
           thinking: Boolean(body.thinking),
           voice: Boolean(body.voice),
           template: body.template ? String(body.template).slice(0, 64) : null,
+          skill: body.skill ? String(body.skill).slice(0, 64) : null,
           reply,
           signal: controller.signal,
           device: device.name,

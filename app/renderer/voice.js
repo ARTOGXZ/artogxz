@@ -37,7 +37,7 @@ class Speaker {
   begin() {
     this.stop();
     this.active = true;
-    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDoTags.strip(t)), { linkable: false, speech: true }).text, { linkable: false }).text);
+    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDoTags.strip(PaiDraftTags.strip(t))), { linkable: false, speech: true }).text, { linkable: false }).text);
   }
 
   // full: the answer so far, as the model wrote it. Complete sentences are spoken.

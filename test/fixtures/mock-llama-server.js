@@ -102,9 +102,18 @@ http.createServer((req, res) => {
       const tplName = (said.match(/\[Template "([^"]+)"/) || [])[1];
       const notes = (tplName ? ` template: ${tplName};${/Example of what is wanted/.test(said) ? ' example: yes;' : ''}` : '')
         + (/\[Saved notes[^\]]*relevant\]/.test(said) ? ` notes: ${(said.match(/### ([^\n]+)/g) || []).join(', ')};` : '');
-      const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '');
+      const skillName = (said.match(/\[Skill "([^"]+)"/) || [])[1];
+      const wantsDraft = /\[If the user asks you to make, create, save or change a template or a skill/.test(said);
+      const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '')
+        .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '');
       const asked = /\[Saved notes[^\]]*relevant\]/.test(q2) ? q2.trim().split('\n\n').pop() : q2.trim();
-      let text = `You said: **${asked}** (parts: ${kinds};${live}${notes} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
+      let text = `You said: **${asked}** (parts: ${kinds};${live}${notes}${skillName ? ` skill: ${skillName};` : ''} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
+      // Asked to make a template or a skill: answer with a draft tag (lib/skills.js, drafttags.js).
+      if (wantsDraft && /make a skill/i.test(asked)) {
+        text = 'Here is a draft. <new_skill name="Weekly plan" icon="📅" when="when I ask for my plan for the week" commands="calendar_list, open_app">1. Read this week\'s events.\n2. Suggest when to do the important things.</new_skill> It plans your week from your calendar.';
+      } else if (wantsDraft && /make a template/i.test(asked)) {
+        text = 'Here is a draft. <new_template name="Meeting notes" icon="📝" length="short">Turn my notes into decisions and to-dos, as two short lists.</new_template> It sorts meeting notes.';
+      }
       // Memory: the system prompt carries the instructions, so answer with tags.
       if (/<remember section=/.test(r.messages[0].content)) {
         if (/^remember/i.test(asked)) {

@@ -21,12 +21,14 @@ const { Vault } = require('./lib/vault');
 const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
+const DraftTags = require('./renderer/drafttags');
 const { Actions, ACTION_SCHEMA, repairPrompt, fromJson } = require('./lib/actions');
 const { WebSearch } = require('./lib/websearch');
 const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
 const { WakeWord } = require('./lib/wake');
-const { Templates, noteFor, maxTokensFor } = require('./lib/templates');
+const { Templates, noteFor, maxTokensFor, clean: cleanTemplate } = require('./lib/templates');
+const Skills = require('./lib/skills');
 const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
@@ -49,6 +51,19 @@ const IgnoreTag = /^<\s*ignore\b/i;
 const VOICE_NOTE = '[Spoken question: your answer will be read aloud. Answer in one to three short spoken sentences, like a capable assistant talking, with no lists, tables, headings or links. '
   + 'For an action, say in a few words what you are doing. Give a longer answer only if the user asks for detail or steps.]';
 const VOICE_MAX_TOKENS = 400;
+// Added when the question mentions templates or skills: how to draft one for the user to
+// approve (renderer/drafttags.js). Nothing is saved until they press Save.
+function draftNote(canAct) {
+  return ['[If the user asks you to make, create, save or change a template or a skill, write it as a draft with one of these tags. '
+    + 'The app shows it with a Save button; nothing is saved until the user presses it, so never say it is already saved.',
+  'A template is a way of answering that the user picks for one question (with /):',
+  '<new_template name="Short name" icon="📋" length="short|normal|long">What to do, written to you, in 1 to 5 sentences.</new_template>',
+  'A skill is used by the app automatically when a question matches "when":',
+  `<new_skill name="Short name" icon="🧩" when="when the user asks ... (their words)" commands="${canAct ? 'the computer commands it needs, comma-separated, or nothing' : ''}">Numbered steps, written to you.</new_skill>`,
+  canAct ? `Commands a skill can use: ${Skills.ACTIONS.join(', ')}.` : '',
+  'If they say "save this as a skill" or "make a template from this", base it on this chat. Write one draft, then one sentence saying what it does. '
+    + 'Use only these tags for it, not a computer command or a vault note.]'].filter(Boolean).join('\n');
+}
 const Points = require('./renderer/points');
 
 const paths = buildPaths(__dirname);
@@ -90,6 +105,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   bargeIn: true,        // talking over Aeva stops her and records the new question
   wakeWord: true,       // listen for "Aeva" all the time (the microphone stays on)
   shortVoice: true,     // answers to spoken questions are short and made to be heard
+  skillsAuto: true,     // use a skill by itself when the question matches it (lib/skills.js)
   coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
@@ -171,6 +187,45 @@ ipcMain.handle('templates:list', () => templates.list());
 ipcMain.handle('templates:save', (_e, t) => templates.save(t || {}));
 ipcMain.handle('templates:remove', (_e, id) => templates.remove(String(id || '')));
 ipcMain.handle('templates:reset', () => templates.reset());
+
+// Skills (lib/skills.js): used by the app when a question matches, or chosen with "/".
+const skills = new Skills.Skills(paths.data);
+ipcMain.handle('skills:list', () => skills.list());
+ipcMain.handle('skills:save', (_e, x) => skills.save(x || {}));
+ipcMain.handle('skills:remove', (_e, id) => skills.remove(String(id || '')));
+ipcMain.handle('skills:reset', () => skills.reset());
+
+// Templates and skills the model drafted when asked to make one (renderer/drafttags.js).
+// Nothing is saved until the user presses Save; a draft waits 30 minutes.
+const pendingDrafts = new Map();
+const DRAFT_WAIT_MS = 30 * 60 * 1000;
+function prepareDrafts(text) {
+  return DraftTags.parse(text).map((d) => {
+    try {
+      const item = d.kind === 'skill' ? Skills.clean({ ...d.item, id: '' }) : cleanTemplate({ ...d.item, id: '', screen: false });
+      const draftId = require('crypto').randomBytes(9).toString('hex');
+      pendingDrafts.set(draftId, { kind: d.kind, item, at: Date.now() });
+      return { draftId, kind: d.kind, item, pending: true };
+    } catch (err) {
+      return { kind: d.kind, item: d.item, pending: false, ok: false, message: err.message };
+    }
+  });
+}
+function decideDraft(draftId, save) {
+  const d = pendingDrafts.get(String(draftId));
+  pendingDrafts.delete(String(draftId));
+  if (!d || Date.now() - d.at > DRAFT_WAIT_MS) return { ok: false, message: 'This draft has expired. Ask again.' };
+  if (!save) return { ok: false, cancelled: true, message: 'Not saved' };
+  try {
+    if (d.kind === 'skill') skills.save(d.item);
+    else templates.save(d.item);
+    console.log(`[drafts] saved a ${d.kind}`);
+    return { ok: true, message: d.kind === 'skill' ? `Saved to your skills: “${d.item.name}”` : `Saved to your templates: “${d.item.name}”` };
+  } catch (err) {
+    return { ok: false, message: err.message };
+  }
+}
+ipcMain.handle('drafts:decide', (_e, draftId, save) => decideDraft(draftId, Boolean(save)));
 // Every outbound internet connection goes through the network guard (lib/netguard.js).
 // Local stand-ins used by the tests are added to its lists only when they are set.
 const testHost = (u) => { try { return [new URL(u).hostname]; } catch { return []; } };
@@ -478,12 +533,14 @@ const remote = new RemoteServer({
         options: state.plan.options.map(({ id, name, tier, sizeGB, fits, note }) => ({ id, name, tier, sizeGB, fits, note })),
       } : null,
     }),
-    chat: ({ history, thinking, voice, template, reply, signal }) => {
+    chat: ({ history, thinking, voice, template, skill, reply, signal }) => {
       const t = template ? templates.get(template) : null;
       if (t && t.screen) { reply({ type: 'error', message: 'That template needs a screenshot of the computer, so it works only there.' }); return null; }
-      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, reply, signal, local: false });
+      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, skill: skill ? skills.get(skill) : null, reply, signal, local: false });
     },
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
+    skills: () => skills.list().map(({ id, icon, name }) => ({ id, icon, name })),
+    decideDraft: (id, save) => decideDraft(id, save),
     useModel: (id) => {
       if (id !== null && !(state.plan && state.plan.options.some((o) => o.id === id))) return { error: 'That model is not on this drive.' };
       if (['detecting', 'loading', 'starting'].includes(state.phase)) return { error: 'Aeva is still loading a model. Try again in a moment.' };
@@ -1038,21 +1095,21 @@ ipcMain.handle('chat:save', async (_e, history) => {
   return true;
 });
 
-ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice }) => {
+ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
-  runChat({ id, history, thinking, reply, wake: Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null });
+  runChat({ id, history, thinking, reply, wake: Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null });
 });
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
 // sources and finally done or error. signal: the caller went away (phone closed).
-async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null }) {
+async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null }) {
   // A question picked up by the wake word may not have been meant for Aeva. The model is
   // told to answer <ignore/> then; nothing is shown until the start of the answer says which.
   let gate = byWake ? { held: [] } : null;
   const reply = (msg) => {
     if (!gate || msg.type === 'status') { send(msg); return; }
     if (msg.type === 'delta') { gate.held.push(msg); return; }
-    if (msg.type === 'sources' || msg.type === 'heard') { gate.held.push(msg); return; }
+    if (msg.type === 'sources' || msg.type === 'heard' || msg.type === 'skill') { gate.held.push(msg); return; }
     gate.held.forEach(send);
     gate = null;
     send(msg);
@@ -1113,6 +1170,24 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     const canSearch = Boolean(settings.get().webSearch);
     const canAct = local && Boolean(settings.get().computerActions);
+    // A skill: the one the user chose, or one that matches the question (not with a template).
+    const lastUserMsg = [...history].reverse().find((m) => m.role === 'user');
+    // What the user typed or said is the last text part; earlier ones are added by the app
+    // (files, the outcome of the previous answer's commands) and must not pick a skill.
+    const textParts = lastUserMsg ? lastUserMsg.parts.filter((p) => p.type === 'text') : [];
+    const questionText = textParts.length ? textParts[textParts.length - 1].text : '';
+    // Asked to make a template or a skill: how to write it as a draft for the user to approve.
+    const wantsDraft = /\b(templates?|skills?)\b/i.test(questionText);
+    let activeSkill = chosenSkill;
+    let skillHow = chosenSkill ? 'chosen' : '';
+    if (!activeSkill && !template && !wantsDraft && settings.get().skillsAuto !== false && questionText.trim()) {
+      const m = await skills.match(questionText, { embedder });
+      if (m) { activeSkill = m.skill; skillHow = m.how; }
+    }
+    if (activeSkill) {
+      console.log(`[skills] using "${activeSkill.name}" (${skillHow})`);
+      reply({ type: 'skill', skill: { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } });
+    }
     const canCalendar = canAct && gcal.connected;
     const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
@@ -1121,7 +1196,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const lastMsg = history[history.length - 1];
     const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false
       && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
-    const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '', byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : ''].filter(Boolean).join('\n\n');
+    const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '',
+      activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
+      byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
       system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote,
@@ -1158,7 +1235,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           }
           if (content && (canSearch || canAct) && round < MAX_SEARCHES) {
             found = canSearch ? SearchTags.find(text + content) : null;
-            const look = canAct ? DoTags.findLookup(text + content) : null;
+            let look = canAct ? DoTags.findLookup(text + content) : null;
+            if (look && !Skills.allows(activeSkill, look.action.action, { chosen: skillHow === 'chosen' })) look = null; // not in this skill
             if (look && (!found || look.index < found.index)) found = { end: look.end, lookup: look.action };
             if (found) content = (text + content).slice(text.length, found.end); // nothing after the tag
           }
@@ -1229,9 +1307,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       ? (vault.exists() ? await memory.apply(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
       : [];
     // Carry out the computer actions, in order (at most MAX_ACTIONS).
-    const actionResults = canAct ? await carryOutActions(full, controller.signal) : [];
+    const actionResults = canAct ? await carryOutActions(full, controller.signal, skillHow === 'chosen' ? activeSkill : null) : [];
+    // Templates and skills it drafted: shown for the user to save or not.
+    const drafts = prepareDrafts(full);
     reply({
-      type: 'done', tokensPerSecond, memory: memoryResults, sources, actions: actionResults,
+      type: 'done', tokensPerSecond, memory: memoryResults, sources, actions: actionResults, drafts,
+      skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,
     });
@@ -1288,7 +1369,7 @@ async function condenseDocuments(history, { plan, reply, signal }) {
 
 // One result per <do> tag, in order (the chat shows them in the same order). A tag the
 // app can't use as written is restated by the model in a fixed JSON format first.
-async function carryOutActions(full, signal) {
+async function carryOutActions(full, signal, skill = null) {
   const results = [];
   const bad = new Map(DoTags.malformed(full).map((x) => [x.index, x.raw]));
   for (const m of full.matchAll(/<do\b([^>]*?)\/?>(?:\s*<\/do\s*>)?/gi)) {
@@ -1300,6 +1381,7 @@ async function carryOutActions(full, signal) {
     let r;
     if (!a) r = { action: '', label: 'An action', ok: false, message: 'the request was not understood' };
     else if (results.length >= MAX_ACTIONS) r = { action: a.action, label: DoTags.describe(a), ok: false, message: 'too many actions in one answer' };
+    else if (!Skills.allows(skill, a.action)) r = { action: a.action, label: DoTags.describe(a), ok: false, message: `not allowed in the skill “${skill.name}”` };
     else if (DoTags.CONFIRM.includes(a.action)) r = await prepareCalendar(a); // waits for the user
     else if (a.action === 'calendar_list') r = { action: a.action, label: DoTags.describe(a), ok: true, message: 'looked up' };
     else r = await actions.perform(a);
@@ -1329,11 +1411,11 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -1509,14 +1591,16 @@ function startEmbed() {
   return embedStarting;
 }
 embedEngine.on('exit', () => { embedReady = false; });
-memory.setEmbedder({
+// The small embedding model: finds vault notes by meaning, and picks skills.
+const embedder = {
   model: catalog.embed ? catalog.embed.file : '',
   ready: () => embedReady && embedEngine.running,
   embed: (texts) => embedEngine.embed(texts),
   queryPrefix: catalog.embed ? catalog.embed.queryPrefix : '',
   documentPrefix: catalog.embed ? catalog.embed.documentPrefix : '',
   minSimilarity: catalog.embed ? catalog.embed.minSimilarity : 0.6,
-});
+};
+memory.setEmbedder(embedder);
 
 // Speech for one sentence, as WAV bytes. {fallback: true} means "use the computer's voice".
 ipcMain.handle('voice:speak', (_e, req) => speak(req || {}));

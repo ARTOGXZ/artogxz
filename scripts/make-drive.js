@@ -46,6 +46,7 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
   --no-voice         Skip the natural voice (Kokoro, ${catalog.voice.sizeGB} GB); the computer's voice is used
   --no-embed         Skip the note search model (${Math.round(catalog.embed.sizeGB * 1000)} MB); notes are found by keywords only
   --no-stt           Skip speech-to-text (${Math.round(catalog.stt.sizeGB * 1000)} MB); spoken questions aren't shown as text
+  --no-tor           Skip Tor (about 10 MB a platform); searches then can't hide your IP address
   --no-wake          Skip the wake word runtime ("Aeva"; ${Math.round(catalog.wake.sizeGB * 1000)} MB)
   --engine-tag TAG   llama.cpp release to use (default: ${catalog.engine.tag})
   --no-verify        Skip SHA-256 checks of downloads
@@ -54,7 +55,7 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
 }
 
 function parseArgs(argv) {
-  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, verify: true, yes: false, target: null, voice: true, wake: true, embed: true, stt: true };
+  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, verify: true, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, tor: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (!v) usage(`${a} needs a value`); return v; };
@@ -67,6 +68,7 @@ function parseArgs(argv) {
     else if (a === '--no-wake') opts.wake = false;
     else if (a === '--no-embed') opts.embed = false;
     else if (a === '--no-stt') opts.stt = false;
+    else if (a === '--no-tor') opts.tor = false;
     else if (a === '--label') opts.label = val().slice(0, 11);
     else if (a === '--no-label') opts.label = '';
     else if (a === '--yes' || a === '-y') opts.yes = true;
@@ -399,6 +401,32 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
       } else {
         await download(a.url, path.join(dir, `${name}.tar.gz`), { size: a.size, sha256: a.sha256, label: a.name, verify: opts.verify });
       }
+    }
+  }
+  // Tor, to hide the computer's IP address when Aeva searches (lib/tor.js). Only the Tor
+  // program and its libraries are kept (about 9-11 MB a platform), checked against the
+  // pinned SHA-256 whether or not --verify is given.
+  if (opts.tor) {
+    for (const key of opts.platforms) {
+      const t = catalog.tor.files[key];
+      if (!t) continue;
+      const dir = path.join(runtime, key, 'tor');
+      const stamp = path.join(dir, '.source');
+      let had = '';
+      try { had = fs.readFileSync(stamp, 'utf8').trim(); } catch { /* not there */ }
+      if (had === `${t.file} ${t.sha256}`) { console.log(`  Tor ${catalog.tor.version} (${key}): already on the drive`); continue; }
+      const tgz = path.join(tmp, t.file);
+      let lastErr = null;
+      for (const base of catalog.tor.urls) {
+        try { await download(`${base}${t.file}`, tgz, { sha256: t.sha256, label: `Tor ${catalog.tor.version} (${key})`, verify: true }); lastErr = null; break; } catch (e) { lastErr = e; }
+      }
+      if (lastErr) throw lastErr;
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      const files = readTgz(fs.readFileSync(tgz)).filter((f) => /^(\.\/)?tor\/(tor(\.exe)?|lib[^/]+)$/.test(f.name));
+      for (const f of files) fs.writeFileSync(path.join(dir, path.basename(f.name)), f.data, { mode: 0o755 });
+      if (!files.some((f) => /\/tor(\.exe)?$/.test(f.name))) throw new Error(`Tor (${key}): the download has no tor program`);
+      writeText(stamp, `${t.file} ${t.sha256}\n`);
     }
   }
   fs.rmSync(tmp, { recursive: true, force: true });

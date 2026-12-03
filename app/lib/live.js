@@ -130,7 +130,11 @@ function ago(ms) {
 }
 
 class LiveInfo {
-  constructor({ dataDir, fetchFn, getSettings, now = () => Date.now(), timeZone }) {
+  // privateLocation(): true while the IP address is hidden; then the place is never looked up
+  // from it. slow(): true while requests go through Tor (longer timeouts).
+  constructor({ dataDir, fetchFn, getSettings, now = () => Date.now(), timeZone, privateLocation = () => false, slow = () => false }) {
+    this.privateLocation = privateLocation;
+    this.slow = slow;
     this.file = path.join(dataDir, 'live.json');
     this.fetchFn = fetchFn;
     this.getSettings = getSettings;
@@ -145,10 +149,13 @@ class LiveInfo {
     try { writeJson(this.file, this.cache); } catch { /* drive may be read-only */ }
   }
 
+  timeout() { return this.slow() ? 25000 : 8000; }
+
   location() {
     const s = this.getSettings();
     if (s.manualLocation) return { ...named(s.manualLocation), source: 'manual' };
-    if (s.liveInternet && this.cache.autoLocation) return { ...named(this.cache.autoLocation), source: 'auto' };
+    // Found from the IP address: not used while the IP is hidden (set a city instead).
+    if (s.liveInternet && this.cache.autoLocation && !this.privateLocation()) return { ...named(this.cache.autoLocation), source: 'auto' };
     return null;
   }
 
@@ -172,7 +179,7 @@ class LiveInfo {
     const errors = [];
     for (const p of LOCATION_PROVIDERS) {
       try {
-        const loc = p.parse(await fetchJson(this.fetchFn, p.url));
+        const loc = p.parse(await fetchJson(this.fetchFn, p.url, this.timeout()));
         if (loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lon) && (loc.city || loc.region || loc.country)) return loc;
         errors.push(`${new URL(p.url).host}: no location`);
       } catch (e) {
@@ -194,7 +201,9 @@ class LiveInfo {
       return this.snapshot();
     }
     const errors = [];
-    if (!s.manualLocation) {
+    if (!s.manualLocation && this.privateLocation()) {
+      errors.push('location (Hide my IP is on, so it isn\'t found from your IP address: set your city in Settings → Location & weather)');
+    } else if (!s.manualLocation) {
       const auto = this.cache.autoLocation;
       if (force || !auto || this.now() - auto.fetchedAt > AUTO_LOCATION_TTL) {
         try {
@@ -211,7 +220,7 @@ class LiveInfo {
       const current = w && w.unit === unit && Math.abs(w.lat - loc.lat) <= 0.05 && Math.abs(w.lon - loc.lon) <= 0.05;
       if (force || !current || this.now() - w.fetchedAt > WEATHER_TTL) {
         try {
-          const data = await fetchJson(this.fetchFn, weatherUrl(loc, unit));
+          const data = await fetchJson(this.fetchFn, weatherUrl(loc, unit), this.timeout());
           if (data.error) throw new Error(data.reason || 'weather service error');
           if (!data.current || !data.daily) throw new Error('unexpected weather data');
           describeWeather(data, unit); // throws if the shape is wrong
@@ -233,7 +242,7 @@ class LiveInfo {
 
   async search(query) {
     const url = `https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: query, count: '6', language: 'en', format: 'json' })}`;
-    const j = await fetchJson(this.fetchFn, url);
+    const j = await fetchJson(this.fetchFn, url, this.timeout());
     return (j.results || []).map((r) => named({
       city: r.name, region: r.admin1, country: r.country, countryCode: r.country_code, lat: r.latitude, lon: r.longitude, timezone: r.timezone,
     }));

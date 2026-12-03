@@ -161,15 +161,19 @@ async function readLimited(res, maxBytes) {
 
 class WebSearch {
   // ddgUrl / wikiUrl: other addresses for the two services (the tests use local stand-ins).
-  constructor({ fetchFn = (u, o) => fetch(u, o), now = () => Date.now(), ddgUrl = DDG_URL, wikiUrl = WIKI_URL } = {}) {
+  // slow(): true while requests go through Tor, which adds a few seconds each: longer timeouts.
+  constructor({ fetchFn = (u, o) => fetch(u, o), now = () => Date.now(), ddgUrl = DDG_URL, wikiUrl = WIKI_URL, slow = () => false } = {}) {
     this.fetchFn = fetchFn;
+    this.slow = slow;
     this.now = now;
     this.ddgUrl = ddgUrl;
     this.wikiUrl = wikiUrl;
   }
 
+  ms(base) { return this.slow() ? base * 3 : base; }
+
   async searchDuckDuckGo(query, signal) {
-    return withTimeout(signal, 6000, async (sig) => {
+    return withTimeout(signal, this.ms(6000), async (sig) => {
       const res = await this.fetchFn(`${this.ddgUrl}?${new URLSearchParams({ q: query, kl: 'wt-wt' })}`, {
         signal: sig, headers: { Accept: 'text/html', 'Accept-Language': 'en' },
       });
@@ -179,7 +183,7 @@ class WebSearch {
   }
 
   async searchWikipedia(query, signal) {
-    return withTimeout(signal, 5000, async (sig) => {
+    return withTimeout(signal, this.ms(5000), async (sig) => {
       const p = new URLSearchParams({ action: 'query', list: 'search', srsearch: query, format: 'json', srlimit: '5', utf8: '1' });
       const res = await this.fetchFn(`${this.wikiUrl}?${p}`, { signal: sig, headers: { Accept: 'application/json' } });
       if (!res.ok) throw new Error(`Wikipedia: HTTP ${res.status}`);
@@ -210,7 +214,7 @@ class WebSearch {
   }
 
   async readPage(url, query, maxChars, signal) {
-    return withTimeout(signal, 4000, async (sig) => {
+    return withTimeout(signal, this.ms(4000), async (sig) => {
       const res = await this.fetchFn(url, { signal: sig, headers: { Accept: 'text/html,text/plain' }, redirect: 'follow' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const type = String(res.headers.get('content-type') || '');

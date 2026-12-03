@@ -123,9 +123,25 @@ function toast(text, kind = 'info', ms) {
 const notice = (text, kind) => toast(text, kind || (/could not|couldn't|can't|cannot|failed|wrong|error|isn't available/i.test(text) ? 'error' : 'info'));
 
 // ---------- app state ----------
+// Hide my IP address (main.js, lib/tor.js): the switch and what Tor is doing.
+function renderTorSetting() {
+  const t = app.tor || {};
+  $('#set-hideip').checked = settings.hideIp !== false;
+  let status;
+  if (settings.hideIp === false) status = 'Off: searches, the pages Aeva reads and the weather service see this computer\'s IP address.';
+  else if (!t.available) status = 'Tor is not on this drive, so searches and weather are refused while this is on. Run the drive setup again to add it.';
+  else if (t.ready) status = 'Connected through Tor.';
+  else if (t.state === 'starting') status = `Connecting to Tor… ${t.progress || 0}%. Searches wait until it is connected.`;
+  else if (t.state === 'error') status = `Tor isn't working: ${t.error} Searches and weather are refused until it is.`;
+  else status = 'Tor starts when web search or weather is on.';
+  $('#tor-note').textContent = `${status} With it on, searches, the pages Aeva reads and the weather go through Tor, so those sites don't see your IP address; it adds a few seconds, and some sites refuse Tor. Your location isn't found from the IP address then: set your city in Location & weather. Mail and Calendar don't use Tor.`;
+}
+
 function applyState(s) {
   const before = app;
   app = s;
+  if (JSON.stringify(before.tor || null) !== JSON.stringify(s.tor || null) && !$('#sheet-settings').hidden
+    && navStack[navStack.length - 1] === 'answers') renderTorSetting();
   if (typeof briefState === 'function') briefState();
   // Tailscale from the drive changed (signing in, ready): redraw its settings if open.
   if (JSON.stringify(before.tailnet || null) !== JSON.stringify(s.tailnet || null) && !$('#sheet-settings').hidden
@@ -1071,6 +1087,7 @@ function renderPage(name) {
     $('#set-thinking').disabled = !f.thinking;
     $('#thinking-note').textContent = f.thinking ? 'Better answers to hard questions, but slower.' : 'Available in Full mode, on a more capable computer.';
     $('#set-websearch').checked = settings.webSearch !== false;
+    renderTorSetting();
     $('#set-actions').checked = settings.computerActions !== false;
     if (document.activeElement !== $('#set-prefs')) $('#set-prefs').value = settings.preferences || '';
   }
@@ -1719,6 +1736,7 @@ $('#btn-voice-test').onclick = async () => {
 $('#set-thinking').onchange = (e) => saveSetting({ thinking: e.target.checked });
 $('#set-remote').onchange = async (e) => { await saveSetting({ remoteAccess: e.target.checked }); setTimeout(renderRemoteSetting, 400); };
 $('#set-websearch').onchange = (e) => saveSetting({ webSearch: e.target.checked });
+$('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
 $('#set-prefs').onchange = (e) => saveSetting({ preferences: e.target.value });
 $('#btn-prefs-reset').onclick = async () => {

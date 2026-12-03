@@ -9,6 +9,7 @@ const {
   Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage, clipboard,
 } = require('electron');
 const { buildPaths } = require('./lib/paths');
+const { Tor } = require('./lib/tor');
 const { detect, run } = require('./lib/hardware');
 const { ThermalGuard, LEVELS } = require('./lib/thermal');
 const { loadCatalog, installedModels, plan: makePlan, modelFiles } = require('./lib/catalog');
@@ -93,6 +94,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   orb: null,
   motion: 'auto',       // animations: 'auto' (by device) | 'full' | 'reduced' | 'off'
   liveInternet: true,   // weather and approximate location over the internet
+  hideIp: true,         // send searches, the pages read and weather through Tor (lib/tor.js)
   manualLocation: null, // a city the user picked, instead of automatic
   tempUnit: 'auto',     // 'auto' | 'C' | 'F'
   memoryEnabled: true,  // the assistant may keep memories and notes in the vault
@@ -239,15 +241,58 @@ const guard = new NetGuard({
 });
 const transport = electronTransport(net);
 
+// Hide my IP address (Settings → Answers): searches, the pages Aeva reads and the weather go
+// through Tor from the drive (lib/tor.js), in their own Electron session with a socks5 proxy.
+// Chromium hands host names to the proxy, so Tor resolves them: no DNS lookup from here.
+// While Tor isn't ready those requests are refused, never sent directly.
+const tor = new Tor({ dir: process.env.PORTABLE_AI_TOR_DIR || path.join(paths.system, 'runtime', paths.platformKey, 'tor'), log: (m) => console.log(m) });
+let torSession = null;
+let torTransport = null;
+let torProxyPort = null;
+const hidingIp = () => settings.get().hideIp !== false;
+const torWanted = () => hidingIp() && (settings.get().webSearch !== false || Boolean(settings.get().liveInternet));
+function applyTor() {
+  if (torWanted()) tor.start();
+  else tor.stop();
+}
+tor.on('status', async (st) => {
+  if (st.state === 'ready' && st.port && st.port !== torProxyPort && torSession) {
+    // '<-loopback>': not even local addresses skip the proxy.
+    await torSession.setProxy({ proxyRules: `socks5://127.0.0.1:${st.port}`, proxyBypassRules: '<-loopback>' });
+    await torSession.closeAllConnections().catch(() => {});
+    torProxyPort = st.port;
+  }
+  if (st.state !== 'ready') torProxyPort = null;
+  publish({ tor: torState() });
+});
+function torState() {
+  return { on: hidingIp(), available: tor.available, ...tor.status, ready: tor.ready && torProxyPort === tor.status.port };
+}
+// The transport for searches and weather: through Tor when hiding the IP, refused if Tor isn't ready.
+function privateTransport(url, opts) {
+  if (!hidingIp()) return transport(url, opts);
+  if (!tor.available) return Promise.reject(new Error('Hide my IP is on, but Tor is not on this drive. Run the drive setup again, or turn off Hide my IP address in Settings → Answers'));
+  if (!(tor.ready && torTransport && torProxyPort === tor.status.port)) {
+    return Promise.reject(new Error(tor.status.state === 'error'
+      ? `Hide my IP is on, but Tor isn't working: ${tor.status.error}`
+      : `Hide my IP is on and Tor is still connecting (${tor.status.progress || 0}%). Nothing was sent; try again in a moment`));
+  }
+  return torTransport(url, opts);
+}
+
 const live = new LiveInfo({
   dataDir: paths.data,
-  // Electron's network stack follows the computer's proxy settings.
-  fetchFn: guard.fetcher('live', transport),
+  fetchFn: guard.fetcher('live', privateTransport),
   getSettings: () => settings.get(),
+  // With the IP hidden, the place isn't found from the IP address (that would need it, and
+  // through Tor it would be the exit's place): a city set by hand is used.
+  privateLocation: hidingIp,
+  slow: hidingIp, // Tor adds a few seconds to each request
 });
 
 const web = new WebSearch({
-  fetchFn: guard.fetcher('search', transport),
+  fetchFn: guard.fetcher('search', privateTransport),
+  slow: hidingIp,
   // For tests only: local stand-ins for DuckDuckGo and Wikipedia.
   ...(process.env.PORTABLE_AI_SEARCH_DDG ? { ddgUrl: process.env.PORTABLE_AI_SEARCH_DDG } : {}),
   ...(process.env.PORTABLE_AI_SEARCH_WIKI ? { wikiUrl: process.env.PORTABLE_AI_SEARCH_WIKI } : {}),
@@ -1428,11 +1473,11 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -1448,7 +1493,8 @@ ipcMain.handle('settings:set', (_e, patch) => {
     for (const c of active.values()) c.abort();
     boot();
   }
-  if ('liveInternet' in clean || 'tempUnit' in clean) {
+  if ('hideIp' in clean || 'webSearch' in clean || 'liveInternet' in clean) applyTor();
+  if ('liveInternet' in clean || 'tempUnit' in clean || 'hideIp' in clean) {
     publish({ live: live.snapshot() });
     live.refresh({ force: true }).then((s) => publish({ live: s })).catch(() => {});
   }
@@ -1779,6 +1825,9 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media'));
     blockRenderers(session.defaultSession, guard); // windows may not reach the internet themselves
+    torSession = session.fromPartition('aeva-tor'); // in memory only: no cookies or cache on disk
+    torTransport = electronTransport(net, { session: torSession });
+    applyTor();
     createWindow();
     tray = new Tray(trayIcon());
     tray.on('click', togglePanel);
@@ -1819,6 +1868,6 @@ if (!app.requestSingleInstanceLock()) {
     }, 5000).unref();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
-  app.on('before-quit', () => { tailnet.stop(); vault.lock(); engine.stop(); voiceEngine.stop(); embedEngine.stop(); remote.stop(); wake.stop(); stt.stop(); actions.stopAll(); });
+  app.on('before-quit', () => { tor.stop(); tailnet.stop(); vault.lock(); engine.stop(); voiceEngine.stop(); embedEngine.stop(); remote.stop(); wake.stop(); stt.stop(); actions.stopAll(); });
   app.on('window-all-closed', () => app.quit());
 }

@@ -298,6 +298,18 @@ Promotions, Social and Forums are left out by Gmail's own search and are never d
 - Existing protections: the windows run sandboxed with a strict content policy (`script-src 'self'`); the vault is AES-256-GCM; computer actions are a fixed list run without a shell; the phone server only answers paired devices.
 - **Not covered:** the guard checks host names, not the addresses they resolve to, so a public name pointing into a home network isn't caught. Hidden-text removal is best effort (deeply nested or CSS-class-based hiding can get through; such text is still marked as untrusted). The sender checks rely on Gmail's own results.
 
+### Hide my IP address (Settings → Answers)
+
+On by default. Web searches, the pages Aeva opens to read, and the weather go through **Tor**, carried on the drive, so DuckDuckGo, Wikipedia, those pages and the weather service see a Tor exit's address instead of yours.
+
+- **Tor from the drive:** Tor 16.0.3 (the Tor Project's "expert bundle"), only the `tor` program and its libraries, about 9-11 MB per computer type, in `Aeva System/runtime/<platform>/tor/`. The setup downloads it from dist.torproject.org (or archive.torproject.org) and checks it against the SHA-256 pinned in `app/catalog.json`. `--no-tor` leaves it out.
+- **How:** Aeva starts Tor as a client only, with its SOCKS port on 127.0.0.1, and sends those requests through it in a separate in-memory Electron session. Website names are looked up by Tor too, so a DNS lookup doesn't give the IP away. Tor's working folder is a new temporary folder each time, removed when it stops; on a Mac or Linux it runs from a copy in the temporary folder. It stops when Aeva quits, or when this, or both web search and weather, are turned off.
+- **Fails closed:** while Tor is starting, isn't working, or isn't on the drive, those requests are **refused, never sent directly**. The model is told the search couldn't be done, and Settings shows why ("Connecting… 40%", the error, or "not on this drive").
+- **Location:** finding your place from the IP address would need the IP (and through Tor would give the exit's place), so with this on it isn't done: set your city in Settings → Location & weather. A place found before is not used.
+- **Costs:** the first connection takes from a few seconds to a minute; each search takes a few seconds longer (timeouts are 3 times longer); some sites block Tor, so a page or DuckDuckGo may fail more often (Wikipedia is the fallback).
+- **Not covered:** Mail and Calendar (Google may lock an account that signs in from Tor), the drive setup's downloads, phone access through Tailscale, and the model itself (it runs on the computer, offline).
+- **Tested** with the real app and a stand-in for Tor (a logging SOCKS5 proxy): searches and weather went through it, names were resolved by it, nothing was sent without it, and turning it off went direct again. **The real Tor program has not been run** (the test machine can't run downloaded programs or reach Tor); the downloads were checked against the Tor Project's published checksums.
+
 ### Your preferences
 
 Settings → Answers → **Your preferences** is a text box the AI follows in every answer, whether the vault is locked or not. It starts as:

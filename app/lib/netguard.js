@@ -119,9 +119,10 @@ function nodeTransport(url, opts) {
 
 // One request through Electron's network stack, which follows the computer's proxy
 // settings. Cookies are not used. The whole body is read (up to maxBytes).
-function electronTransport(net, { maxBytes = 8 * 1024 * 1024 } = {}) {
+// session: another Electron session (the Tor one in main.js) instead of the default.
+function electronTransport(net, { maxBytes = 8 * 1024 * 1024, session = null } = {}) {
   return (url, opts = {}) => new Promise((resolve, reject) => {
-    const req = net.request({ url, method: opts.method || 'GET', redirect: 'manual', useSessionCookies: false, credentials: 'omit' });
+    const req = net.request({ url, method: opts.method || 'GET', redirect: 'manual', useSessionCookies: false, credentials: 'omit', ...(session ? { session } : {}) });
     for (const [k, v] of Object.entries(opts.headers || {})) req.setHeader(k, v);
     const signal = opts.signal;
     const onAbort = () => { req.abort(); reject(new Error('Aborted.')); };

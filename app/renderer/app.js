@@ -89,12 +89,13 @@ document.addEventListener('click', (e) => {
 });
 
 // The model's answer with its tags turned into clickable markers.
-function answerHtml(text, screen, sources, streaming = false, actions = null) {
+// tor: the answer searched through Tor (shown in purple).
+function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false) {
   const acted = PaiDoTags.display(PaiDraftTags.display(text, { streaming }), { streaming, results: actions });
-  const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming }), sources);
+  const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming, tor }), sources);
   const shown = PaiMemTags.display(searched).text;
   const r = PaiPoints.extract(shown, { imageSize: screen && screen.imageSize, linkable: Boolean(screen) });
-  return { html: renderMarkdown(r.text), points: r.points };
+  return { html: PaiSearchTags.markTor(renderMarkdown(r.text)), points: r.points };
 }
 
 function showPointsOnScreen(screen, points) {
@@ -382,7 +383,7 @@ function renderMessage(m, animate = false) {
   } else {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
-    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions);
+    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor);
     b.innerHTML = r.html;
     if (r.points.length && m.screen) pointsByLink.set(wrap, { points: r.points, screen: m.screen });
     if (m.memory) memoryByLink.set(wrap, m.memory);
@@ -432,6 +433,32 @@ function addMeta(wrap, m) {
   wrap.append(meta);
   if (typeof calendarCards === 'function') calendarCards(wrap, m); // calendar changes to confirm (mail-ui.js)
   if (typeof draftCards === 'function') draftCards(wrap, m); // templates and skills to save (skills-ui.js)
+  searchCard(wrap, m);
+}
+
+// A search that didn't work through Tor: offer this one question again without Tor. The
+// user decides; DuckDuckGo then sees the IP address for that search only.
+function searchCard(wrap, m) {
+  if (!m.searchFailed || m.searchRetried) return;
+  const i = history.indexOf(m);
+  const q = i > 0 ? history[i - 1] : null;
+  const question = q && q.role === 'user' && q.display ? q.display.text : '';
+  if (!question) return;
+  const card = el('div', 'confirm-card');
+  card.append(el('div', 'confirm-title', '🔎 The search didn\'t work through Tor'),
+    el('div', 'confirm-text', `${m.searchFailed.reason}. You can ask again with the search sent directly, just this once: DuckDuckGo or Wikipedia then see this computer's IP address for that search.`));
+  const row = el('div', 'confirm-actions');
+  const go = el('button', 'btn', 'Search once without Tor');
+  go.onclick = () => {
+    if (current) return;
+    m.searchRetried = true;
+    card.remove();
+    directSearchOnce = true;
+    if (!send(null, '🌐 searched without Tor', false, false, question)) directSearchOnce = false;
+  };
+  row.append(go);
+  card.append(row);
+  wrap.append(card);
 }
 
 // "Using skill: …" above an answer (lib/skills.js picks it, or the user did with "/").
@@ -616,6 +643,9 @@ function updateSend() {
 
 // spoken: a voice question already written down; it is sent as the question's text and
 // the message box is left alone.
+// Set by "Search once without Tor": the next question's searches skip Tor (main.js webDirect).
+let directSearchOnce = false;
+
 function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken = null) {
   if (current || app.phase !== 'ready') return null;
   if (pending.some((p) => p.busy)) return null;
@@ -668,14 +698,16 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   document.body.classList.add('busy');
   updateSend();
   const isSkill = Boolean(tpl && tpl.kind === 'skill');
-  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null);
+  const direct = directSearchOnce;
+  directSearchOnce = false;
+  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct);
   return { msg: userMsg, el: userEl };
 }
 
 function paint() {
   if (!current) return;
   current.frame = 0;
-  if (current.text) current.bubble.innerHTML = answerHtml(current.text, current.screen, current.sources, true, current.actions).html;
+  if (current.text) current.bubble.innerHTML = answerHtml(current.text, current.screen, current.sources, true, current.actions, current.viaTor).html;
   if (current.reasoning) { current.thinkEl.hidden = false; current.thinkEl.textContent = current.reasoning; }
   scrollDown(false);
 }
@@ -699,6 +731,7 @@ pai.onChat((ev) => {
     if (!c.frame) c.frame = requestAnimationFrame(paint);
     return;
   }
+  if (ev.type === 'privacy') { c.viaTor = Boolean(ev.viaTor); return; }
   if (ev.type === 'skill') {
     c.skill = ev.skill;
     if (ev.skill && !c.wrap.querySelector('.skill-note')) c.wrap.insertBefore(skillNote(ev.skill), c.wrap.firstChild);
@@ -756,13 +789,13 @@ pai.onChat((ev) => {
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
       tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
-      actions: ev.actions || [], drafts: ev.drafts || [], skill: ev.skill || c.skill || null,
+      actions: ev.actions || [], drafts: ev.drafts || [], skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
     memoryByLink.set(c.wrap, msg.memory);
     history.push(msg);
-    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions);
+    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions, msg.viaTor);
     c.bubble.innerHTML = r.html;
     addMeta(c.wrap, msg);
     pai.saveChat(history);

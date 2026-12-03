@@ -25,6 +25,7 @@ let speakOn = store.get('aeva-speak', true);
 let thinkOn = store.get('aeva-think', false);
 let templates = [];       // [{id, icon, name, kind?}] from the computer; skills have kind: 'skill'
 let tpl = null;           // the template chosen for the next question
+let directOnce = false;   // "Search once without Tor": the next question's searches skip Tor
 
 // ---------- network ----------
 async function api(path, opts = {}) {
@@ -117,8 +118,8 @@ function renderHeader(reachable) {
 // ---------- messages ----------
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text || ''), { ADD_ATTR: ['target'] });
 
-function answerHtml(text, sources, streaming = false) {
-  let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(text, { streaming }), { streaming }), sources);
+function answerHtml(text, sources, streaming = false, tor = false) {
+  let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(text, { streaming }), { streaming, tor }), sources);
   t = PaiMemTags.display(t, { linkable: true }).text;
   t = PaiPoints.extract(t, { linkable: false }).text;
   // Web searches and memories are notes about what Aeva did, not part of the answer:
@@ -128,7 +129,8 @@ function answerHtml(text, sources, streaming = false) {
   for (const p of box.querySelectorAll('p')) {
     const only = p.children.length === 1 && p.firstElementChild.tagName === 'EM' && p.textContent.trim() === p.firstElementChild.textContent.trim();
     if (only && p.textContent.trim().startsWith('🔎')) {
-      p.className = 'tool-note';
+      // Through Tor (Hide my IP): purple, pulsing while it runs.
+      p.className = / through Tor/.test(p.textContent) ? `tool-note tor${/^🔎\s*Searching/.test(p.textContent.trim()) ? ' live' : ''}` : 'tool-note';
       p.textContent = p.textContent.trim().replace(/^🔎\s*/, '');
     }
   }
@@ -171,9 +173,10 @@ function renderMessage(m) {
   } else {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
-    b.innerHTML = answerHtml(m.parts[0].text, m.sources);
+    b.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor);
     wrap.append(b);
     for (const d of m.drafts || []) wrap.append(draftCard(d));
+    if (m.searchFailed && !m.searchRetried) wrap.append(searchCard(m));
     if (m.sources && m.sources.length) wrap.append(sourcesRow(m.sources));
     const meta = el('div', 'meta');
     const read = el('button', 'meta-btn');
@@ -220,6 +223,31 @@ function draftCard(d) {
   yes.onclick = () => decide(true);
   no.onclick = () => decide(false);
   row.append(yes, no);
+  card.append(row);
+  return card;
+}
+
+// A search that didn't work through Tor: ask the same question again, searching directly once.
+function searchCard(m) {
+  const card = el('div', 'draft-card');
+  card.append(el('div', 'draft-title', '🔎 The search didn\'t work through Tor'),
+    el('div', 'draft-sub', `${m.searchFailed.reason}. Ask again with the search sent directly, just this once? The search site then sees your computer's IP address for that search.`));
+  const row = el('div', 'draft-actions');
+  const go = el('button', 'draft-yes', 'Search once without Tor');
+  go.onclick = () => {
+    if (current) return;
+    const i = history.indexOf(m);
+    const q = i > 0 ? history[i - 1] : null;
+    const text = q ? q.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n').trim() : '';
+    if (!text) return;
+    m.searchRetried = true;
+    card.remove();
+    saveHistory();
+    input.value = text;
+    directOnce = true;
+    send().then((sent) => { if (!sent) directOnce = false; });
+  };
+  row.append(go);
   card.append(row);
   return card;
 }
@@ -297,6 +325,8 @@ input.addEventListener('keydown', (e) => {
 
 $('#btn-send').onclick = () => (current ? stop() : send());
 
+function takeDirect() { const d = directOnce; directOnce = false; return d; }
+
 // byVoice: the question was spoken. Its answer is read aloud (even with "Read answers
 // aloud" off) and kept short when the computer's "Short spoken answers" is on.
 async function send({ byVoice = false } = {}) {
@@ -348,6 +378,7 @@ async function send({ byVoice = false } = {}) {
         voice: byVoice,
         template: usedTpl && usedTpl.kind !== 'skill' ? usedTpl.id : null,
         skill: usedTpl && usedTpl.kind === 'skill' ? usedTpl.id : null,
+        direct: takeDirect(),
       }),
       signal: controller.signal,
     });
@@ -394,13 +425,15 @@ function onEvent(ev) {
   } else if (ev.type === 'delta' && ev.content) {
     c.text += ev.content;
     if (c.speak) { speaker.feed(c.text); talkState('speaking'); }
+  } else if (ev.type === 'privacy') {
+    c.viaTor = Boolean(ev.viaTor);
   } else if (ev.type === 'skill' && ev.skill) {
     c.skill = ev.skill;
     if (!c.wrap.querySelector('.skill-note')) c.wrap.insertBefore(skillNote(ev.skill), c.wrap.firstChild);
     if (!paintFrame) {
       paintFrame = requestAnimationFrame(() => {
         paintFrame = 0;
-        if (current) { current.bubble.innerHTML = answerHtml(current.text, current.sources, true); scrollDown(false); }
+        if (current) { current.bubble.innerHTML = answerHtml(current.text, current.sources, true, current.viaTor); scrollDown(false); }
       });
     }
   }
@@ -428,7 +461,7 @@ function finish(ev) {
   } else {
     const text = c.text.trim() || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && r.error !== 'not found');
-    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [] };
+    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor) };
     if (ev.stopped) msg.note = 'Stopped';
     else if (failed.length) msg.note = failed[0].error === 'locked' ? 'Not saved: the vault is locked on the computer' : 'Not saved to the vault';
     history.push(msg);

@@ -400,6 +400,7 @@ class RemoteServer {
           voice: Boolean(body.voice),
           template: body.template ? String(body.template).slice(0, 64) : null,
           skill: body.skill ? String(body.skill).slice(0, 64) : null,
+          direct: body.direct === true, // search without Tor for this one question (the user chose to)
           reply,
           signal: controller.signal,
           device: device.name,

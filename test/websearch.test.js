@@ -158,3 +158,14 @@ test('system prompt explains search only when it is on', () => {
   assert.doesNotMatch(systemPrompt({ ...args, canSearch: true }), /cannot browse/);
   assert.match(systemPrompt(args), /You cannot browse the internet/);
 });
+
+test('search lines: "through Tor" when the IP is hidden, and marked for the purple style', () => {
+  const S = require('../app/renderer/searchtags');
+  const t = 'Let me check. <search>latest news</search>';
+  assert.match(S.display(t, { tor: true }), /\*🔎 Searched the web through Tor for “latest news”\*/);
+  assert.match(S.display(t, { streaming: true, tor: true }), /Searching the web through Tor for “latest news”…/);
+  assert.doesNotMatch(S.display(t), /Tor/);
+  assert.strictEqual(S.markTor('<p><em>🔎 Searched the web through Tor for “x”</em></p>'), '<p><em class="tor-search">🔎 Searched the web through Tor for “x”</em></p>');
+  assert.match(S.markTor('<em>🔎 Searching the web through Tor…</em>'), /class="tor-search live"/);
+  assert.strictEqual(S.markTor('<em>🔎 Searched the web for “x”</em>'), '<em>🔎 Searched the web for “x”</em>');
+});

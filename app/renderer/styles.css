@@ -23,6 +23,7 @@
   --orange: #ff9f0a;
   --yellow: #ffd60a;
   --indigo: #5e5ce6;
+  --purple: #bf5af2;
   --teal: #64d2ff;
   --pink: #ff375f;
   --gray: #8e8e93;
@@ -61,6 +62,7 @@
     --orange: #ff9500;
     --yellow: #ffcc00;
     --indigo: #5856d6;
+    --purple: #af52de;
     --teal: #32ade6;
     --pink: #ff2d55;
     --bubble-me: #007aff;
@@ -590,3 +592,9 @@ body.mic-standby #orb::after { content: ''; position: absolute; right: 2px; top:
 .st-row .sub { white-space: normal; overflow-wrap: anywhere; }
 .st-mark { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; margin-top: 1px; }
 .st-mark.good { background: var(--green); } .st-mark.warn { background: var(--orange); } .st-mark.bad { background: var(--red); } .st-mark.skip { background: var(--fill-2); color: var(--text-2); }
+
+/* A web search that went through Tor (Hide my IP): purple, pulsing while it runs */
+.bubble em.tor-search { display: inline-block; font-style: normal; font-size: 12px; font-weight: 600; color: var(--purple); background: color-mix(in srgb, var(--purple) 15%, transparent); border: 0.5px solid color-mix(in srgb, var(--purple) 40%, transparent); border-radius: 999px; padding: 2px 10px; }
+.bubble em.tor-search.live { animation: tor-pulse 1.4s ease-in-out infinite; }
+@keyframes tor-pulse { 50% { background: color-mix(in srgb, var(--purple) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .bubble em.tor-search.live { animation: none; } }

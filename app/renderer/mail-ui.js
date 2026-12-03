@@ -338,7 +338,7 @@ function calendarCards(wrap, msg) {
       r.message = res.message;
       card.replaceChildren(el('div', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message}`));
       const bubble = wrap.querySelector('.bubble');
-      if (bubble && typeof window.answerHtml === 'function') bubble.innerHTML = window.answerHtml(msg.display ? msg.display.text : '', msg.screen, msg.sources, false, msg.actions).html;
+      if (bubble && typeof window.answerHtml === 'function') bubble.innerHTML = window.answerHtml(msg.display ? msg.display.text : '', msg.screen, msg.sources, false, msg.actions, msg.viaTor).html;
       try { pai.saveChat(history); } catch { /* not saved */ }
     };
     yes.onclick = () => decide(true);

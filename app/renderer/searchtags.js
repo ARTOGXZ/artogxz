@@ -26,18 +26,22 @@
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // streaming: the answer is still coming in, so a tag at the very end is in progress.
-  function display(text, { streaming = false } = {}) {
+  // tor: the answer's searches go through Tor (Hide my IP); the line says so, and the chat
+  // colours it (TOR_NOTE finds it in the rendered answer).
+  function display(text, { streaming = false, tor = false } = {}) {
     const s = String(text || '');
+    const via = tor ? ' through Tor' : '';
     let out = s.replace(TAG, (m, q, offset) => {
       const query = clean(q);
       if (!query) return '';
       const last = !s.slice(offset + m.length).trim();
-      const label = streaming && last ? `🔎 Searching the web for “${esc(query)}”…` : `🔎 Searched the web for “${esc(query)}”`;
+      const label = streaming && last ? `🔎 Searching the web${via} for “${esc(query)}”…` : `🔎 Searched the web${via} for “${esc(query)}”`;
       return `\n\n*${label}*\n\n`;
     });
-    if (streaming) out = out.replace(OPEN_END, '\n\n*🔎 Searching the web…*').replace(PARTIAL_END, '');
+    if (streaming) out = out.replace(OPEN_END, `\n\n*🔎 Searching the web${via}…*`).replace(PARTIAL_END, '');
     return out;
   }
+  const TOR_NOTE = /<em>🔎 Search(ing|ed) the web through Tor/g;
 
   function strip(text) {
     return String(text || '').replace(TAG, ' ').replace(OPEN_END, '').replace(PARTIAL_END, '');
@@ -50,7 +54,10 @@
     return String(text).replace(/\[(\d{1,2})\](?!\()/g, (m, n) => (byN.has(Number(n)) ? `[[${n}]](${byN.get(Number(n))})` : m));
   }
 
-  const api = { find, all, display, strip, linkCitations };
+  // Rendered (and already sanitized) answer HTML: the Tor search lines get the "tor" class.
+  const markTor = (html) => String(html).replace(TOR_NOTE, (_m, how) => `<em class="tor-search${how === 'ing' ? ' live' : ''}">🔎 Search${how} the web through Tor`);
+
+  const api = { find, all, display, strip, linkCitations, markTor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiSearchTags = api;
 })(typeof self !== 'undefined' ? self : this);

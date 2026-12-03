@@ -296,6 +296,13 @@ const live = new LiveInfo({
   slow: hidingIp, // Tor adds a few seconds to each request
 });
 
+// The same search without Tor: only for a question the user chose to search directly once,
+// after a search through Tor didn't work.
+const webDirect = new WebSearch({
+  fetchFn: guard.fetcher('search', transport),
+  ...(process.env.PORTABLE_AI_SEARCH_DDG ? { ddgUrl: process.env.PORTABLE_AI_SEARCH_DDG } : {}),
+  ...(process.env.PORTABLE_AI_SEARCH_WIKI ? { wikiUrl: process.env.PORTABLE_AI_SEARCH_WIKI } : {}),
+});
 const web = new WebSearch({
   fetchFn: guard.fetcher('search', privateTransport),
   slow: hidingIp,
@@ -588,10 +595,10 @@ const remote = new RemoteServer({
         options: state.plan.options.map(({ id, name, tier, sizeGB, fits, note }) => ({ id, name, tier, sizeGB, fits, note })),
       } : null,
     }),
-    chat: ({ history, thinking, voice, template, skill, reply, signal }) => {
+    chat: ({ history, thinking, voice, template, skill, direct, reply, signal }) => {
       const t = template ? templates.get(template) : null;
       if (t && t.screen) { reply({ type: 'error', message: 'That template needs a screenshot of the computer, so it works only there.' }); return null; }
-      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, skill: skill ? skills.get(skill) : null, reply, signal, local: false });
+      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false });
     },
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
     skills: () => skills.list().map(({ id, icon, name }) => ({ id, icon, name })),
@@ -1190,21 +1197,21 @@ ipcMain.handle('chat:save', async (_e, history) => {
   return true;
 });
 
-ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill }) => {
+ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
-  runChat({ id, history, thinking, reply, wake: Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null });
+  runChat({ id, history, thinking, reply, wake: Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct) });
 });
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
 // sources and finally done or error. signal: the caller went away (phone closed).
-async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null }) {
+async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false }) {
   // A question picked up by the wake word may not have been meant for Aeva. The model is
   // told to answer <ignore/> then; nothing is shown until the start of the answer says which.
   let gate = byWake ? { held: [] } : null;
   const reply = (msg) => {
     if (!gate || msg.type === 'status') { send(msg); return; }
     if (msg.type === 'delta') { gate.held.push(msg); return; }
-    if (msg.type === 'sources' || msg.type === 'heard' || msg.type === 'skill') { gate.held.push(msg); return; }
+    if (msg.type === 'sources' || msg.type === 'heard' || msg.type === 'skill' || msg.type === 'privacy') { gate.held.push(msg); return; }
     gate.held.forEach(send);
     gate = null;
     send(msg);
@@ -1336,6 +1343,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     });
     doneSteps = runner.results;
     let searches = 0;
+    let searchFailed = false; // a search found nothing through Tor: the user can search once without it
+    // Searches in this answer go through Tor: the chat shows them in purple.
+    const viaTor = canSearch && hidingIp() && !direct;
+    if (viaTor) reply({ type: 'privacy', viaTor: true });
+    if (direct) console.log('[search] this answer searches without Tor (the user chose to)');
     for (let round = 0; ; round++) {
       const extra = searchTurns.reduce((n, m) => n + Math.ceil(m.content.length / 3.5) + 8, 0);
       const messages = [...build(extra), ...searchTurns];
@@ -1408,12 +1420,13 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       }
       let result;
       try {
-        result = await web.lookup(found.query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
+        result = await (direct ? webDirect : web).lookup(found.query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
       } catch (err) {
         if (controller.signal.aborted) throw err;
         result = { sources: [], error: err.message, note: `[Web search for "${found.query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
       }
       console.log(`[search] "${found.query}": ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
+      if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
       sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
       reply({ type: 'sources', sources });
       searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: result.note });
@@ -1442,7 +1455,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Templates and skills it drafted: shown for the user to save or not.
     const drafts = prepareDrafts(full);
     reply({
-      type: 'done', tokensPerSecond, memory: memoryResults, sources, actions: actionResults, drafts,
+      type: 'done', tokensPerSecond, memory: memoryResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,

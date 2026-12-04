@@ -181,6 +181,39 @@ test('weather card: the rest of today by the hour, with sunset in place, and daw
   assert.deepStrictEqual(describeWeather(METEO, 'C').card.hours, []);
 });
 
+test('city search: a former name also finds the city by its official name, first', async () => {
+  const town = { name: 'Bangalore Town', latitude: 24.8717, longitude: 67.0839, country_code: 'PK', country: 'Pakistan', admin1: 'Sindh' };
+  const city = { name: 'Bengaluru', latitude: 12.97194, longitude: 77.59369, country_code: 'IN', country: 'India', admin1: 'Karnataka', timezone: 'Asia/Kolkata' };
+  const { live, net } = makeLive({
+    'geocoding-api.open-meteo.com': (url) => ({ results: new URL(url).searchParams.get('name') === 'Bengaluru' ? [city] : [town] }),
+  });
+  const r = await live.search('  Bangalore ');
+  assert.deepStrictEqual(r.map((p) => p.name), ['Bengaluru, Karnataka, India', 'Bangalore Town, Sindh, Pakistan']);
+  assert.strictEqual(net.calls.length, 2);
+  // Other names: one search, as before.
+  await live.search('Chennai');
+  assert.strictEqual(net.calls.length, 3);
+});
+
+test('a forced update while another is running runs after it, with the new city', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const asked = [];
+  const { live, s } = makeLive({
+    'api.open-meteo.com': async (url) => { asked.push(new URL(url).searchParams.get('latitude')); if (asked.length === 1) await gate; return METEO; },
+  }, { manualLocation: { city: 'Chennai', country: 'India', countryCode: 'IN', lat: 13.08, lon: 80.28 } });
+  const first = live.refresh();
+  await new Promise((r) => setImmediate(r));
+  s.manualLocation = { city: 'Bengaluru', country: 'India', countryCode: 'IN', lat: 12.97, lon: 77.59 };
+  const second = live.refresh({ force: true });
+  release();
+  await first;
+  const snap = await second;
+  assert.deepStrictEqual(asked, ['13.08', '12.97']);
+  assert.strictEqual(snap.location.short, 'Bengaluru');
+  assert.ok(snap.weather);
+});
+
 test('weather helpers', () => {
   const d = describeWeather(METEO, 'C');
   assert.strictEqual(d.days.length, 3);

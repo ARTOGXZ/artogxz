@@ -63,6 +63,17 @@ async function fetchJson(fetchFn, url, timeoutMs = 8000) {
   }
 }
 
+// Well-known former or English names the city search doesn't find (checked against the
+// Open-Meteo geocoding service on 2026-12-04: "bangalore" found only Bangalore Town, Pakistan).
+const CITY_ALIASES = {
+  bangalore: 'Bengaluru', bombay: 'Mumbai', madras: 'Chennai', calcutta: 'Kolkata', poona: 'Pune', mysore: 'Mysuru',
+  gurgaon: 'Gurugram', trivandrum: 'Thiruvananthapuram', cochin: 'Kochi', baroda: 'Vadodara', benares: 'Varanasi',
+  banaras: 'Varanasi', simla: 'Shimla', pondicherry: 'Puducherry', mangalore: 'Mangaluru', belgaum: 'Belagavi',
+  hubli: 'Hubballi', calicut: 'Kozhikode', trichy: 'Tiruchirappalli', vizag: 'Visakhapatnam', allahabad: 'Prayagraj',
+  peking: 'Beijing', canton: 'Guangzhou', saigon: 'Ho Chi Minh City', rangoon: 'Yangon', kiev: 'Kyiv',
+  'new york city': 'New York', nyc: 'New York', la: 'Los Angeles',
+};
+
 function named(loc) {
   const parts = [loc.city, loc.region, loc.country].filter((p, i, a) => p && a.indexOf(p) === i);
   return { ...loc, name: parts.join(', '), short: loc.city || loc.region || loc.country || 'your area' };
@@ -260,7 +271,13 @@ class LiveInfo {
     throw new Error(errors.join(', '));
   }
 
+  // One update at a time. A forced one (a new city was just set) that arrives while another
+  // is running waits for it and then runs, so it uses the new settings.
   refresh(opts = {}) {
+    if (this.inflight && opts.force) {
+      if (!this.queued) this.queued = this.inflight.catch(() => {}).then(() => { this.queued = null; return this.refresh(opts); });
+      return this.queued;
+    }
     if (!this.inflight) this.inflight = this._refresh(opts).finally(() => { this.inflight = null; });
     return this.inflight;
   }
@@ -311,12 +328,26 @@ class LiveInfo {
     await Promise.race([this.refresh().catch(() => {}), new Promise((r) => setTimeout(r, maxWaitMs))]);
   }
 
+  // The city search only knows official names ("Bengaluru", not "Bangalore"), so a well-known
+  // former name is searched as the official one too, and those places come first.
   async search(query) {
-    const url = `https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name: query, count: '6', language: 'en', format: 'json' })}`;
-    const j = await fetchJson(this.fetchFn, url, this.timeout());
-    return (j.results || []).map((r) => named({
-      city: r.name, region: r.admin1, country: r.country, countryCode: r.country_code, lat: r.latitude, lon: r.longitude, timezone: r.timezone,
-    }));
+    const q = String(query || '').trim();
+    const official = CITY_ALIASES[q.toLowerCase().replace(/\s+/g, ' ')];
+    const find = async (name) => {
+      const url = `https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({ name, count: '6', language: 'en', format: 'json' })}`;
+      const j = await fetchJson(this.fetchFn, url, this.timeout());
+      return (j.results || []).map((r) => named({
+        city: r.name, region: r.admin1, country: r.country, countryCode: r.country_code, lat: r.latitude, lon: r.longitude, timezone: r.timezone,
+      }));
+    };
+    const lists = official ? await Promise.all([find(official), find(q).catch(() => [])]) : [await find(q)];
+    const seen = new Set();
+    return lists.flat().filter((p) => {
+      const k = `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    }).slice(0, 8);
   }
 
   snapshot() {
@@ -359,4 +390,4 @@ class LiveInfo {
   }
 }
 
-module.exports = { LiveInfo, describeWeather, weatherUrl, formatNow, named, WMO, LOCATION_PROVIDERS };
+module.exports = { CITY_ALIASES, LiveInfo, describeWeather, weatherUrl, formatNow, named, WMO, LOCATION_PROVIDERS };

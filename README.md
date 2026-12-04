@@ -215,7 +215,7 @@ Animation depends on the device. Full mode gets spring animations, the glowing o
 
 Every question carries a short note with the local time from the computer and, when internet use is on, the approximate location and the forecast for today and the next 3 days. The clock, location and current weather also show under the header.
 
-- **Location:** detected from the internet address (city level) via get.geojs.io, falling back to ipapi.co. You can set a city in Settings instead.
+- **Location:** detected from the internet address (city level) via get.geojs.io, falling back to ipapi.co. You can set a city in Settings instead (needed while Hide my IP is on). The city search (Open-Meteo) only knows official names, so well-known former names are also searched as the official one and listed first: "Bangalore" finds Bengaluru, "Bombay" Mumbai, "Madras" Chennai, "Calcutta" Kolkata, and about 25 more (`CITY_ALIASES` in `app/lib/live.js`). After you pick a city its weather is fetched at once, even if another update was running.
 - **Weather:** from Open-Meteo, a free service with no account, refreshed every 30 minutes. When offline, the last weather is used for up to 12 hours, marked as old. Questions never wait for the weather; it updates in the background.
 - **Privacy:** only the approximate location goes to these services. Chats never leave the computer (web search, below, sends only its search words). Turn off "Use the internet for weather and location" in Settings to stay fully offline; the clock still works.
 

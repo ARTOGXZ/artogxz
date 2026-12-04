@@ -1935,7 +1935,7 @@ async function searchPlace() {
   try {
     const results = await pai.searchPlace(q);
     box.replaceChildren();
-    if (!results.length) box.append(cell('No places found with that name.'));
+    if (!results.length) box.append(cell('No places found with that name. Try the city\'s official or local name, or a bigger town nearby.'));
     for (const r of results) {
       const b = el('button', 'cell link');
       b.append(el('span', 'label', r.name));

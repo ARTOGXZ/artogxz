@@ -37,6 +37,7 @@ const STATIC = {
   '/static/speech.js': ['speech.js', 'text/javascript; charset=utf-8'],
   '/static/memtags.js': ['memtags.js', 'text/javascript; charset=utf-8'],
   '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
+  '/static/mathsymbols.js': ['mathsymbols.js', 'text/javascript; charset=utf-8'],
   '/static/points.js': ['points.js', 'text/javascript; charset=utf-8'],
   '/static/listen.js': ['listen.js', 'text/javascript; charset=utf-8'],
   '/static/drafttags.js': ['drafttags.js', 'text/javascript; charset=utf-8'],

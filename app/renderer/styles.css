@@ -186,7 +186,9 @@ body:not(.motion-off) .msg.enter { animation: msg-in var(--t-med) var(--ease-out
 .bubble pre { background: var(--code); padding: 10px 12px; border-radius: 10px; overflow-x: auto; font-size: 12px; }
 .bubble code { font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace; font-size: 12px; }
 .bubble :not(pre) > code { background: var(--code); padding: 1px 5px; border-radius: 5px; }
-.bubble table { border-collapse: collapse; font-size: 12.5px; margin: 4px 0 8px; }
+.bubble table { border-collapse: collapse; font-size: 12.5px; margin: 4px 0 8px; display: block; overflow-x: auto; max-width: 100%; }
+.bubble th, .bubble td { overflow-wrap: normal; word-break: normal; min-width: 4.5em; }
+.bubble td:last-child, .bubble th:last-child { min-width: 10em; }
 .bubble th, .bubble td { border-bottom: 0.5px solid var(--separator); padding: 4px 10px 4px 0; text-align: left; }
 .bubble th { color: var(--text-2); font-weight: 600; }
 .bubble a { color: var(--accent); text-decoration: none; }

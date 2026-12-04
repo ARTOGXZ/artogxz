@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -80,7 +80,7 @@ const animated = () => !document.body.classList.contains('motion-off');
 
 // ---------- markdown and links ----------
 marked.setOptions({ gfm: true, breaks: true });
-const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text || ''));
+const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(PaiMath.convert(text || '')));
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href]');
   if (!a) return;

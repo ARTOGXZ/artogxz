@@ -1,5 +1,5 @@
 'use strict';
-/* global marked, DOMPurify, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, PaiListen, PaiDraftTags */
+/* global PaiMath, marked, DOMPurify, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, PaiListen, PaiDraftTags */
 // Aeva on a phone or iPad: a chat page served by the computer over the local
 // network. The model, memories and web search all run on the computer; this
 // page only sends the conversation and shows (and speaks) the answer.
@@ -116,7 +116,7 @@ function renderHeader(reachable) {
 }
 
 // ---------- messages ----------
-const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(text || ''), { ADD_ATTR: ['target'] });
+const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(PaiMath.convert(text || '')), { ADD_ATTR: ['target'] });
 
 function answerHtml(text, sources, streaming = false, tor = false) {
   let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(text, { streaming }), { streaming, tor }), sources);

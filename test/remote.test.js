@@ -260,6 +260,9 @@ test('phone page: the pause detector is served, and it loads without the compute
   assert.deepStrictEqual(STATIC['/static/listen.js'][0], 'listen.js');
   const html = fs.readFileSync(path.join(STATIC_DIR(), 'remote.html'), 'utf8');
   assert.ok(html.indexOf('/static/listen.js') < html.indexOf('/static/remote.js'));
+  // The math-symbol converter is served and loaded before the page script uses it.
+  assert.deepStrictEqual(STATIC['/static/mathsymbols.js'][0], 'mathsymbols.js');
+  assert.ok(html.indexOf('/static/mathsymbols.js') > 0 && html.indexOf('/static/mathsymbols.js') < html.indexOf('/static/remote.js'));
   // Loaded as a plain script, as the phone does: no "pai" bridge exists there.
   const vm = require('vm');
   const sandbox = { self: {} };

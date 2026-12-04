@@ -221,6 +221,8 @@ Every question carries a short note with the local time from the computer and, w
 
 ### Phone & iPad
 
+**Tables and math symbols** (phone and computer): words in a table stay whole and a wide table scrolls sideways (before, the phone squeezed columns until words broke letter by letter). Math notation the model writes for simple symbols (`$\rightarrow$`, `$\times$`, `25$^\circ$C`, `$x^2$`) is shown as plain characters (→, ×, 25°C, x²), by `app/renderer/mathsymbols.js`; prices like "$5 and $10", real formulas and code are left as written. Checked in Chromium at phone width; not yet on an iPhone.
+
 Use Aeva from a phone or iPad on the same Wi-Fi. The model keeps running on the computer, so answers are as good and as fast as on the computer, and nothing is installed on the phone.
 
 1. On the computer: Settings → **Phone & iPad** → turn on **Use Aeva from my phone or iPad**. If the computer asks whether Aeva may accept incoming connections, choose **Allow**.

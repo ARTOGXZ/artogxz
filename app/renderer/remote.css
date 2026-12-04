@@ -113,7 +113,10 @@ body.speaking #btn-speak.on { animation: pulse 1.2s ease-in-out infinite; }
 .bubble a { color: var(--accent); }
 .bubble pre { background: var(--code); padding: 10px 12px; border-radius: 10px; overflow-x: auto; font-size: 13px; line-height: 1.45; max-width: 100%; }
 .bubble code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.9em; }
-.bubble table { border-collapse: collapse; font-size: 14.5px; display: block; overflow-x: auto; max-width: 100%; margin: 0.5em 0; }
+.bubble table { border-collapse: collapse; font-size: 14.5px; display: block; overflow-x: auto; max-width: 100%; margin: 0.5em 0; -webkit-overflow-scrolling: touch; }
+/* Words in a table stay whole (the bubble's "break anywhere" squeezed columns to one letter); a wide table scrolls sideways. */
+.bubble th, .bubble td { overflow-wrap: normal; word-break: normal; hyphens: manual; min-width: 4.5em; }
+.bubble td:last-child, .bubble th:last-child { min-width: 11em; }
 .bubble th, .bubble td { text-align: left; padding: 6px 14px 6px 0; border-bottom: 0.5px solid var(--sep); vertical-align: top; }
 .bubble th { font-weight: 600; font-size: 13px; color: var(--text-2); }
 .bubble tr:last-child td { border-bottom: 0; }

@@ -26,18 +26,38 @@ function torProgram(dir, platform = process.platform) {
   return path.join(dir, platform === 'win32' ? 'tor.exe' : 'tor');
 }
 
+// macOS: sign the copies again on this Mac (ad hoc, as the launcher does for the AI engine).
+// The tor program in Tor's 16.0.3 macOS download has a broken signature: its first page was
+// changed after it was signed, so Apple Silicon Macs kill it at once (SIGKILL, no message).
+// Re-signing makes the signature match the file. The quarantine flag is cleared too.
+function signForMac(files) {
+  const { execFileSync } = require('child_process');
+  try { execFileSync('/usr/bin/xattr', ['-c', ...files], { stdio: 'ignore' }); } catch { /* no flags to clear */ }
+  try {
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', ...files], { stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (err) {
+    const why = String((err.stderr && err.stderr.toString()) || err.message).trim().split('\n').pop();
+    throw new Error(`macOS could not sign the Tor program (${why})`);
+  }
+}
+
 // A runnable copy of the tor folder outside the drive, named after the program's content.
-function runnableCopy(dir, { platform = process.platform, tmp = os.tmpdir() } = {}) {
+// On macOS the name also says it is signed, so copies made before signing are made again.
+function runnableCopy(dir, { platform = process.platform, tmp = os.tmpdir(), sign = signForMac } = {}) {
   if (platform === 'win32') return dir;
   const hash = crypto.createHash('sha256').update(fs.readFileSync(torProgram(dir, platform))).digest('hex').slice(0, 12);
-  const dest = path.join(tmp, `aeva-tor-bin-${hash}`);
+  const dest = path.join(tmp, `aeva-tor-bin-${hash}${platform === 'darwin' ? '-signed' : ''}`);
   if (!fs.existsSync(path.join(dest, '.complete'))) {
     fs.mkdirSync(dest, { recursive: true, mode: 0o700 });
+    const copied = [];
     for (const f of fs.readdirSync(dir)) {
       if (f.startsWith('.')) continue;
       fs.copyFileSync(path.join(dir, f), path.join(dest, f));
       fs.chmodSync(path.join(dest, f), 0o755);
+      copied.push(path.join(dest, f));
     }
+    // The libraries first, then the program that loads them.
+    if (platform === 'darwin') sign([...copied.filter((f) => f.endsWith('.dylib')), ...copied.filter((f) => !f.endsWith('.dylib'))]);
     fs.writeFileSync(path.join(dest, '.complete'), '');
   }
   return dest;
@@ -58,9 +78,9 @@ function torArgs({ dataDir, torrc, pid = process.pid }) {
 
 class Tor extends EventEmitter {
   // dir: Aeva System/runtime/<platform>/tor
-  constructor({ dir, log = () => {}, spawnFn = spawn, platform = process.platform, tmp = os.tmpdir(), readyTimeoutMs = READY_TIMEOUT_MS }) {
+  constructor({ dir, log = () => {}, spawnFn = spawn, platform = process.platform, tmp = os.tmpdir(), readyTimeoutMs = READY_TIMEOUT_MS, sign = null }) {
     super();
-    Object.assign(this, { dir, log, spawnFn, platform, tmp, readyTimeoutMs });
+    Object.assign(this, { dir, log, spawnFn, platform, tmp, readyTimeoutMs, sign });
     this.proc = null;
     this.dataDir = null;
     this.restarts = 0;
@@ -82,7 +102,7 @@ class Tor extends EventEmitter {
     if (!this.available) { this.set({ state: 'missing', error: 'Tor is not on this drive. Run the drive setup again to add it.' }); return; }
     let bin;
     try {
-      bin = runnableCopy(this.dir, { platform: this.platform, tmp: this.tmp });
+      bin = runnableCopy(this.dir, { platform: this.platform, tmp: this.tmp, ...(this.sign ? { sign: this.sign } : {}) });
       this.dataDir = fs.mkdtempSync(path.join(this.tmp, 'aeva-tor-data-'));
       fs.chmodSync(this.dataDir, 0o700);
     } catch (err) {
@@ -135,14 +155,18 @@ class Tor extends EventEmitter {
     proc.on('error', (err) => {
       this.set({ state: 'error', error: `Tor could not start: ${err.message}` });
     });
-    proc.on('exit', (code) => {
+    proc.on('exit', (code, signal) => {
       clearTimeout(this.timer);
       if (this.proc === proc) this.proc = null;
       this.cleanup();
       const was = this.status.state;
-      if (was !== 'error') this.set({ state: this.wanted ? 'error' : 'off', port: null, error: this.wanted ? `Tor stopped (${this.lastError || `exit code ${code}`}).` : '' });
+      // Killed by the system rather than ending by itself: say so.
+      const how = signal
+        ? (signal === 'SIGKILL' && this.platform === 'darwin' ? 'macOS stopped it (SIGKILL), usually because it refused the program\'s signature' : `stopped by signal ${signal}`)
+        : `exit code ${code}`;
+      if (was !== 'error') this.set({ state: this.wanted ? 'error' : 'off', port: null, error: this.wanted ? `Tor stopped (${this.lastError || how}).` : '' });
       else this.set({ port: null });
-      this.log(`[tor] stopped (exit ${code})`);
+      this.log(`[tor] stopped (${signal ? `signal ${signal}` : `exit ${code}`})`);
       // Unexpected stop: try again a few times, waiting longer each time.
       if (this.wanted && this.restarts < MAX_RESTARTS) {
         this.restarts++;

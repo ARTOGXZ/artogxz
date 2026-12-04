@@ -85,13 +85,43 @@ test('tor: an unexpected stop is an error and it starts again; a slow start time
   t.stop();
 });
 
+test('tor: killed by macOS is reported as such, and the copy was signed first', async () => {
+  const calls = [];
+  const signed = [];
+  const lines = [];
+  const t = new Tor({ dir: torDir(), spawnFn: fakeSpawn(calls), platform: 'darwin', tmp: fs.mkdtempSync(path.join(os.tmpdir(), 'x-')), sign: (f) => signed.push(f), log: (m) => lines.push(m) });
+  t.start();
+  assert.strictEqual(signed.length, 1);
+  t.restarts = 99; // no automatic retry in this test
+  calls[0].p.emit('exit', null, 'SIGKILL');
+  assert.strictEqual(t.status.state, 'error');
+  assert.match(t.status.error, /macOS stopped it \(SIGKILL\)/);
+  assert.ok(lines.includes('[tor] stopped (signal SIGKILL)'));
+  t.stop();
+});
+
 test('tor: the args, a runnable copy, and the pinned downloads', () => {
   const a = torArgs({ dataDir: '/tmp/d', torrc: '/tmp/d/torrc', pid: 42 });
   assert.deepStrictEqual(a.slice(0, 4), ['--defaults-torrc', '/tmp/d/torrc', '-f', '/tmp/d/torrc']);
   assert.strictEqual(a[a.indexOf('--__OwningControllerProcess') + 1], '42');
   const dir = torDir();
-  const copy = runnableCopy(dir, { platform: 'darwin', tmp: fs.mkdtempSync(path.join(os.tmpdir(), 'x-')) });
+  // macOS: the copies are signed again (libraries first), once; the folder name says so.
+  const signed = [];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'x-'));
+  fs.writeFileSync(path.join(dir, 'libevent-2.1.7.dylib'), 'lib');
+  const copy = runnableCopy(dir, { platform: 'darwin', tmp, sign: (files) => signed.push(files.map((f) => path.basename(f))) });
   assert.strictEqual(fs.statSync(path.join(copy, 'tor')).mode & 0o111, 0o111);
+  assert.match(path.basename(copy), /-signed$/);
+  assert.deepStrictEqual(signed, [['libevent-2.1.7.dylib', 'tor']]);
+  runnableCopy(dir, { platform: 'darwin', tmp, sign: (files) => signed.push(files) });
+  assert.strictEqual(signed.length, 1); // already prepared
+  // Signing refused: no half-prepared copy is used next time.
+  const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'x-'));
+  assert.throws(() => runnableCopy(dir, { platform: 'darwin', tmp: tmp2, sign: () => { throw new Error('macOS could not sign the Tor program (x)'); } }), /could not sign/);
+  assert.strictEqual(fs.existsSync(path.join(tmp2, path.basename(copy), '.complete')), false);
+  // Linux: copied, not signed.
+  const linux = runnableCopy(dir, { platform: 'linux', tmp, sign: () => { throw new Error('should not sign'); } });
+  assert.doesNotMatch(path.basename(linux), /-signed$/);
   assert.strictEqual(runnableCopy(dir, { platform: 'win32' }), dir);
   // Every platform the setup builds has a pinned Tor download.
   for (const key of ['win-x64', 'mac-arm64', 'mac-x64', 'linux-x64']) {

@@ -397,7 +397,7 @@ body:not(.motion-off) .w-top:active { transform: scale(0.985); }
 .w-rem-form-row .btn { flex: none; }
 
 /* Quick actions: round buttons with labels, like Control Center */
-.quick { display: flex; justify-content: space-around; gap: 6px; padding: 2px 0; }
+.quick { grid-column: 1 / -1; display: flex; justify-content: space-around; gap: 6px; padding: 2px 0; }
 .quick-btn { display: flex; flex-direction: column; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 4px; cursor: pointer; min-width: 60px; }
 .q-ico { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18); }
 .q-ico svg { width: 19px; height: 19px; stroke-width: 2; }

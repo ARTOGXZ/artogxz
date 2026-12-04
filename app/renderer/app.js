@@ -686,10 +686,11 @@ function renderWelcome() {
     const slot = el('div', `slot slot-${id}`);
     slot.dataset.slot = id;
     grid.append(slot);
+    // The quick buttons go right under the weather, so they show without scrolling.
+    if (id === 'weather') grid.append(quickActions(f));
   }
   w.append(grid);
   w.append(briefCard());
-  w.append(quickActions(f));
 
   const v = app.vault || {};
   if (!v.exists || !v.unlocked) {

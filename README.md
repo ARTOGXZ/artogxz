@@ -51,7 +51,8 @@ Before a chat starts, the window shows the date, a large clock and tiles in the 
 - **Calendar:** today's date and the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Not connected: a link to Settings → Mail & Calendar.
 - **Reminders:** the timers and reminders that are running. **+** adds one (text, day within the next week, time); the circle marks it done and removes it. Timers count down.
 - The clock, place and weather line under the header is hidden on this screen, since the widgets show the same; it comes back once a chat starts. A heat warning always shows.
-- **Morning summary**, then round buttons for Screen, Voice, Document and Write (only the ones this mode supports), and the vault notice when it's locked.
+- **Quick buttons** right under the weather, visible without scrolling: Screen, Voice, Document and Write (only the ones this mode supports).
+- Below Calendar and Reminders: the **Morning summary**, and the vault notice when it's locked.
 
 ### Show me where (pointing)
 

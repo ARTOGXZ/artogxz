@@ -45,7 +45,9 @@ Operating systems no longer allow programs to start automatically when a USB dri
 
 Before a chat starts, the window shows the date, a large clock and tiles in the style of Apple's widgets:
 
-- **Weather** (full width): place, temperature, conditions, today's high and low, and the next 3 days (picture, high, low, and the chance of rain when it is 20% or more). Coloured by the sky (day, night, cloud, rain, snow, storm). Click to ask about tomorrow; point at a day for details. With internet use off it says so and links to Settings → Location & weather.
+- **Weather** (full width): place, temperature, conditions, today's high and low, and the next 3 days (picture, high, low, and the chance of rain when it is 20% or more). Click the top part to ask about tomorrow; point at a day for details.
+  - **Hour by hour:** the rest of today (at least 6 hours, so late evening runs past midnight), with sunrise and sunset in their places. Scroll sideways with a trackpad or the mouse wheel. Times are the location's own.
+  - **Mood:** the background follows the weather: a sun glow on clear days; stars and the moon on clear nights; drifting clouds; falling rain; rain with lightning flashes in storms; falling snow; fog drifting past. Dawn and dusk (within 40 minutes of sunrise or sunset) get their own colours with a low sun. A warm glow is added at 30 °C (86 °F) or more, an icy edge at 2 °C (36 °F) or less. With motion off (Settings → Appearance, or the computer's reduce-motion setting while Motion is on Automatic) the scene stands still.
 - **Calendar:** today's date and the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Not connected: a link to Settings → Mail & Calendar.
 - **Reminders:** the timers and reminders that are running. **+** adds one (text, day within the next week, time); the circle marks it done and removes it. Timers count down.
 - The clock, place and weather line under the header is hidden on this screen, since the widgets show the same; it comes back once a chat starts. A heat warning always shows.

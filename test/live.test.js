@@ -150,6 +150,37 @@ test('city search returns named places', async () => {
   assert.strictEqual(r[0].countryCode, 'IN');
 });
 
+test('weather card: the rest of today by the hour, with sunset in place, and dawn/dusk', () => {
+  // Chennai, UTC+5:30. Hourly data for two days.
+  const time = []; const temp = []; const code = []; const isDay = []; const rain = [];
+  for (const day of ['2026-11-28', '2026-11-29']) {
+    for (let h = 0; h < 24; h++) {
+      time.push(`${day}T${String(h).padStart(2, '0')}:00`);
+      temp.push(20 + h / 2); code.push(h < 12 ? 0 : 61); isDay.push(h >= 6 && h < 18 ? 1 : 0); rain.push(h < 12 ? 0 : 50);
+    }
+  }
+  const data = { ...METEO, utc_offset_seconds: 19800, hourly: { time, temperature_2m: temp, weather_code: code, is_day: isDay, precipitation_probability: rain } };
+  // 14:20 local time in Chennai = 08:50 UTC.
+  const c = describeWeather(data, 'C', Date.parse('2026-11-28T08:50:00Z')).card;
+  const hours = c.hours.filter((x) => !x.sun);
+  assert.strictEqual(hours[0].time, '2026-11-28T14:00'); // the current hour comes first
+  assert.strictEqual(hours[hours.length - 1].time, '2026-11-28T23:00'); // to the end of today
+  assert.deepStrictEqual(hours[0], { time: '2026-11-28T14:00', temp: 27, code: 61, isDay: 1, rain: 50 });
+  const sunset = c.hours.findIndex((x) => x.sun === 'sunset');
+  assert.strictEqual(c.hours[sunset].time, '2026-11-28T17:42');
+  assert.strictEqual(c.hours[sunset - 1].time, '2026-11-28T17:00'); // right after its hour
+  assert.strictEqual(c.phase, '');
+  // 22:30: fewer than 6 hours left today, so it runs on past midnight (and past sunrise).
+  const late = describeWeather(data, 'C', Date.parse('2026-11-28T17:00:00Z')).card.hours;
+  assert.strictEqual(late.filter((x) => !x.sun).length, 6);
+  assert.strictEqual(late[late.length - 1].time, '2026-11-29T03:00');
+  // 17:30 is within 40 minutes of sunset; 06:00 of sunrise.
+  assert.strictEqual(describeWeather(data, 'C', Date.parse('2026-11-28T12:00:00Z')).card.phase, 'dusk');
+  assert.strictEqual(describeWeather(data, 'C', Date.parse('2026-11-28T00:30:00Z')).card.phase, 'dawn');
+  // Old saved weather without hourly data: no hours, nothing breaks.
+  assert.deepStrictEqual(describeWeather(METEO, 'C').card.hours, []);
+});
+
 test('weather helpers', () => {
   const d = describeWeather(METEO, 'C');
   assert.strictEqual(d.days.length, 3);

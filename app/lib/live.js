@@ -74,6 +74,7 @@ function weatherUrl(loc, unit) {
     longitude: loc.lon.toFixed(2),
     current: 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,is_day',
     daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
+    hourly: 'temperature_2m,weather_code,precipitation_probability,is_day', // the start screen's hourly forecast
     timezone: 'auto',
     forecast_days: '4', // today and the next 3 days (the start screen's forecast)
   });
@@ -92,7 +93,57 @@ function dayLabel(dateStr, i) {
   return new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${dateStr}T12:00:00Z`));
 }
 
-function describeWeather(data, unit) {
+// The location's wall-clock time as "YYYY-MM-DDTHH:MM", from its UTC offset (Open-Meteo
+// gives it); without one, the time the weather was observed.
+function localNow(data, nowMs) {
+  if (Number.isFinite(data.utc_offset_seconds)) return new Date(nowMs + data.utc_offset_seconds * 1000).toISOString().slice(0, 16);
+  return (data.current && data.current.time) || '';
+}
+
+// The rest of today, hour by hour (at least 6 hours, so late evening still shows some),
+// with sunrise and sunset put in their places. Times are the location's own.
+function hourlyCard(data, nowIso) {
+  const h = data.hourly;
+  if (!h || !Array.isArray(h.time) || !nowIso) return [];
+  const hourNow = nowIso.slice(0, 13);
+  const today = nowIso.slice(0, 10);
+  const start = h.time.findIndex((t) => t.slice(0, 13) >= hourNow);
+  if (start < 0) return [];
+  const out = [];
+  for (let i = start; i < h.time.length && out.length < 24; i++) {
+    if (h.time[i].slice(0, 10) !== today && out.length >= 6) break;
+    out.push({
+      time: h.time[i],
+      temp: Math.round(h.temperature_2m[i]),
+      code: h.weather_code[i],
+      isDay: h.is_day ? (h.is_day[i] ? 1 : 0) : 1,
+      rain: h.precipitation_probability ? h.precipitation_probability[i] : null,
+    });
+  }
+  if (!out.length) return out;
+  const end = out[out.length - 1].time;
+  const d = data.daily || {};
+  const sun = [];
+  for (const [kind, list] of [['sunrise', d.sunrise], ['sunset', d.sunset]]) {
+    for (const t of list || []) if (t && t > nowIso && t.slice(0, 13) <= end.slice(0, 13)) sun.push({ time: t, sun: kind });
+  }
+  // Each sunrise or sunset goes right after its hour.
+  return [...out, ...sun].sort((x, y) => (x.time.slice(0, 13) === y.time.slice(0, 13) ? (x.sun ? 1 : -1) : x.time < y.time ? -1 : 1));
+}
+
+// Dawn and dusk: within 40 minutes of today's sunrise or sunset.
+function phaseOf(data, nowIso) {
+  const d = data.daily || {};
+  const mins = (iso) => (iso ? Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16)) : NaN);
+  const n = mins(nowIso);
+  const i = (d.time || []).indexOf(nowIso.slice(0, 10));
+  if (i < 0 || !Number.isFinite(n)) return '';
+  if (Math.abs(n - mins(d.sunrise && d.sunrise[i])) <= 40) return 'dawn';
+  if (Math.abs(n - mins(d.sunset && d.sunset[i])) <= 40) return 'dusk';
+  return '';
+}
+
+function describeWeather(data, unit, nowMs = Date.now()) {
   const c = data.current;
   const d = data.daily;
   const T = (v) => `${Math.round(v)}°${unit}`;
@@ -117,6 +168,8 @@ function describeWeather(data, unit) {
       code: c.weather_code,
       isDay: c.is_day ? 1 : 0,
       cond,
+      phase: phaseOf(data, localNow(data, nowMs)),
+      hours: hourlyCard(data, localNow(data, nowMs)),
       sunrise: d.sunrise && d.sunrise[0] ? hhmm(d.sunrise[0]) : '',
       sunset: d.sunset && d.sunset[0] ? hhmm(d.sunset[0]) : '',
       days: (d.time || []).map((date, i) => ({
@@ -190,7 +243,7 @@ class LiveInfo {
     if (w.unit !== this.unit(loc) || Math.abs(w.lat - loc.lat) > 0.05 || Math.abs(w.lon - loc.lon) > 0.05) return null;
     const age = this.now() - w.fetchedAt;
     if (age > WEATHER_MAX_AGE) return null;
-    return { ...describeWeather(w.data, w.unit), age, fetchedAt: w.fetchedAt };
+    return { ...describeWeather(w.data, w.unit, this.now()), age, fetchedAt: w.fetchedAt };
   }
 
   async lookupLocation() {

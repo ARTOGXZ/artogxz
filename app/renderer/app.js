@@ -13,6 +13,8 @@ const el = (tag, cls, text) => {
 const ICONS = {
   moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
   cloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
+  cloudmoon: '<path d="M12.5 4.6a4 4 0 0 0 4.4 5.6 3.6 3.6 0 0 1-4.6 1.2"/><path d="M9 20h8.5a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8.4 14 3 3 0 0 0 9 20z"/>',
+  sunset: '<path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 8.5V3M9.5 6l2.5 2.5L14.5 6"/>',
   cloudsun: '<path d="M8.5 4.5v1.2M3.7 9.3h1.2M5.1 5.9l.85.85M11.9 5.9l-.85.85"/><path d="M5.6 11.6a3.3 3.3 0 0 1 5.9-2.4"/><path d="M9 20h8.5a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8.4 14 3 3 0 0 0 9 20z"/>',
   rain: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 8.1 3.5 3.5 0 0 0 7 15z"/><path d="M8.5 18l-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/>',
   snow: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 8.1 3.5 3.5 0 0 0 7 15z"/><path d="M8.5 18.5v.01M12 20v.01M15.5 18.5v.01"/>',
@@ -320,15 +322,85 @@ const tz = () => (app.live && app.live.timeZone) || undefined;
 const fmt = (opts, d = new Date()) => new Intl.DateTimeFormat(undefined, { timeZone: tz(), ...opts }).format(d);
 const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-// Weather: a picture and a sky colour from the WMO code (Open-Meteo).
+// Weather: a picture from the WMO code (Open-Meteo).
 function skyOf(code, isDay) {
   if (code >= 95) return { icon: 'bolt', sky: 'storm' };
   if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { icon: 'snow', sky: 'snow' };
   if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { icon: 'rain', sky: 'rain' };
-  if (code === 45 || code === 48) return { icon: 'fog', sky: 'cloud' };
-  if (code === 3) return { icon: 'cloud', sky: isDay ? 'cloud' : 'night' };
-  if (code === 2) return { icon: isDay ? 'cloudsun' : 'cloud', sky: isDay ? 'day' : 'night' };
-  return { icon: isDay ? 'sun' : 'moon', sky: isDay ? 'day' : 'night' };
+  if (code === 45 || code === 48) return { icon: 'fog', sky: 'fog' };
+  if (code === 3) return { icon: 'cloud', sky: 'cloud' };
+  if (code === 2) return { icon: isDay ? 'cloudsun' : 'cloudmoon', sky: 'partly' };
+  return { icon: isDay ? 'sun' : 'moon', sky: 'clear' };
+}
+
+// The tile's mood: the sky (clear, partly, cloud, fog, rain, snow, storm), day or night,
+// dawn or dusk, and a warm or icy tint when it is hot or freezing.
+function moodOf(card) {
+  const first = (card.hours || []).find((h) => !h.sun);
+  const isDay = first ? first.isDay : card.isDay;
+  const { sky } = skyOf(card.code, isDay);
+  const c = card.unit === 'F' ? (card.temp - 32) * 5 / 9 : card.temp;
+  const cls = [`mood-${sky}`, isDay ? 'is-day' : 'is-night'];
+  if (card.phase && ['clear', 'partly', 'cloud'].includes(sky)) cls.push(`at-${card.phase}`);
+  if (c >= 30) cls.push('temp-hot');
+  else if (c <= 2) cls.push('temp-cold');
+  return { sky, isDay, cls };
+}
+
+// Moving layers behind the text. CSS draws and animates them; with motion off they stand still.
+function weatherFx(sky, isDay, cls) {
+  const fx = el('div', 'w-fx');
+  fx.setAttribute('aria-hidden', 'true');
+  const add = (c) => fx.append(el('div', c));
+  const twilight = cls.includes('at-dawn') || cls.includes('at-dusk'); // the sun low on the horizon, day or night
+  if (sky === 'clear' || sky === 'partly') add(isDay || twilight ? 'fx-sun' : 'fx-stars');
+  if (!isDay && !twilight && sky === 'clear') add('fx-moon');
+  if (sky === 'partly' || sky === 'cloud' || sky === 'rain' || sky === 'storm' || sky === 'snow') { add('fx-cloud c1'); add('fx-cloud c2'); }
+  if (sky === 'cloud') add('fx-cloud c3');
+  if (sky === 'rain' || sky === 'storm') { add('fx-rain r1'); add('fx-rain r2'); }
+  if (sky === 'storm') add('fx-flash');
+  if (sky === 'snow') { add('fx-snow s1'); add('fx-snow s2'); }
+  if (sky === 'fog') { add('fx-fog f1'); add('fx-fog f2'); }
+  if (cls.includes('temp-hot')) add('fx-heat');
+  if (cls.includes('temp-cold')) add('fx-frost');
+  return fx;
+}
+
+// "15:00" in the location's own time, shown as this computer formats hours ("3 PM" or "15").
+const hourName = (iso) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}:00Z`));
+const clockName = (iso) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(`${iso}:00Z`));
+
+let hourScroll = 0; // keeps the strip where it was when the tile is redrawn
+function hourlyStrip(hours) {
+  const strip = el('div', 'w-hours');
+  strip.setAttribute('aria-label', 'Today, hour by hour');
+  let first = true;
+  for (const h of hours) {
+    const col = el('div', `w-hour${h.sun ? ' sun' : ''}`);
+    const ico = el('div', 'w-hour-ico');
+    if (h.sun) {
+      ico.innerHTML = svg(h.sun === 'sunrise' ? 'sunrise' : 'sunset');
+      col.append(el('div', 'w-hour-name', clockName(h.time)), el('div', 'w-hour-rain', ''), ico, el('div', 'w-hour-t', h.sun === 'sunrise' ? 'Sunrise' : 'Sunset'));
+      col.title = `${h.sun === 'sunrise' ? 'Sunrise' : 'Sunset'} at ${clockName(h.time)}`;
+    } else {
+      ico.innerHTML = svg(skyOf(h.code, h.isDay).icon);
+      col.append(el('div', 'w-hour-name', first ? 'Now' : hourName(h.time)), el('div', 'w-hour-rain', h.rain >= 20 ? `${h.rain}%` : ''), ico, el('div', 'w-hour-t', `${h.temp}°`));
+      col.title = `${first ? 'Now' : hourName(h.time)}: ${h.temp}°${h.rain != null ? `, ${h.rain}% chance of rain` : ''}`;
+      first = false;
+    }
+    strip.append(col);
+  }
+  // A mouse wheel scrolls the strip sideways; trackpads already do.
+  strip.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || strip.scrollWidth <= strip.clientWidth) return;
+    const atEnd = e.deltaY > 0 ? strip.scrollLeft + strip.clientWidth >= strip.scrollWidth - 1 : strip.scrollLeft <= 0;
+    if (atEnd) return; // let the page scroll on
+    e.preventDefault();
+    strip.scrollLeft += e.deltaY;
+  }, { passive: false });
+  strip.addEventListener('scroll', () => { hourScroll = strip.scrollLeft; });
+  requestAnimationFrame(() => { strip.scrollLeft = hourScroll; });
+  return strip;
 }
 
 function widget(cls, title) {
@@ -356,21 +428,25 @@ function weatherWidget() {
     return w;
   }
   const today = card.days[0] || {};
-  const { icon, sky } = skyOf(card.code, card.isDay);
-  const w = el('button', `widget w-weather sky-${sky}${l.weather.stale ? ' stale' : ''}`);
-  w.title = [l.weather.now, ...l.weather.days].join('\n') + (l.weather.stale ? '\n(Old: no internet connection)' : '') + '\n\nClick to ask about tomorrow.';
-  w.onclick = () => ask('What\'s the weather like tomorrow?');
+  const { sky, isDay, cls } = moodOf(card);
+  const w = el('div', `widget w-weather ${cls.join(' ')}${l.weather.stale ? ' stale' : ''}`);
+  w.append(weatherFx(sky, isDay, cls));
+
+  // The top part (now and the next 3 days) is one button: it asks about tomorrow.
+  const top = el('button', 'w-top');
+  top.title = [l.weather.now, ...l.weather.days].join('\n') + (l.weather.stale ? '\n(Old: no internet connection)' : '') + '\n\nClick to ask about tomorrow.';
+  top.onclick = () => ask('What\'s the weather like tomorrow?');
   const place = el('div', 'w-place');
   place.innerHTML = svg('arrow');
   place.append(el('span', null, (l.location && l.location.short) || 'Here'));
   const temp = el('div', 'w-temp', `${card.temp}°`);
   const cond = el('div', 'w-cond');
-  cond.innerHTML = svg(icon);
+  cond.innerHTML = svg(skyOf(card.code, isDay).icon);
   cond.append(el('span', null, card.cond.charAt(0).toUpperCase() + card.cond.slice(1)));
   const hl = el('div', 'w-hl', `H:${today.hi}°  L:${today.lo}°`);
   const nowCol = el('div', 'w-now');
   nowCol.append(place, temp, cond, hl);
-  w.append(nowCol);
+  top.append(nowCol);
   // The next 3 days: weekday, picture, high and low, chance of rain when it matters.
   const next = card.days.slice(1, 4);
   if (next.length) {
@@ -385,11 +461,14 @@ function weatherWidget() {
       const t = el('div', 'w-day-t');
       t.append(el('span', 'hi', `${d.hi}°`), el('span', 'lo', `${d.lo}°`));
       col.append(t);
-      col.title = `${new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${d.date}T12:00:00Z`))}: ${d.hi}° / ${d.lo}°${d.rain != null ? `, ${d.rain}% chance of rain` : ''}`;
       fc.append(col);
     });
-    w.append(fc);
+    top.append(fc);
   }
+  w.append(top);
+  // Today, hour by hour (not in weather saved before this version: it comes with the next update).
+  const hours = card.hours || [];
+  if (hours.length) w.append(hourlyStrip(hours));
   return w;
 }
 

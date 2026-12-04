@@ -43,16 +43,16 @@ Operating systems no longer allow programs to start automatically when a USB dri
 
 ### Start screen (widgets)
 
-Before a chat starts, the window shows the date, a large clock and tiles in the style of Apple's widgets:
+Before a chat starts, the window shows the date, a large clock and tiles in the style of Apple's widgets. From the top, all visible without scrolling:
 
-- **Weather** (full width): place, temperature, conditions, today's high and low, and the next 3 days (picture, high, low, and the chance of rain when it is 20% or more). Click the top part to ask about tomorrow; point at a day for details.
-  - **Hour by hour:** the rest of today (at least 6 hours, so late evening runs past midnight), with sunrise and sunset in their places. Scroll sideways with a trackpad or the mouse wheel. Times are the location's own.
-  - **Mood:** the background follows the weather: a sun glow on clear days; stars and the moon on clear nights; drifting clouds; falling rain; rain with lightning flashes in storms; falling snow; fog drifting past. Dawn and dusk (within 40 minutes of sunrise or sunset) get their own colours with a low sun. A warm glow is added at 30 °C (86 °F) or more, an icy edge at 2 °C (36 °F) or less. With motion off (Settings → Appearance, or the computer's reduce-motion setting while Motion is on Automatic) the scene stands still.
 - **Calendar:** today's date and the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Not connected: a link to Settings → Mail & Calendar.
 - **Reminders:** the timers and reminders that are running. **+** adds one (text, day within the next week, time); the circle marks it done and removes it. Timers count down.
+- **Quick buttons:** Screen, Voice, Document and Write (only the ones this mode supports).
+- **Weather**, small: one line with the temperature, place, conditions, today's high and low, and the next 3 days. Click it to ask about tomorrow. The arrow opens the full tile (and closes it again); the choice is remembered on this computer.
+  - **Full tile:** the same plus the low for each day and the chance of rain when it is 20% or more, and **hour by hour** for the rest of today (at least 6 hours, so late evening runs past midnight), with sunrise and sunset in their places. Scroll the hours sideways with a trackpad or the mouse wheel. Times are the location's own.
+  - **Mood:** the background follows the weather: a sun glow on clear days; stars and the moon on clear nights (no moon in the small tile); drifting clouds; falling rain; rain with lightning flashes in storms; falling snow; fog drifting past. Dawn and dusk (within 40 minutes of sunrise or sunset) get their own colours with a low sun. A warm glow is added at 30 °C (86 °F) or more, an icy edge at 2 °C (36 °F) or less. With motion off (Settings → Appearance, or the computer's reduce-motion setting while Motion is on Automatic) the scene stands still.
+- **Morning summary**, and the vault notice when it's locked.
 - The clock, place and weather line under the header is hidden on this screen, since the widgets show the same; it comes back once a chat starts. A heat warning always shows.
-- **Quick buttons** right under the weather, visible without scrolling: Screen, Voice, Document and Write (only the ones this mode supports).
-- Below Calendar and Reminders: the **Morning summary**, and the vault notice when it's locked.
 
 ### Show me where (pointing)
 

@@ -21,6 +21,7 @@ const ICONS = {
   bolt: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 8.1 3.5 3.5 0 0 0 7 15z"/><path d="M12.5 15l-2 3.5h3l-2 3"/>',
   fog: '<path d="M4 9.5h16M6 13h12M4 16.5h16M7 20h10"/>',
   arrow: '<path d="M20 4L3.5 11l7 2.5 2.5 7z"/>',
+  chevron: '<path d="M6.5 9.5l5.5 5.5 5.5-5.5"/>',
   list: '<path d="M9.5 7h10M9.5 12h10M9.5 17h10"/><circle cx="5" cy="7" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="5" cy="17" r="1.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   speaker: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
@@ -370,6 +371,10 @@ function weatherFx(sky, isDay, cls) {
 const hourName = (iso) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', timeZone: 'UTC' }).format(new Date(`${iso}:00Z`));
 const clockName = (iso) => new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(`${iso}:00Z`));
 
+// The weather tile is small unless the user opens it (remembered on this computer).
+let weatherOpen = false;
+try { weatherOpen = localStorage.getItem('aeva.weatherOpen') === '1'; } catch { /* closed */ }
+
 let hourScroll = 0; // keeps the strip where it was when the tile is redrawn
 function hourlyStrip(hours) {
   const strip = el('div', 'w-hours');
@@ -413,7 +418,7 @@ function weatherWidget() {
   const l = app.live || {};
   const card = l.weather && l.weather.card;
   if (!card) {
-    const w = widget('w-weather w-empty', 'Weather');
+    const w = widget('w-weather w-empty');
     if (!l.internet) {
       w.append(el('div', 'w-note', 'Weather needs the internet. Aeva uses it only for weather and the places you ask about.'));
       const b = el('button', 'w-link', 'Turn on');
@@ -429,8 +434,41 @@ function weatherWidget() {
   }
   const today = card.days[0] || {};
   const { sky, isDay, cls } = moodOf(card);
-  const w = el('div', `widget w-weather ${cls.join(' ')}${l.weather.stale ? ' stale' : ''}`);
+  const w = el('div', `widget w-weather ${cls.join(' ')}${l.weather.stale ? ' stale' : ''}${weatherOpen ? '' : ' w-compact'}`);
   w.append(weatherFx(sky, isDay, cls));
+  const toggle = el('button', 'w-toggle');
+  toggle.innerHTML = svg('chevron');
+  toggle.title = weatherOpen ? 'Show less' : 'Show hourly forecast';
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.setAttribute('aria-expanded', String(weatherOpen));
+  toggle.onclick = () => {
+    weatherOpen = !weatherOpen;
+    try { localStorage.setItem('aeva.weatherOpen', weatherOpen ? '1' : '0'); } catch { /* not kept */ }
+    refreshWidgets(true);
+  };
+
+  if (!weatherOpen) {
+    // Small: one line with now, today's high and low, and the next 3 days.
+    const row = el('button', 'w-top w-row');
+    row.title = [l.weather.now, ...l.weather.days].join('\n') + (l.weather.stale ? '\n(Old: no internet connection)' : '') + '\n\nClick to ask about tomorrow.';
+    row.onclick = () => ask('What\'s the weather like tomorrow?');
+    const ico = el('span', 'w-row-ico');
+    ico.innerHTML = svg(skyOf(card.code, isDay).icon);
+    const info = el('span', 'w-row-info');
+    info.append(el('span', 'w-row-place', `${(l.location && l.location.short) || 'Here'} · ${card.cond.charAt(0).toUpperCase() + card.cond.slice(1)}`),
+      el('span', 'w-row-hl', `H:${today.hi}°  L:${today.lo}°`));
+    const days = el('span', 'w-row-days');
+    card.days.slice(1, 4).forEach((d, i) => {
+      const c = el('span', 'w-row-day');
+      const di = el('span', 'w-row-day-ico');
+      di.innerHTML = svg(skyOf(d.code, 1).icon);
+      c.append(el('span', 'n', i === 0 ? 'Tmrw' : new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d.date}T12:00:00Z`))), di, el('span', 't', `${d.hi}°`));
+      days.append(c);
+    });
+    row.append(ico, el('span', 'w-row-temp', `${card.temp}°`), info, days);
+    w.append(row, toggle);
+    return w;
+  }
 
   // The top part (now and the next 3 days) is one button: it asks about tomorrow.
   const top = el('button', 'w-top');
@@ -465,7 +503,7 @@ function weatherWidget() {
     });
     top.append(fc);
   }
-  w.append(top);
+  w.append(top, toggle);
   // Today, hour by hour (not in weather saved before this version: it comes with the next update).
   const hours = card.hours || [];
   if (hours.length) w.append(hourlyStrip(hours));
@@ -682,12 +720,13 @@ function renderWelcome() {
 
   const grid = el('div', 'widgets');
   grid.id = 'widgets';
-  for (const id of ['weather', 'cal', 'rem']) {
+  // Calendar and reminders first, then the quick buttons, then a small weather tile:
+  // all visible without scrolling.
+  for (const id of ['cal', 'rem', 'weather']) {
+    if (id === 'weather') grid.append(quickActions(f));
     const slot = el('div', `slot slot-${id}`);
     slot.dataset.slot = id;
     grid.append(slot);
-    // The quick buttons go right under the weather, so they show without scrolling.
-    if (id === 'weather') grid.append(quickActions(f));
   }
   w.append(grid);
   w.append(briefCard());

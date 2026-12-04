@@ -773,3 +773,31 @@ body.mic-standby #orb::after { content: ''; position: absolute; right: 2px; top:
 .bubble em.tor-search.live { animation: tor-pulse 1.4s ease-in-out infinite; }
 @keyframes tor-pulse { 50% { background: color-mix(in srgb, var(--purple) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .bubble em.tor-search.live { animation: none; } }
+/* Small weather: one line. The arrow opens the full tile with the hourly forecast. */
+.slot-weather .widget.w-compact { min-height: 0; padding: 9px 40px 9px 12px; }
+.w-row { align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.w-row-ico svg { width: 22px; height: 22px; stroke-width: 1.8; }
+.w-row-temp { font-size: 24px; font-weight: 300; letter-spacing: -0.02em; line-height: 1; font-variant-numeric: tabular-nums; }
+.w-row-info { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.w-row-place { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-row-hl { font-size: 11px; opacity: 0.85; white-space: pre; }
+.w-row-days { display: flex; gap: 2px; flex: none; padding-left: 8px; border-left: 0.5px solid rgba(255, 255, 255, 0.28); }
+.w-row-day { display: flex; flex-direction: column; align-items: center; width: 34px; line-height: 1.15; }
+.w-row-day .n { font-size: 10.5px; font-weight: 600; opacity: 0.85; }
+.w-row-day-ico svg { width: 15px; height: 15px; stroke-width: 1.9; }
+.w-row-day .t { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.w-toggle { position: absolute; z-index: 2; top: 50%; right: 8px; transform: translateY(-50%); width: 26px; height: 26px; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.18); color: #fff; cursor: pointer; }
+.w-toggle:hover { background: rgba(255, 255, 255, 0.3); }
+.w-toggle svg { width: 14px; height: 14px; stroke-width: 2.4; transition: transform var(--t-med) var(--ease-out); }
+.w-weather:not(.w-compact) .w-toggle { top: 10px; transform: none; }
+.w-weather:not(.w-compact) .w-toggle svg { transform: rotate(180deg); }
+.w-weather:not(.w-compact) .w-forecast { margin-right: 26px; }
+body:not(.motion-off) .w-toggle:active { transform: translateY(-50%) scale(0.92); }
+body:not(.motion-off) .w-weather:not(.w-compact) .w-toggle:active { transform: scale(0.92); }
+/* No weather yet: one line too. */
+.w-weather.w-empty { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; }
+.w-weather.w-empty .w-note { margin: 0; flex: 1; }
+.w-weather.w-empty .w-link { margin: 0; flex: none; }
+.w-compact .fx-moon { display: none; }
+.w-compact .fx-snow { opacity: 0.28; }
+.w-compact .fx-snow.s2 { display: none; }

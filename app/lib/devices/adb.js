@@ -99,61 +99,153 @@ function signToken(pem, token) {
   return crypto.privateEncrypt({ key: pem, padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.concat([SHA1_DIGEST_INFO, token]));
 }
 
-// Runs one shell command and returns its output. keyPem: this computer's ADB key.
-// onNeedsApproval(): called when the device shows "Allow debugging?" for this key.
-function shell({ host, port = 5555, keyPem, command, timeoutMs = 15000, approvalMs = 45000, onNeedsApproval = () => {}, name }) {
-  return new Promise((resolve, reject) => {
-    const sock = net.connect({ host, port });
-    const reader = new Reader();
-    let output = Buffer.alloc(0);
-    let signed = false;
-    let sentKey = false;
-    const localId = 1;
-    let remoteId = 0;
-    let settled = false;
-    let timer = setTimeout(() => fail(new Error('the device did not answer')), timeoutMs);
-    const done = (err, val) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      sock.destroy();
-      if (err) reject(err); else resolve(val);
-    };
-    const fail = (e) => done(e);
-    sock.on('error', (e) => fail(new Error(e.code === 'ECONNREFUSED' ? 'refused: turn on network debugging (ADB) in the device\'s developer options' : e.message)));
-    sock.on('close', () => { if (!settled) fail(new Error(sentKey ? 'not allowed on the device (choose Allow, and "Always allow from this computer")' : 'the device closed the connection')); });
-    sock.on('connect', () => sock.write(packet('CNXN', VERSION, MAX_DATA, Buffer.from('host::\0'))));
-    sock.on('data', (chunk) => {
-      for (const m of reader.push(chunk)) {
-        if (m.cmd === 'AUTH' && m.arg0 === AUTH_TOKEN) {
-          // First token: sign it. A second token means the device doesn't know the key: send it,
-          // and the device asks the user to allow it.
-          if (!signed) {
-            signed = true;
-            sock.write(packet('AUTH', AUTH_SIGNATURE, 0, signToken(keyPem, m.data)));
-          } else if (!sentKey) {
-            sentKey = true;
-            sock.write(packet('AUTH', AUTH_RSAPUBLICKEY, 0, Buffer.from(`${androidPublicKey(keyPem, name)}\0`)));
-            clearTimeout(timer);
-            timer = setTimeout(() => fail(new Error('not allowed on the device in time (choose Allow on the TV or projector)')), approvalMs);
-            onNeedsApproval();
-          }
-        } else if (m.cmd === 'CNXN') {
-          clearTimeout(timer);
-          timer = setTimeout(() => fail(new Error('the command did not finish')), timeoutMs);
-          sock.write(packet('OPEN', localId, 0, Buffer.from(`shell:${command}\0`)));
-        } else if (m.cmd === 'OKAY') {
-          remoteId = m.arg0;
-        } else if (m.cmd === 'WRTE') {
-          output = Buffer.concat([output, m.data]).subarray(0, 64 * 1024);
-          sock.write(packet('OKAY', localId, m.arg0));
-        } else if (m.cmd === 'CLSE') {
-          if (remoteId) sock.write(packet('CLSE', localId, remoteId));
-          done(null, output.toString('utf8'));
-        }
-      }
+// One ADB connection: authenticates (asking the device to allow this computer's key when it
+// doesn't know it yet), then opens streams for "shell:" commands and "sync:" file sending.
+// keyPem: this computer's ADB key. onNeedsApproval(): the device shows "Allow debugging?".
+class Session {
+  constructor(sock) {
+    this.sock = sock;
+    this.reader = new Reader();
+    this.inbox = [];
+    this.waiters = [];
+    this.error = null;
+    this.nextId = 1;
+    this.maxData = 4096;
+    sock.on('data', (chunk) => { for (const m of this.reader.push(chunk)) this.deliver(m); });
+    sock.on('error', (e) => this.fail(new Error(e.code === 'ECONNREFUSED' ? 'refused: turn on network debugging (ADB) in the device\'s developer options' : e.code === 'EHOSTUNREACH' || e.code === 'ETIMEDOUT' ? 'the device can\'t be reached' : e.message)));
+    sock.on('close', () => this.fail(new Error(this.closeReason || 'the device closed the connection')));
+  }
+
+  deliver(m) {
+    const i = this.waiters.findIndex((w) => w.match(m));
+    if (i >= 0) { const [w] = this.waiters.splice(i, 1); clearTimeout(w.timer); w.resolve(m); } else this.inbox.push(m);
+  }
+
+  fail(err) {
+    if (this.error) return;
+    this.error = err;
+    for (const w of this.waiters.splice(0)) { clearTimeout(w.timer); w.reject(err); }
+  }
+
+  // The next message that matches, waiting up to timeoutMs.
+  next(match, timeoutMs = 15000, why = 'the device did not answer') {
+    const i = this.inbox.findIndex(match);
+    if (i >= 0) return Promise.resolve(this.inbox.splice(i, 1)[0]);
+    if (this.error) return Promise.reject(this.error);
+    return new Promise((resolve, reject) => {
+      const w = { match, resolve, reject };
+      w.timer = setTimeout(() => { this.waiters.splice(this.waiters.indexOf(w), 1); reject(new Error(why)); }, timeoutMs);
+      this.waiters.push(w);
     });
-  });
+  }
+
+  send(cmd, arg0, arg1, data) { this.sock.write(packet(cmd, arg0, arg1, data)); }
+
+  async open(service, timeoutMs = 15000) {
+    const localId = this.nextId++;
+    this.send('OPEN', localId, 0, Buffer.from(`${service}\0`));
+    const m = await this.next((x) => (x.cmd === 'OKAY' || x.cmd === 'CLSE') && x.arg1 === localId, timeoutMs);
+    if (m.cmd === 'CLSE') throw new Error('the device refused the request');
+    const remoteId = m.arg0;
+    const session = this;
+    return {
+      // Sends data and waits for the device to take it.
+      async write(data) {
+        session.send('WRTE', localId, remoteId, data);
+        await session.next((x) => x.cmd === 'OKAY' && x.arg1 === localId, timeoutMs, 'the device stopped taking data');
+      },
+      // The next piece of output, or null when the device closed the stream.
+      async read(readTimeoutMs = timeoutMs) {
+        const x = await session.next((y) => (y.cmd === 'WRTE' || y.cmd === 'CLSE') && y.arg1 === localId, readTimeoutMs, 'the command did not finish');
+        if (x.cmd === 'CLSE') return null;
+        session.send('OKAY', localId, remoteId);
+        return x.data;
+      },
+      close() { session.send('CLSE', localId, remoteId); },
+    };
+  }
+
+  close() { this.closeReason = 'closed'; this.sock.destroy(); }
 }
 
-module.exports = { shell, newKey, androidPublicKey, signToken, packet, Reader, CMD, AUTH_TOKEN, AUTH_SIGNATURE, AUTH_RSAPUBLICKEY };
+async function connect({ host, port = 5555, keyPem, name, onNeedsApproval = () => {}, timeoutMs = 15000, approvalMs = 45000 }) {
+  const sock = net.connect({ host, port });
+  const s = new Session(sock);
+  await new Promise((resolve, reject) => { sock.once('connect', resolve); sock.once('error', reject); }).catch((e) => { s.fail(e); throw s.error; });
+  s.send('CNXN', VERSION, MAX_DATA, Buffer.from('host::\0'));
+  let signed = false;
+  try {
+    for (;;) {
+      const m = await s.next((x) => x.cmd === 'AUTH' || x.cmd === 'CNXN', signed === 'key' ? approvalMs : timeoutMs,
+        signed === 'key' ? 'not allowed on the device in time (choose Allow on the TV or projector)' : 'the device did not answer');
+      if (m.cmd === 'CNXN') { s.maxData = m.arg1 || 4096; return s; }
+      if (m.arg0 !== AUTH_TOKEN) continue;
+      // First token: sign it. A second one means the device doesn't know the key: send it, and
+      // the device asks the user to allow it.
+      if (!signed) {
+        signed = true;
+        s.send('AUTH', AUTH_SIGNATURE, 0, signToken(keyPem, m.data));
+      } else if (signed === true) {
+        signed = 'key';
+        s.closeReason = 'not allowed on the device (choose Allow, and "Always allow from this computer")';
+        s.send('AUTH', AUTH_RSAPUBLICKEY, 0, Buffer.from(`${androidPublicKey(keyPem, name)}\0`));
+        onNeedsApproval();
+      }
+    }
+  } catch (err) {
+    s.close();
+    throw err;
+  } finally {
+    if (s.closeReason && !s.error) s.closeReason = null;
+  }
+}
+
+// Runs one shell command and returns its output (at most 256 KB).
+async function shell({ command, timeoutMs = 15000, ...opts }) {
+  const s = await connect({ ...opts, timeoutMs });
+  try {
+    const st = await s.open(`shell:${command}`, timeoutMs);
+    let out = Buffer.alloc(0);
+    for (;;) {
+      const d = await st.read(timeoutMs);
+      if (d === null) break;
+      if (out.length < 256 * 1024) out = Buffer.concat([out, d]);
+    }
+    return out.toString('utf8');
+  } finally {
+    s.close();
+  }
+}
+
+// Sends a file to the device (ADB "sync:": SEND "path,mode", DATA chunks, DONE mtime; the
+// device answers OKAY or FAIL + reason). data: a Buffer. onProgress(sent, total).
+async function push({ data, remotePath, mode = 0o100644, onProgress = () => {}, timeoutMs = 60000, ...opts }) {
+  const s = await connect({ ...opts, timeoutMs: Math.min(timeoutMs, 15000) });
+  try {
+    const st = await s.open('sync:', 15000);
+    const header = (id, size) => { const b = Buffer.alloc(8); b.write(id, 0, 'ascii'); b.writeUInt32LE(size >>> 0, 4); return b; };
+    const info = Buffer.from(`${remotePath},${mode}`);
+    await st.write(Buffer.concat([header('SEND', info.length), info]));
+    const chunk = Math.max(1024, Math.min(64 * 1024, Math.floor(s.maxData / 2)));
+    for (let off = 0; off < data.length; off += chunk) {
+      const part = data.subarray(off, off + chunk);
+      await st.write(Buffer.concat([header('DATA', part.length), part]));
+      onProgress(Math.min(off + part.length, data.length), data.length);
+    }
+    await st.write(header('DONE', Math.floor(Date.now() / 1000)));
+    let reply = Buffer.alloc(0);
+    while (reply.length < 8 || (reply.subarray(0, 4).toString() === 'FAIL' && reply.length < 8 + reply.readUInt32LE(4))) {
+      const d = await st.read(timeoutMs);
+      if (d === null) break;
+      reply = Buffer.concat([reply, d]);
+    }
+    const id = reply.subarray(0, 4).toString();
+    if (id === 'FAIL') throw new Error(`the device refused the file: ${reply.subarray(8, 8 + reply.readUInt32LE(4)).toString()}`);
+    if (id !== 'OKAY') throw new Error('the device did not confirm the file');
+    st.close();
+  } finally {
+    s.close();
+  }
+}
+
+module.exports = { connect, shell, push, newKey, androidPublicKey, signToken, packet, Reader, CMD, AUTH_TOKEN, AUTH_SIGNATURE, AUTH_RSAPUBLICKEY };

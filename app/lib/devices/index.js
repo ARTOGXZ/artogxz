@@ -9,7 +9,7 @@
 
 const path = require('path');
 const crypto = require('crypto');
-const { DRIVERS, COMMANDS } = require('./drivers');
+const { DRIVERS, COMMANDS, androidInstallApk, androidUserApps, androidUninstall } = require('./drivers');
 const { readJson, writeJson } = require('../store');
 
 const MAX_DEVICES = 40;
@@ -145,6 +145,29 @@ class Devices {
       this.log(`[devices] ${drv.kind} ${cmd}: ${err.message}`);
       return { ok: false, label: `${dev.name}: ${cmd}${a.value ? ` ${a.value}` : ''}`, message: err.message };
     }
+  }
+
+  // Android devices, from Settings → Devices only (the user confirms first in main.js).
+  androidDevice(id) {
+    const dev = this.list().find((d) => d.id === id);
+    if (!dev || dev.kind !== 'android') throw new Error('not an Android device');
+    return dev;
+  }
+  async installApk(id, data, { onProgress, onNeedsApproval } = {}) {
+    const dev = this.androidDevice(id);
+    const r = await androidInstallApk(dev, this.secretFor(id), data, { onProgress, onNeedsApproval: () => onNeedsApproval && onNeedsApproval(dev), saveSecret: (s) => this.setSecret(id, s) });
+    this.log('[devices] android: installed an app');
+    return r;
+  }
+  userApps(id, { onNeedsApproval } = {}) {
+    const dev = this.androidDevice(id);
+    return androidUserApps(dev, this.secretFor(id), { onNeedsApproval: () => onNeedsApproval && onNeedsApproval(dev), saveSecret: (s) => this.setSecret(id, s) });
+  }
+  async uninstall(id, pkg) {
+    const dev = this.androidDevice(id);
+    const r = await androidUninstall(dev, this.secretFor(id), pkg, { saveSecret: (s) => this.setSecret(id, s) });
+    this.log('[devices] android: removed an app');
+    return r;
   }
 
   // What the model is told: each device's name, kind and commands.

@@ -318,3 +318,75 @@ test('Samsung: wss with the TV\'s own certificate, a token after Allow, then key
     void frame; void readFrames;
   } finally { server.close(); }
 });
+
+test('Android apps: store page from chat; APK sent in chunks, installed and its copy removed; uninstall only user apps', async () => {
+  const { androidInstallApk, androidUserApps, androidUninstall } = require('../app/lib/devices/drivers');
+  const keyPem = adb.newKey();
+  const shells = [];
+  const files = {};
+  const server = net.createServer((s) => {
+    const reader = new adb.Reader();
+    const streams = new Map(); // localId -> { kind, buf }
+    s.on('data', (chunk) => {
+      for (const m of reader.push(chunk)) {
+        if (m.cmd === 'CNXN') s.write(adb.packet('CNXN', 0x01000000, 256 * 1024, Buffer.from('device::\0')));
+        else if (m.cmd === 'OPEN') {
+          const svc = m.data.toString().replace(/\0$/, '');
+          const remote = 100 + m.arg0;
+          s.write(adb.packet('OKAY', remote, m.arg0));
+          if (svc.startsWith('shell:')) {
+            const cmd = svc.slice(6);
+            shells.push(cmd);
+            const out = cmd.startsWith('pm install') ? (files['/data/local/tmp/aeva-install.apk'] ? 'Performing Streamed Install\nSuccess\n' : 'Failure [no file]\n')
+              : cmd === 'pm list packages -3' ? 'package:org.videolan.vlc\npackage:com.example.game\n'
+              : cmd.startsWith('pm uninstall') ? 'Success\n'
+              : cmd.startsWith('rm -f') ? (delete files['/data/local/tmp/aeva-install.apk'], '')
+              : cmd.startsWith('am start') ? 'Starting: Intent { act=android.intent.action.VIEW }\n' : '';
+            if (out) s.write(adb.packet('WRTE', remote, m.arg0, Buffer.from(out)));
+            s.write(adb.packet('CLSE', remote, m.arg0));
+          } else streams.set(m.arg0, { remote, buf: Buffer.alloc(0), path: null, data: [] });
+        } else if (m.cmd === 'WRTE') {
+          const st = streams.get(m.arg0); // WRTE(computer's id, device's id)
+          s.write(adb.packet('OKAY', st.remote, m.arg0));
+          st.buf = Buffer.concat([st.buf, m.data]);
+          while (st.buf.length >= 8) {
+            const id = st.buf.subarray(0, 4).toString();
+            const n = st.buf.readUInt32LE(4);
+            if (id === 'DONE') { files[st.path] = Buffer.concat(st.data); st.buf = st.buf.subarray(8); s.write(adb.packet('WRTE', st.remote, m.arg0, Buffer.concat([Buffer.from('OKAY'), Buffer.alloc(4)]))); continue; }
+            if (st.buf.length < 8 + n) break;
+            const body = st.buf.subarray(8, 8 + n);
+            if (id === 'SEND') st.path = body.toString().split(',')[0];
+            if (id === 'DATA') { assert.ok(n <= 128 * 1024, 'chunks fit the device\'s size'); st.data.push(Buffer.from(body)); }
+            st.buf = st.buf.subarray(8 + n);
+          }
+        }
+      }
+    });
+  });
+  const port = await listen(server);
+  const d = dev('android', port);
+  const secret = { adbKey: keyPem };
+  const ctx = { saveSecret: () => {}, onNeedsApproval: () => {} };
+  try {
+    // From chat: only the store page.
+    assert.match(await DRIVERS.android.run(d, secret, 'install', 'Sky Map', ctx), /a search for "Sky Map" in the device's app store/);
+    assert.match(await DRIVERS.android.run(d, secret, 'install', 'VLC', ctx), /opened VLC in the device's app store/);
+    assert.match(await DRIVERS.android.run(d, secret, 'install', 'Netflix', ctx), /opened Netflix in the device's app store/);
+    assert.ok(shells.includes("am start -a android.intent.action.VIEW -d 'market://search?q=Sky%20Map&c=apps'"));
+    assert.ok(shells.includes("am start -a android.intent.action.VIEW -d 'market://details?id=org.videolan.vlc'"));
+    assert.ok(shells.includes("am start -a android.intent.action.VIEW -d 'market://details?id=com.netflix.ninja'"));
+    await assert.rejects(DRIVERS.android.run(d, secret, 'install', "x'; reboot; '", ctx), /give the app's name/);
+    // From Settings: an APK, sent in pieces, installed, then its copy removed.
+    const apk = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), crypto.randomBytes(300 * 1024)]);
+    const progress = [];
+    assert.strictEqual(await androidInstallApk(d, secret, apk, { ...ctx, onProgress: (a, b) => progress.push([a, b]) }), 'installed');
+    assert.ok(progress.length >= 3 && progress[progress.length - 1][0] === apk.length, 'progress in chunks');
+    assert.ok(shells.includes('pm install -r /data/local/tmp/aeva-install.apk'));
+    assert.ok(shells.includes('rm -f /data/local/tmp/aeva-install.apk'), 'the copy on the device is removed');
+    await assert.rejects(androidInstallApk(d, secret, Buffer.from('not a zip'), ctx), /not an APK/);
+    assert.deepStrictEqual(await androidUserApps(d, secret, ctx), ['com.example.game', 'org.videolan.vlc']);
+    assert.strictEqual(await androidUninstall(d, secret, 'org.videolan.vlc', ctx), 'removed');
+    await assert.rejects(androidUninstall(d, secret, 'com.android.tv.settings', ctx), /only apps that were installed/);
+    await assert.rejects(androidUninstall(d, secret, 'x; reboot', ctx), /not an app name/);
+  } finally { server.close(); }
+});

@@ -57,7 +57,7 @@ function actionRules(platform, shortcuts = [], devices = []) {
       ? `<do action="shortcut" name="exact name"/>  run one of the user's Shortcuts. Theirs are: ${shortcuts.map((s) => `"${s}"`).join(', ')}. Only these exist; use one when it clearly matches what they ask (for example a Focus or Do Not Disturb shortcut).`
       : '',
     devices.length
-      ? `<do action="device" device="exact name" command="power" value="on"/>  control a device on the user's network. Theirs: ${devices.map((d) => `"${d.name}" (${d.label}: ${d.commands.join(', ')})`).join('; ')}. Commands and values: power on|off|toggle; input hdmi1..hdmi4; volume up|down|mute|unmute; key home|back|up|down|left|right|ok|menu|play|pause; app <app name>; brightness 0-100; color <name or #rrggbb>; warmth warm|neutral|cool|<kelvin>; blank on|off (projector picture); status. For Hue, add target="room or light name" to control one room; without it, all lights. Use only a command that device lists.`
+      ? `<do action="device" device="exact name" command="power" value="on"/>  control a device on the user's network. Theirs: ${devices.map((d) => `"${d.name}" (${d.label}: ${d.commands.join(', ')})`).join('; ')}. Commands and values: power on|off|toggle; input hdmi1..hdmi4; volume up|down|mute|unmute; key home|back|up|down|left|right|ok|menu|play|pause; app <app name>; install <app name> (Android: opens it in the device's app store for the user to press Install); brightness 0-100; color <name or #rrggbb>; warmth warm|neutral|cool|<kelvin>; blank on|off (projector picture); status. For Hue, add target="room or light name" to control one room; without it, all lights. Use only a command that device lists.`
       : '',
   ].filter(Boolean);
   return [

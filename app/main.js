@@ -1587,6 +1587,43 @@ ipcMain.handle('devices:add', async (_e, d) => {
 ipcMain.handle('devices:rename', (_e, id, name) => { try { devices.rename(String(id), name); return { ok: true, list: deviceView() }; } catch (err) { return { error: err.message }; } });
 ipcMain.handle('devices:password', (_e, id, pw) => { try { devices.setPassword(String(id), pw); return { ok: true }; } catch (err) { return { error: err.message }; } });
 ipcMain.handle('devices:remove', (_e, id) => { devices.remove(String(id)); return { ok: true, list: deviceView() }; });
+// Android: install an APK from this computer, list and remove apps. Each asks the user first
+// in a system dialog; the model can't do these (it can only open an app's store page).
+const askApproval = (dev) => notify(`Allow Aeva on ${dev.name}: it is asking on its screen.`);
+ipcMain.handle('devices:installApk', async (_e, id) => {
+  let dev;
+  try { dev = devices.androidDevice(String(id)); } catch (err) { return { error: err.message }; }
+  const pick = await dialog.showOpenDialog(win, { title: `Choose an app (APK) to install on ${dev.name}`, properties: ['openFile'], filters: [{ name: 'Android apps', extensions: ['apk'] }] });
+  if (pick.canceled || !pick.filePaths[0]) return { cancelled: true };
+  const file = pick.filePaths[0];
+  const size = fs.statSync(file).size;
+  const ok = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Install', 'Cancel'], defaultId: 1, cancelId: 1,
+    message: `Install ${path.basename(file)} on ${dev.name}?`,
+    detail: `${(size / 1e6).toFixed(1)} MB. Apps can do anything on the device that Android allows them to. Only install apps from sources you trust. If an app with the same name is already there, it is updated.`,
+  });
+  if (ok.response !== 0) return { cancelled: true };
+  try {
+    let last = 0;
+    await devices.installApk(dev.id, fs.readFileSync(file), {
+      onNeedsApproval: askApproval,
+      onProgress: (sent, total) => { const pct = Math.floor((sent / total) * 100); if (pct >= last + 25) { last = pct; notify(`Sending to ${dev.name}: ${pct}%`); } },
+    });
+    return { ok: true, message: `Installed ${path.basename(file)} on ${dev.name}` };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+ipcMain.handle('devices:apps', async (_e, id) => {
+  try { return { apps: await devices.userApps(String(id), { onNeedsApproval: askApproval }) }; } catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('devices:uninstall', async (_e, id, pkg) => {
+  let dev;
+  try { dev = devices.androidDevice(String(id)); } catch (err) { return { error: err.message }; }
+  const ok = await dialog.showMessageBox(win, { type: 'warning', buttons: ['Remove', 'Cancel'], defaultId: 1, cancelId: 1, message: `Remove ${String(pkg)} from ${dev.name}?`, detail: 'Its data on the device is removed too.' });
+  if (ok.response !== 0) return { cancelled: true };
+  try { await devices.uninstall(dev.id, String(pkg)); return { ok: true }; } catch (err) { return { error: err.message }; }
+});
 // Try a device from Settings: its status (or a command), the same way the model's commands run.
 ipcMain.handle('devices:try', async (_e, id, command, value) => {
   const dev = devices.list().find((d) => d.id === String(id));

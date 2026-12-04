@@ -241,7 +241,7 @@ const ANDROID_APPS = {
 };
 const androidDriver = {
   kind: 'android', label: 'Android TV / Google TV / Android projector', port: 5555,
-  commands: ['power', 'input', 'volume', 'key', 'app', 'status'],
+  commands: ['power', 'input', 'volume', 'key', 'app', 'install', 'status'],
   async run(dev, secret, cmd, value, ctx = {}) {
     let s = secret;
     if (!s || !s.adbKey) { s = { ...(s || {}), adbKey: adb.newKey() }; ctx.saveSecret(s); }
@@ -265,6 +265,18 @@ const androidDriver = {
       await sh(`monkey -p ${pkg} -c android.intent.category.LAUNCHER 1`);
       return `opened ${value}`;
     }
+    // Install: opens the app's page in the device's store (Google Play, or another store that
+    // opens market:// links); the user presses Install with the remote. APK files from the
+    // computer are installed from Settings → Devices (androidInstallApk), after a confirmation.
+    if (cmd === 'install') {
+      const want = String(value || '').trim();
+      if (!/^[\p{L}\p{N} +&.'-]{1,40}$/u.test(want)) throw new Error('give the app\'s name');
+      const pkg = ANDROID_APPS[want.toLowerCase()];
+      const uri = pkg ? `market://details?id=${pkg}` : `market://search?q=${encodeURIComponent(want).replace(/'/g, '%27')}&c=apps`;
+      const out = await sh(`am start -a android.intent.action.VIEW -d '${uri}'`);
+      if (/Error|unable to resolve/i.test(out)) throw new Error('this device has no app store that Aeva can open (no Google Play): install an APK file from Settings → Devices instead');
+      return `opened ${pkg ? want : `a search for "${want}"`} in the device's app store: press Install with the remote`;
+    }
     if (cmd === 'status') {
       const model = (await sh('getprop ro.product.model')).trim();
       const awake = /mWakefulness=Awake/.test(await sh('dumpsys power | grep mWakefulness'));
@@ -273,6 +285,42 @@ const androidDriver = {
     throw new Error('not supported');
   },
 };
+
+// From Settings → Devices only, after the user confirmed: an APK file from the computer is
+// sent to the device and installed with the package manager, then the copy is removed.
+const APK_TMP = '/data/local/tmp/aeva-install.apk';
+function androidKey(secret, ctx) {
+  if (secret && secret.adbKey) return secret.adbKey;
+  const s = { ...(secret || {}), adbKey: adb.newKey() };
+  ctx.saveSecret(s);
+  return s.adbKey;
+}
+async function androidInstallApk(dev, secret, data, ctx = {}) {
+  if (!Buffer.isBuffer(data) || data.length < 4 || data.readUInt32LE(0) !== 0x04034b50) throw new Error('that is not an APK file (an Android app file is a zip)');
+  if (data.length > 1024 * 1024 * 1024) throw new Error('that file is over 1 GB');
+  const conn = { host: dev.host, port: dev.port || 5555, keyPem: androidKey(secret, ctx), onNeedsApproval: ctx.onNeedsApproval, name: 'aeva@computer' };
+  await adb.push({ ...conn, data, remotePath: APK_TMP, onProgress: ctx.onProgress, timeoutMs: 120000 });
+  try {
+    const out = await adb.shell({ ...conn, command: `pm install -r ${APK_TMP}`, timeoutMs: 180000 });
+    if (!/Success/.test(out)) throw new Error(`the device didn't install it: ${out.trim().slice(0, 200) || 'no reason given'}`);
+    return 'installed';
+  } finally {
+    await adb.shell({ ...conn, command: `rm -f ${APK_TMP}` }).catch(() => {});
+  }
+}
+// Apps the user installed (not the system's), and removing one of them.
+async function androidUserApps(dev, secret, ctx = {}) {
+  const out = await adb.shell({ host: dev.host, port: dev.port || 5555, keyPem: androidKey(secret, ctx), onNeedsApproval: ctx.onNeedsApproval, command: 'pm list packages -3' });
+  return out.split('\n').map((l) => l.replace(/^package:/, '').trim()).filter((p) => /^[a-zA-Z0-9_.]+$/.test(p)).sort();
+}
+async function androidUninstall(dev, secret, pkg, ctx = {}) {
+  if (!/^[a-zA-Z0-9_.]{3,200}$/.test(String(pkg))) throw new Error('not an app name');
+  const apps = await androidUserApps(dev, secret, ctx);
+  if (!apps.includes(pkg)) throw new Error('only apps that were installed on the device (not its own system apps) can be removed');
+  const out = await adb.shell({ host: dev.host, port: dev.port || 5555, keyPem: androidKey(secret, ctx), command: `pm uninstall ${pkg}` });
+  if (!/Success/.test(out)) throw new Error(`the device didn't remove it: ${out.trim().slice(0, 200)}`);
+  return 'removed';
+}
 
 // ---------- WiZ bulbs (UDP 38899, no pairing) ----------
 const wizDriver = {
@@ -402,6 +450,6 @@ const goveeDriver = {
 };
 
 const DRIVERS = Object.fromEntries([pjlinkDriver, rokuDriver, samsungDriver, androidDriver, wizDriver, hueDriver, yeelightDriver, goveeDriver].map((d) => [d.kind, d]));
-const COMMANDS = ['power', 'input', 'volume', 'key', 'app', 'brightness', 'color', 'warmth', 'blank', 'status'];
+const COMMANDS = ['power', 'input', 'volume', 'key', 'app', 'install', 'brightness', 'color', 'warmth', 'blank', 'status'];
 
-module.exports = { DRIVERS, COMMANDS, KEYS, parseColor, parseKelvin, parsePercent, parseOnOff, parseHdmi, rgbToXy, pjlinkCommand, samsungKey, huePair, httpRequest, udpRequest, ANDROID_APPS };
+module.exports = { androidInstallApk, androidUserApps, androidUninstall, DRIVERS, COMMANDS, KEYS, parseColor, parseKelvin, parsePercent, parseOnOff, parseHdmi, rgbToXy, pjlinkCommand, samsungKey, huePair, httpRequest, udpRequest, ANDROID_APPS };

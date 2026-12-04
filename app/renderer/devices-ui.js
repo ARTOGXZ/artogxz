@@ -14,7 +14,7 @@ const PAIR_HELP = {
   govee: 'Turn on "LAN Control" for the light in the Govee Home app (not every Govee light has it).',
 };
 
-let devState = { devices: [], kinds: [], found: null, searching: false, adding: null };
+let devState = { devices: [], kinds: [], found: null, searching: false, adding: null, appsFor: null, apps: null };
 
 async function renderDevicesPage() {
   const body = $('#devices-body');
@@ -59,6 +59,45 @@ async function renderDevicesPage() {
     del.onclick = async () => { if (window.confirm(`Remove ${d.name}? Aeva won't control it any more.`)) { await pai.devices('remove', d.id); renderDevicesPage(); } };
     row.append(lab, tryBtn, rename, del);
     g.append(row);
+    // Android devices: install an APK from this computer, see and remove installed apps.
+    if (d.kind === 'android') {
+      const more = el('div', 'cell tpl-row');
+      const apk = el('button', 'pill', 'Install an app (APK)…');
+      apk.onclick = async () => {
+        apk.disabled = true;
+        apk.textContent = 'Installing…';
+        const r = await pai.devices('installApk', d.id);
+        apk.disabled = false;
+        apk.textContent = 'Install an app (APK)…';
+        if (r.error) toast(r.error, 'error', 9000); else if (r.ok) toast(r.message, 'ok', 5000);
+      };
+      const appsBtn = el('button', 'pill', devState.appsFor === d.id ? 'Hide apps' : 'Installed apps');
+      appsBtn.onclick = async () => {
+        if (devState.appsFor === d.id) { devState.appsFor = null; devState.apps = null; renderDevicesPage(); return; }
+        appsBtn.disabled = true;
+        const r = await pai.devices('apps', d.id);
+        if (r.error) { toast(r.error, 'error', 8000); appsBtn.disabled = false; return; }
+        devState.appsFor = d.id;
+        devState.apps = r.apps;
+        renderDevicesPage();
+      };
+      more.append(el('span', 'label sub', 'Apps on this device'), apk, appsBtn);
+      g.append(more);
+      if (devState.appsFor === d.id && devState.apps) {
+        if (!devState.apps.length) g.append(el('div', 'cell', 'No apps installed besides the device\'s own.'));
+        for (const pkg of devState.apps) {
+          const r = el('div', 'cell tpl-row');
+          const rm = el('button', 'pill danger-text', 'Remove');
+          rm.onclick = async () => {
+            const res = await pai.devices('uninstall', d.id, pkg);
+            if (res.error) toast(res.error, 'error', 8000);
+            else if (res.ok) { devState.apps = devState.apps.filter((x) => x !== pkg); toast(`Removed ${pkg}`, 'ok', 3000); renderDevicesPage(); }
+          };
+          r.append(el('span', 'label sub', pkg), rm);
+          g.append(r);
+        }
+      }
+    }
   }
   body.append(g);
   if (devState.devices.length) body.append(el('p', 'footnote', 'Say for example: "Aeva, turn on the projector", "switch the TV to HDMI 2", "dim the lights to 30%", "make the bedroom lights warm", "open YouTube on the TV". Commands need "Let Aeva do things on this computer" on (Settings → Answers).'));

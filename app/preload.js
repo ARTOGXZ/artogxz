@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('pai', {
   send: (id, history, thinking, wake, template, voice, skill, direct) => ipcRenderer.send('chat:send', { id, history, thinking, wake: Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct) }),
   skills: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`skills:${name}`, arg) : Promise.resolve(null)),
   decideDraft: (id, save) => ipcRenderer.invoke('drafts:decide', id, Boolean(save)),
-  devices: (name, ...args) => (['list', 'discover', 'add', 'rename', 'password', 'remove', 'try'].includes(name) ? ipcRenderer.invoke(`devices:${name}`, ...args) : Promise.resolve(null)),
+  devices: (name, ...args) => (['list', 'discover', 'add', 'rename', 'password', 'remove', 'try', 'installApk', 'apps', 'uninstall'].includes(name) ? ipcRenderer.invoke(`devices:${name}`, ...args) : Promise.resolve(null)),
   backup: (name) => (['info', 'choose', 'now', 'show', 'off'].includes(name) ? ipcRenderer.invoke(`backup:${name}`) : Promise.resolve(null)),
   selfTest: (fromWindow) => ipcRenderer.invoke('selftest:run', fromWindow || {}),
   onSelfTestProgress: (cb) => ipcRenderer.on('selftest:progress', (_e, m) => cb(m)),

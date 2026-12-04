@@ -45,9 +45,10 @@ Operating systems no longer allow programs to start automatically when a USB dri
 
 Before a chat starts, the window shows the date, a large clock and tiles in the style of Apple's widgets:
 
-- **Weather:** place, temperature, conditions, today's high and low, coloured by the sky (day, night, cloud, rain, snow, storm). Click to ask about tomorrow. With internet use off it says so and links to Settings → Location & weather.
+- **Weather** (full width): place, temperature, conditions, today's high and low, and the next 3 days (picture, high, low, and the chance of rain when it is 20% or more). Coloured by the sky (day, night, cloud, rain, snow, storm). Click to ask about tomorrow; point at a day for details. With internet use off it says so and links to Settings → Location & weather.
 - **Calendar:** today's date and the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Not connected: a link to Settings → Mail & Calendar.
 - **Reminders:** the timers and reminders that are running. **+** adds one (text, day within the next week, time); the circle marks it done and removes it. Timers count down.
+- The clock, place and weather line under the header is hidden on this screen, since the widgets show the same; it comes back once a chat starts. A heat warning always shows.
 - **Morning summary**, then round buttons for Screen, Voice, Document and Write (only the ones this mode supports), and the vault notice when it's locked.
 
 ### Show me where (pointing)
@@ -209,7 +210,7 @@ Animation depends on the device. Full mode gets spring animations, the glowing o
 
 ### Time, location and weather
 
-Every question carries a short note with the local time from the computer and, when internet use is on, the approximate location and the 3-day forecast. The clock, location and current weather also show under the header.
+Every question carries a short note with the local time from the computer and, when internet use is on, the approximate location and the forecast for today and the next 3 days. The clock, location and current weather also show under the header.
 
 - **Location:** detected from the internet address (city level) via get.geojs.io, falling back to ipapi.co. You can set a city in Settings instead.
 - **Weather:** from Open-Meteo, a free service with no account, refreshed every 30 minutes. When offline, the last weather is used for up to 12 hours, marked as old. Questions never wait for the weather; it updates in the background.

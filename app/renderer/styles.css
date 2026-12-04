@@ -230,7 +230,7 @@ body:not(.motion-off) .typing i { animation: typing 1.1s ease-in-out infinite; }
 
 /* Widgets: Apple-style tiles. Two small squares, then wide ones. */
 .widgets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.slot-rem { grid-column: 1 / -1; }
+.slot-weather { grid-column: 1 / -1; }
 .slot { display: flex; min-width: 0; }
 .widget {
   flex: 1; min-width: 0; position: relative; border: 0; text-align: left; cursor: default;
@@ -239,17 +239,33 @@ body:not(.motion-off) .typing i { animation: typing 1.1s ease-in-out infinite; }
 }
 button.widget { cursor: pointer; }
 button.widget:hover { filter: brightness(1.06); }
-.slot-weather .widget, .slot-cal .widget { aspect-ratio: 1 / 0.92; min-height: 140px; }
-body:not(.motion-off) .slot .widget { animation: msg-in var(--t-slow) var(--ease-out) both; }
-body:not(.motion-off) .slot-cal .widget { animation-delay: 40ms; }
-body:not(.motion-off) .slot-rem .widget { animation-delay: 80ms; }
+.slot-cal .widget, .slot-rem .widget { min-height: 150px; }
+.slot-weather .widget { min-height: 128px; }
+.slot-weather .widget.w-empty { min-height: 0; }
+body:not(.motion-off) .slot .widget.intro { animation: msg-in var(--t-slow) var(--ease-out) both; }
+body:not(.motion-off) .slot-cal .widget.intro { animation-delay: 40ms; }
+body:not(.motion-off) .slot-rem .widget.intro { animation-delay: 80ms; }
+@media (prefers-color-scheme: light) { button.widget:not(.w-weather):hover { filter: brightness(0.97); } }
+/* The header's clock, place and weather repeat the widgets: hide them on the start screen (heat warnings stay). */
+body:has(#messages > .welcome) #liveline:not(:has(.heat)) { display: none; }
+body:has(#messages > .welcome) #liveline > :not(.heat) { display: none; }
 .w-title { font-size: 13px; font-weight: 600; }
 .w-note { font-size: 12px; line-height: 1.35; color: var(--text-2); margin-top: 6px; }
 .w-link { margin-top: auto; align-self: flex-start; border: 0; background: none; padding: 0; color: var(--accent); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .w-more { font-size: 11px; color: var(--text-2); margin-top: 2px; }
 
 /* Weather */
-.w-weather { color: #fff; }
+.w-weather { color: #fff; flex-direction: row; gap: 10px; align-items: stretch; }
+.w-weather.w-empty { flex-direction: column; }
+.w-now { display: flex; flex-direction: column; min-width: 0; flex: 1 1 42%; }
+.w-forecast { flex: 1 1 58%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding-left: 10px; border-left: 0.5px solid rgba(255, 255, 255, 0.25); }
+.w-day { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 3px; min-width: 0; }
+.w-day-name { font-size: 12px; font-weight: 600; opacity: 0.9; }
+.w-day-ico svg { width: 22px; height: 22px; stroke-width: 1.8; }
+.w-day-rain { font-size: 10.5px; font-weight: 600; color: #bfe3ff; min-height: 14px; }
+.w-day-t { display: flex; flex-direction: column; align-items: center; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.w-day-t .hi { font-size: 13px; font-weight: 600; }
+.w-day-t .lo { font-size: 12px; opacity: 0.7; }
 .w-weather.w-empty { color: var(--text); }
 .w-weather.sky-day { background: linear-gradient(180deg, #2f86de 0%, #59a8ee 100%); }
 .w-weather.sky-night { background: linear-gradient(180deg, #0b1430 0%, #253a6a 100%); }
@@ -285,6 +301,8 @@ body:not(.motion-off) .slot-rem .widget { animation-delay: 80ms; }
 .w-add { width: 26px; height: 26px; border: 0; border-radius: 50%; display: grid; place-items: center; background: var(--fill); color: var(--orange); cursor: pointer; flex: none; }
 .w-add svg { width: 14px; height: 14px; stroke-width: 2.4; }
 .w-add:hover { background: var(--fill-2); }
+.w-add svg { transition: transform var(--t-med) var(--ease-out); }
+.w-rem.form-open .w-add svg { transform: rotate(45deg); }
 .w-rem-list { display: flex; flex-direction: column; }
 .w-rem .w-note { margin-top: 0; }
 .w-rem-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; border-top: 0.5px solid var(--separator); transition: opacity var(--t-med); }
@@ -300,8 +318,10 @@ body:not(.motion-off) .slot-rem .widget { animation-delay: 80ms; }
 .w-rem-form { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px; }
 .w-rem-form input, .w-rem-form select { font: inherit; font-size: 13px; color: var(--text); background: var(--fill-2); border: 0; border-radius: 8px; padding: 6px 9px; min-width: 0; }
 .w-rem-form input[type="time"] { color-scheme: inherit; }
-.w-rem-form-row { display: flex; gap: 6px; }
-.w-rem-form-row select { flex: 1; }
+.w-rem-form-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.w-rem-form-row input[type="time"] { flex: 1; padding-right: 4px; }
+.w-rem-form input[type="time"]::-webkit-calendar-picker-indicator { display: none; }
+.w-rem-form-row select { flex: 1 1 100%; }
 .w-rem-form-row .btn { flex: none; }
 
 /* Quick actions: round buttons with labels, like Control Center */
@@ -574,7 +594,7 @@ pre.plain { white-space: pre-wrap; word-break: break-word; font: 12px/1.55 ui-mo
 @keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-body.motion-reduced .msg.enter, body.motion-reduced .slot .widget { animation-name: fade-in !important; }
+body.motion-reduced .msg.enter, body.motion-reduced .slot .widget.intro { animation-name: fade-in !important; }
 body.motion-reduced .sheet:not([hidden]), body.motion-reduced .page.push, body.motion-reduced .page.pop, body.motion-reduced .viewer:not([hidden]) { animation-name: fade-in !important; }
 body.motion-reduced.mode-panel #panel { animation-name: fade-in; }
 .section-label { font-size: 11.5px; color: var(--text-2); margin: 0 0 6px 14px; text-transform: uppercase; letter-spacing: 0.02em; }

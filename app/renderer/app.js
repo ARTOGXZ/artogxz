@@ -310,10 +310,10 @@ function briefCard() {
 // Quick actions under the widgets. Weather and calendar have their own widgets now.
 const QUICK = [
   { icon: 'screen', color: 'var(--accent)', label: 'Screen', ask: 'Explain what\'s on my screen', when: (f) => f.screen, run: (t) => askAboutScreen(t) },
-  { icon: 'mic', color: 'var(--pink)', label: 'Voice', when: (f) => f.voice, run: () => toggleMic() },
-  { icon: 'doc', color: 'var(--teal)', label: 'Document', when: (f) => f.files, run: () => { input.value = 'Summarise this document in a few bullet points.'; autoSize(); updateSend(); $('#file-input').click(); } },
-  { icon: 'pen', color: 'var(--indigo)', label: 'Write', ask: 'Write a polite email declining a meeting', when: () => true, run: () => { input.value = 'Write an email '; autoSize(); updateSend(); input.focus(); } },
-  { icon: 'bookmark', color: 'var(--green)', label: 'Remember', when: () => app.vault && app.vault.unlocked && settings.memoryEnabled, run: () => { input.value = 'Remember that '; autoSize(); updateSend(); input.focus(); } },
+  { icon: 'mic', color: 'var(--pink)', label: 'Voice', tip: 'Ask by voice', when: (f) => f.voice, run: () => toggleMic() },
+  { icon: 'doc', color: 'var(--teal)', label: 'Document', tip: 'Pick a document to summarise', when: (f) => f.files, run: () => { input.value = 'Summarise this document in a few bullet points.'; autoSize(); updateSend(); $('#file-input').click(); } },
+  { icon: 'pen', color: 'var(--indigo)', label: 'Write', tip: 'Start writing an email', when: () => true, run: () => { input.value = 'Write an email '; autoSize(); updateSend(); input.focus(); } },
+  { icon: 'bookmark', color: 'var(--green)', label: 'Remember', tip: 'Tell Aeva something to remember', when: () => app.vault && app.vault.unlocked && settings.memoryEnabled, run: () => { input.value = 'Remember that '; autoSize(); updateSend(); input.focus(); } },
 ];
 
 const tz = () => (app.live && app.live.timeZone) || undefined;
@@ -368,7 +368,28 @@ function weatherWidget() {
   cond.innerHTML = svg(icon);
   cond.append(el('span', null, card.cond.charAt(0).toUpperCase() + card.cond.slice(1)));
   const hl = el('div', 'w-hl', `H:${today.hi}°  L:${today.lo}°`);
-  w.append(place, temp, cond, hl);
+  const nowCol = el('div', 'w-now');
+  nowCol.append(place, temp, cond, hl);
+  w.append(nowCol);
+  // The next 3 days: weekday, picture, high and low, chance of rain when it matters.
+  const next = card.days.slice(1, 4);
+  if (next.length) {
+    const fc = el('div', 'w-forecast');
+    next.forEach((d, i) => {
+      const col = el('div', 'w-day');
+      const name = i === 0 ? 'Tmrw' : new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d.date}T12:00:00Z`));
+      const ico = el('div', 'w-day-ico');
+      ico.innerHTML = svg(skyOf(d.code, 1).icon);
+      col.append(el('div', 'w-day-name', name), ico);
+      col.append(el('div', 'w-day-rain', d.rain >= 20 ? `${d.rain}%` : ''));
+      const t = el('div', 'w-day-t');
+      t.append(el('span', 'hi', `${d.hi}°`), el('span', 'lo', `${d.lo}°`));
+      col.append(t);
+      col.title = `${new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone: 'UTC' }).format(new Date(`${d.date}T12:00:00Z`))}: ${d.hi}° / ${d.lo}°${d.rain != null ? `, ${d.rain}% chance of rain` : ''}`;
+      fc.append(col);
+    });
+    w.append(fc);
+  }
   return w;
 }
 
@@ -441,8 +462,9 @@ function remindersWidget() {
   const count = el('span', 'w-count', String(items.length));
   const add = el('button', 'w-add');
   add.innerHTML = svg('plus');
-  add.title = 'New reminder';
-  add.setAttribute('aria-label', 'New reminder');
+  add.title = reminderFormOpen ? 'Cancel' : 'New reminder';
+  add.setAttribute('aria-label', add.title);
+  if (reminderFormOpen) w.classList.add('form-open');
   add.onclick = () => { reminderFormOpen = !reminderFormOpen; refreshWidgets(true); };
   head.append(ico, el('span', 'w-title', 'Reminders'), count, add);
   w.append(head);
@@ -515,7 +537,7 @@ function quickActions(f) {
     ico.style.background = q.color;
     ico.innerHTML = svg(q.icon);
     b.append(ico, el('span', 'q-label', q.label));
-    b.title = q.ask || q.label;
+    b.title = q.tip || q.ask || q.label;
     b.onclick = () => q.run(q.ask);
     row.append(b);
   }
@@ -525,6 +547,7 @@ function quickActions(f) {
 // The parts of the start screen that change often (clock, weather, reminders, calendar)
 // are redrawn in place, and only when what they show has changed.
 const widgetKeys = {};
+let introWidgets = false;
 function refreshWidgets(force) {
   const box = $('#widgets');
   if (!box) return;
@@ -539,6 +562,8 @@ function refreshWidgets(force) {
   }
   const date = $('#w-today');
   if (date) date.textContent = fmt({ weekday: 'long', day: 'numeric', month: 'long' }, now);
+  const hi = $('#w-greeting');
+  if (hi) hi.textContent = greeting();
   const minute = Math.floor(Date.now() / 60000);
   const parts = {
     weather: [weatherWidget, [app.live && app.live.internet, app.live && app.live.location, app.live && app.live.weather]],
@@ -552,10 +577,12 @@ function refreshWidgets(force) {
     if (!force && widgetKeys[id] === key && slot.firstChild) continue;
     if (id === 'rem' && reminderFormOpen && !force && slot.firstChild) continue; // don't wipe a half-typed reminder
     widgetKeys[id] = key;
-    slot.replaceChildren(make());
+    const node = make();
+    if (introWidgets) node.classList.add('intro');
+    slot.replaceChildren(node);
   }
 }
-setInterval(() => { if (!history.length && !current) refreshWidgets(); }, 20 * 1000);
+setInterval(() => { if (!history.length && !current) { refreshWidgets(); loadCalendar(); } }, 20 * 1000);
 
 function renderWelcome() {
   lastWelcomeKey = '';
@@ -568,6 +595,7 @@ function renderWelcome() {
   const left = el('div', 'hello-l');
   left.append(el('div', 'today', ''), el('h3', null, greeting()), el('div', 'sub', `Running privately on this ${app.hw.identity.name}`));
   left.firstChild.id = 'w-today';
+  left.children[1].id = 'w-greeting';
   const clockEl = el('div', 'big-clock');
   clockEl.id = 'w-clock';
   hello.append(left, clockEl);
@@ -603,7 +631,9 @@ function renderWelcome() {
   }
   messagesEl.append(w);
   for (const k of Object.keys(widgetKeys)) delete widgetKeys[k];
+  introWidgets = true;
   refreshWidgets(true);
+  introWidgets = false;
   loadCalendar();
 }
 

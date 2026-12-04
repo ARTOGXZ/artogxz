@@ -75,7 +75,7 @@ function weatherUrl(loc, unit) {
     current: 'temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,is_day',
     daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset',
     timezone: 'auto',
-    forecast_days: '3',
+    forecast_days: '4', // today and the next 3 days (the start screen's forecast)
   });
   if (unit === 'F') {
     p.set('temperature_unit', 'fahrenheit');

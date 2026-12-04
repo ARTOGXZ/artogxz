@@ -109,6 +109,24 @@ function describeWeather(data, unit) {
     days,
     short: `${weatherIcon(c.weather_code, c.is_day)} ${T(c.temperature_2m)} ${cond}`,
     observedAt: hhmm(c.time),
+    // Numbers for the start screen's weather widget.
+    card: {
+      unit,
+      temp: Math.round(c.temperature_2m),
+      feels: Math.round(c.apparent_temperature),
+      code: c.weather_code,
+      isDay: c.is_day ? 1 : 0,
+      cond,
+      sunrise: d.sunrise && d.sunrise[0] ? hhmm(d.sunrise[0]) : '',
+      sunset: d.sunset && d.sunset[0] ? hhmm(d.sunset[0]) : '',
+      days: (d.time || []).map((date, i) => ({
+        date,
+        code: d.weather_code[i],
+        hi: Math.round(d.temperature_2m_max[i]),
+        lo: Math.round(d.temperature_2m_min[i]),
+        rain: d.precipitation_probability_max ? d.precipitation_probability_max[i] : null,
+      })),
+    },
   };
 }
 
@@ -257,7 +275,7 @@ class LiveInfo {
       timeZone: this.timeZone,
       unit: this.unit(loc),
       location: loc ? { name: loc.name, short: loc.short, source: loc.source } : null,
-      weather: w ? { short: w.short, now: w.now, days: w.days, fetchedAt: w.fetchedAt, stale: w.age > 2 * WEATHER_TTL } : null,
+      weather: w ? { short: w.short, now: w.now, days: w.days, card: w.card, fetchedAt: w.fetchedAt, stale: w.age > 2 * WEATHER_TTL } : null,
       error: s.liveInternet ? this.error : null,
     };
   }

@@ -386,7 +386,7 @@ class Actions extends EventEmitter {
     const ms = t.due - this.now();
     t.handle = setTimeout(() => {
       this.timers.delete(t.id);
-      this.emit('timer', { id: t.id, kind: t.kind, label: t.label, text: t.text });
+      this.emit('timer', { id: t.id, kind: t.kind, label: t.label, text: t.text, ...(t.due < this.now() - 60000 ? { missed: true } : {}) });
     }, Math.max(0, ms));
     if (t.handle.unref) t.handle.unref();
     this.timers.set(t.id, t);
@@ -422,6 +422,27 @@ class Actions extends EventEmitter {
     }
     if (n) this.emit('change', this.list());
     return n ? [true, `cancelled ${n}`] : [false, 'no such timer'];
+  }
+
+  // Cancel one timer or reminder by its id (the start screen's reminder list).
+  cancelId(id) {
+    const t = this.timers.get(Number(id));
+    if (!t) return false;
+    clearTimeout(t.handle);
+    this.timers.delete(t.id);
+    this.emit('change', this.list());
+    return true;
+  }
+
+  // Reminders saved before the app quit. Ones that came due while it was closed
+  // (up to 7 days ago) fire at once, marked missed; timers are not brought back.
+  restore(saved) {
+    const now = this.now();
+    for (const r of Array.isArray(saved) ? saved : []) {
+      const due = Number(r && r.due);
+      if (!r || r.kind !== 'remind' || !Number.isFinite(due) || due < now - MAX_REMIND_MS || due > now + MAX_REMIND_MS) continue;
+      this.schedule({ id: this.nextId++, kind: 'remind', label: '', text: String(r.text || '').slice(0, 200), due });
+    }
   }
 
   list() {

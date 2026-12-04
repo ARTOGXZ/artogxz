@@ -1101,13 +1101,47 @@ function applyWake() {
   publish({ wake: wake.state() });
 }
 wake.on('state', (st) => publish({ wake: st }));
-actions.on('change', (list) => publish({ timers: list }));
+// Reminders are kept, encrypted, in a file for this computer, so they survive a restart.
+const reminderFile = new SecretFile({ dir: paths.data, name: 'reminders', cipher: keystore });
+let remindersRestored = false; // nothing is saved until the saved ones are back, or they'd be overwritten
+function saveReminders(list) {
+  if (!remindersRestored || !reminderFile.available()) return;
+  try {
+    reminderFile.set('list', list.filter((t) => t.kind === 'remind').map((t) => ({ kind: t.kind, text: t.text, due: t.due })));
+  } catch (err) { console.log(`[reminders] not saved: ${err.message}`); }
+}
+actions.on('change', (list) => { publish({ timers: list }); saveReminders(list); });
 actions.on('timer', (t) => {
-  const title = t.kind === 'timer' ? `Timer${t.label ? `: ${t.label}` : ''} is done` : 'Reminder';
+  const title = t.kind === 'timer' ? `Timer${t.label ? `: ${t.label}` : ''} is done` : t.missed ? 'Missed reminder' : 'Reminder';
   const body = t.kind === 'timer' ? 'Aeva' : t.text;
   try { if (Notification.isSupported()) new Notification({ title, body, silent: true }).show(); } catch { /* no notifications */ }
   if (win && !win.isDestroyed()) win.webContents.send('timer', t);
   publish({ timers: actions.list() });
+});
+function restoreReminders() { // after app ready: the keychain may not be usable before
+  try { if (reminderFile.available()) actions.restore(reminderFile.get('list')); } catch (err) { console.log(`[reminders] not restored: ${err.message}`); }
+  remindersRestored = true;
+  saveReminders(actions.list());
+}
+
+// The start screen's widgets: add or remove a reminder, and today's calendar.
+ipcMain.handle('reminders:add', (_e, at, text) => {
+  const [ok, detail] = actions.addReminder({ at: String(at || '').slice(0, 40), text: String(text || '').slice(0, 200) });
+  return ok ? { ok: true, detail } : { error: detail };
+});
+ipcMain.handle('reminders:cancel', (_e, id) => ({ ok: actions.cancelId(id) }));
+let todayCache = null; // { day, at, events } kept for 5 minutes
+ipcMain.handle('calendar:today', async (_e, force) => {
+  if (!gcal.connected) return { connected: false };
+  const day = new Date().toDateString();
+  if (!force && todayCache && todayCache.day === day && Date.now() - todayCache.at < 5 * 60 * 1000) return { connected: true, events: todayCache.events };
+  try {
+    const events = await gcal.today();
+    todayCache = { day, at: Date.now(), events };
+    return { connected: true, events };
+  } catch (err) {
+    return { connected: true, error: err.message, events: todayCache && todayCache.day === day ? todayCache.events : null };
+  }
 });
 wake.on('wake', (m) => {
   console.log("[wake] heard the name");
@@ -2208,6 +2242,7 @@ if (!app.requestSingleInstanceLock()) {
     torTransport = electronTransport(net, { session: torSession });
     applyTor();
     createWindow();
+    restoreReminders();
     tray = new Tray(trayIcon());
     tray.on('click', togglePanel);
     updateTray();

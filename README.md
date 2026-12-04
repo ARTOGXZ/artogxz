@@ -41,6 +41,15 @@ Operating systems no longer allow programs to start automatically when a USB dri
 - **Alt+Space** (Option+Space on a Mac) is push-to-talk, from any app: press it, ask, and the question is sent when you stop talking (or press it again). The microphone button does the same. A question can be up to 30 s.
 - The screen icon in the header shows what was detected and lets you pick another model.
 
+### Start screen (widgets)
+
+Before a chat starts, the window shows the date, a large clock and tiles in the style of Apple's widgets:
+
+- **Weather:** place, temperature, conditions, today's high and low, coloured by the sky (day, night, cloud, rain, snow, storm). Click to ask about tomorrow. With internet use off it says so and links to Settings → Location & weather.
+- **Calendar:** today's date and the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Not connected: a link to Settings → Mail & Calendar.
+- **Reminders:** the timers and reminders that are running. **+** adds one (text, day within the next week, time); the circle marks it done and removes it. Timers count down.
+- **Morning summary**, then round buttons for Screen, Voice, Document and Write (only the ones this mode supports), and the vault notice when it's locked.
+
 ### Show me where (pointing)
 
 Take a screenshot (screen button or Ctrl+Shift+S) and ask, for example: *"Where is auto layout?"* or *"How do I add a component in Figma?"*. In Standard and Full mode the model marks each step on your real screen with a pulsing circle and a dot at the exact spot, labelled with the step number and name. The marker is click-through, so you click the spot yourself. It fades after about 14 seconds, and you can click a 📍 marker in the answer to show it again. If a point is under the chat panel, the panel shrinks to the orb.
@@ -103,7 +112,7 @@ Each step costs one more short round of the model (a few seconds on a Mac mini).
 | Open an app | `open -a` | Start-Process, a Start menu shortcut, or a Store app with that name | `gtk-launch` |
 | Open a web page | default browser (http/https only) | same | same |
 | Find files by name, then open one | Spotlight (`mdfind`) in the home folder | search of Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive | `find` in the home folder |
-| Timers and reminders | kept by the app while it runs; a sound, a notification and the voice when due | same | same |
+| Timers and reminders | a sound, a notification and the voice when due; reminders are kept after a restart, timers are not | same | same |
 | Music: play, pause, next, previous | Spotify if it is running, otherwise Music (AppleScript) | the media keys (play and pause both toggle) | `playerctl` |
 | Volume: level, up, down, mute | exact level | volume keys, 2% per press (levels are approximate; mute toggles) | `pactl` |
 | Switch to an open app | `open -a` brings it to the front | AppActivate by window title, else it is started | `gtk-launch` |
@@ -120,7 +129,7 @@ Each step costs one more short round of the model (a few seconds on a Mac mini).
 - The model sees what happened to its actions: the next question starts with a note from the app listing each action as done, failed (with the reason) or waiting for confirmation. Before this, the model only saw its own "Opening …" and could later claim a failed action had worked.
 - Actions are only offered on the computer itself, not from a paired phone.
 - Calendar changes are actions too, but always wait for Confirm (see Mail & Calendar).
-- Timers and reminders are lost if Aeva quits. Reminders can be up to 7 days ahead.
+- Reminders are saved encrypted with this computer's keychain (`Aeva System/data/reminders-<computer>.enc`), so they come back after Aeva restarts; one that came due while Aeva was closed shows once as a missed reminder. They belong to the computer they were made on. Timers are lost if Aeva quits. Reminders can be up to 7 days ahead.
 - **Mac, music control:** macOS only lets an app control Music or Spotify if its Info.plist says why, and Electron's doesn't. The Mac launcher adds that line when it prepares Aeva on a Mac, and signs the app again on that Mac (ad hoc). The first time, macOS asks whether "Electron" may control Music; the answer can be changed in System Settings → Privacy & Security → Automation. Because the app is signed again, macOS also asks once more for the microphone and screen recording.
 - How reliably the model picks the right action has not been measured. The actions themselves were tested on Linux with a stand-in model; the Mac and Windows commands have not been run on those systems yet.
 

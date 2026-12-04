@@ -154,6 +154,28 @@ test('timers and reminders fire, can be cancelled, and are listed for the model'
   a.stopAll();
 });
 
+test('reminders: cancelled by id, and restored after a restart (missed ones fire at once)', async () => {
+  const { a } = setup('linux');
+  const fired = [];
+  a.on('timer', (t) => fired.push(t));
+  const now = Date.now();
+  a.restore([
+    { kind: 'remind', text: 'Missed call', due: now - 3600 * 1000 },
+    { kind: 'remind', text: 'Later', due: now + 3600 * 1000 },
+    { kind: 'remind', text: 'Too old', due: now - 8 * 86400 * 1000 },
+    { kind: 'timer', label: 'Tea', due: now + 1000 },
+    null,
+  ]);
+  assert.deepStrictEqual(a.list().map((t) => t.text), ['Missed call', 'Later']);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepStrictEqual(fired.map((t) => [t.text, t.missed]), [['Missed call', true]]);
+  const [later] = a.list();
+  assert.strictEqual(a.cancelId(later.id), true);
+  assert.strictEqual(a.cancelId(later.id), false);
+  assert.strictEqual(a.list().length, 0);
+  a.stopAll();
+});
+
 test('reminder times: 24-hour, am/pm, dates, and the next such moment', () => {
   const now = new Date(2026, 10, 28, 15, 0).getTime();
   assert.strictEqual(parseWhen('17:30', now).getTime(), new Date(2026, 10, 28, 17, 30).getTime());

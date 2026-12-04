@@ -11,6 +11,16 @@ const el = (tag, cls, text) => {
   return n;
 };
 const ICONS = {
+  moon: '<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+  cloud: '<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 11.6 3.5 3.5 0 0 0 7 18.5z"/>',
+  cloudsun: '<path d="M8.5 4.5v1.2M3.7 9.3h1.2M5.1 5.9l.85.85M11.9 5.9l-.85.85"/><path d="M5.6 11.6a3.3 3.3 0 0 1 5.9-2.4"/><path d="M9 20h8.5a3.5 3.5 0 0 0 .5-6.96A5 5 0 0 0 8.4 14 3 3 0 0 0 9 20z"/>',
+  rain: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 8.1 3.5 3.5 0 0 0 7 15z"/><path d="M8.5 18l-1 2.5M12.5 18l-1 2.5M16.5 18l-1 2.5"/>',
+  snow: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 8.1 3.5 3.5 0 0 0 7 15z"/><path d="M8.5 18.5v.01M12 20v.01M15.5 18.5v.01"/>',
+  bolt: '<path d="M7 15h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.2 8.1 3.5 3.5 0 0 0 7 15z"/><path d="M12.5 15l-2 3.5h3l-2 3"/>',
+  fog: '<path d="M4 9.5h16M6 13h12M4 16.5h16M7 20h10"/>',
+  arrow: '<path d="M20 4L3.5 11l7 2.5 2.5 7z"/>',
+  list: '<path d="M9.5 7h10M9.5 12h10M9.5 17h10"/><circle cx="5" cy="7" r="1.2"/><circle cx="5" cy="12" r="1.2"/><circle cx="5" cy="17" r="1.2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
   speaker: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
   screen: '<path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="2.6"/>',
@@ -193,6 +203,7 @@ function applyState(s) {
     s.hotkeys && s.hotkeys.toggle, settings.memoryEnabled, s.hw && s.hw.identity && s.hw.identity.name,
     s.accounts, s.brief && [s.brief.running, s.brief.progress, s.brief.at]]);
   if (!history.length && !current && welcomeKey !== lastWelcomeKey) renderWelcome();
+  else if (!history.length && !current) refreshWidgets();
   lastWelcomeKey = welcomeKey;
   if (!$('#sheet-settings').hidden) refreshSettings(true);
   if (typeof renderVault === 'function') renderVault({ passive: true });
@@ -295,15 +306,256 @@ function briefCard() {
   return card;
 }
 
-const SUGGESTIONS = [
-  { icon: 'sun', color: 'var(--orange)', text: 'What\'s the weather like tomorrow?', when: () => app.live && app.live.internet, run: (t) => ask(t) },
-  { icon: 'calendar', color: 'var(--red)', text: 'What\'s on my calendar today?', when: () => calendarOn(), run: (t) => ask(t) },
-  { icon: 'screen', color: 'var(--accent)', text: 'Explain what\'s on my screen', when: (f) => f.screen, run: (t) => askAboutScreen(t) },
-  { icon: 'bookmark', color: 'var(--green)', text: 'Remember that I like minimal designs', when: () => app.vault && app.vault.unlocked && settings.memoryEnabled, run: (t) => ask(t) },
-  { icon: 'mic', color: 'var(--pink)', text: 'Ask by voice', when: (f) => f.voice, run: () => toggleMic() },
-  { icon: 'doc', color: 'var(--teal)', text: 'Summarise a document', when: (f) => f.files, run: () => { input.value = 'Summarise this document in a few bullet points.'; autoSize(); updateSend(); $('#file-input').click(); } },
-  { icon: 'pen', color: 'var(--gray)', text: 'Write a polite email declining a meeting', when: () => true, run: (t) => ask(t) },
+// ---------- start screen: widgets ----------
+// Quick actions under the widgets. Weather and calendar have their own widgets now.
+const QUICK = [
+  { icon: 'screen', color: 'var(--accent)', label: 'Screen', ask: 'Explain what\'s on my screen', when: (f) => f.screen, run: (t) => askAboutScreen(t) },
+  { icon: 'mic', color: 'var(--pink)', label: 'Voice', when: (f) => f.voice, run: () => toggleMic() },
+  { icon: 'doc', color: 'var(--teal)', label: 'Document', when: (f) => f.files, run: () => { input.value = 'Summarise this document in a few bullet points.'; autoSize(); updateSend(); $('#file-input').click(); } },
+  { icon: 'pen', color: 'var(--indigo)', label: 'Write', ask: 'Write a polite email declining a meeting', when: () => true, run: () => { input.value = 'Write an email '; autoSize(); updateSend(); input.focus(); } },
+  { icon: 'bookmark', color: 'var(--green)', label: 'Remember', when: () => app.vault && app.vault.unlocked && settings.memoryEnabled, run: () => { input.value = 'Remember that '; autoSize(); updateSend(); input.focus(); } },
 ];
+
+const tz = () => (app.live && app.live.timeZone) || undefined;
+const fmt = (opts, d = new Date()) => new Intl.DateTimeFormat(undefined, { timeZone: tz(), ...opts }).format(d);
+const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// Weather: a picture and a sky colour from the WMO code (Open-Meteo).
+function skyOf(code, isDay) {
+  if (code >= 95) return { icon: 'bolt', sky: 'storm' };
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { icon: 'snow', sky: 'snow' };
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { icon: 'rain', sky: 'rain' };
+  if (code === 45 || code === 48) return { icon: 'fog', sky: 'cloud' };
+  if (code === 3) return { icon: 'cloud', sky: isDay ? 'cloud' : 'night' };
+  if (code === 2) return { icon: isDay ? 'cloudsun' : 'cloud', sky: isDay ? 'day' : 'night' };
+  return { icon: isDay ? 'sun' : 'moon', sky: isDay ? 'day' : 'night' };
+}
+
+function widget(cls, title) {
+  const w = el('div', `widget ${cls}`);
+  if (title) w.append(el('div', 'w-title', title));
+  return w;
+}
+
+function weatherWidget() {
+  const l = app.live || {};
+  const card = l.weather && l.weather.card;
+  if (!card) {
+    const w = widget('w-weather w-empty', 'Weather');
+    if (!l.internet) {
+      w.append(el('div', 'w-note', 'Weather needs the internet. Aeva uses it only for weather and the places you ask about.'));
+      const b = el('button', 'w-link', 'Turn on');
+      b.onclick = () => openSettings('location');
+      w.append(b);
+    } else {
+      w.append(el('div', 'w-note', l.location ? `Getting the weather for ${l.location.short}…` : 'Finding your location…'));
+      const b = el('button', 'w-link', 'Set my city');
+      b.onclick = () => openSettings('location');
+      w.append(b);
+    }
+    return w;
+  }
+  const today = card.days[0] || {};
+  const { icon, sky } = skyOf(card.code, card.isDay);
+  const w = el('button', `widget w-weather sky-${sky}${l.weather.stale ? ' stale' : ''}`);
+  w.title = [l.weather.now, ...l.weather.days].join('\n') + (l.weather.stale ? '\n(Old: no internet connection)' : '') + '\n\nClick to ask about tomorrow.';
+  w.onclick = () => ask('What\'s the weather like tomorrow?');
+  const place = el('div', 'w-place');
+  place.innerHTML = svg('arrow');
+  place.append(el('span', null, (l.location && l.location.short) || 'Here'));
+  const temp = el('div', 'w-temp', `${card.temp}°`);
+  const cond = el('div', 'w-cond');
+  cond.innerHTML = svg(icon);
+  cond.append(el('span', null, card.cond.charAt(0).toUpperCase() + card.cond.slice(1)));
+  const hl = el('div', 'w-hl', `H:${today.hi}°  L:${today.lo}°`);
+  w.append(place, temp, cond, hl);
+  return w;
+}
+
+// Today's events, fetched by the main process (cached there for 5 minutes).
+let calToday = { at: 0, data: null };
+async function loadCalendar(force) {
+  if (!calendarOn() || !pai.calendarToday) return;
+  if (!force && Date.now() - calToday.at < 4 * 60 * 1000) return;
+  calToday.at = Date.now();
+  try { calToday.data = await pai.calendarToday(force); } catch (err) { calToday.data = { connected: true, error: cleanErr(err.message) }; }
+  refreshWidgets();
+}
+
+function calendarWidget() {
+  const now = new Date();
+  const w = el('button', 'widget w-cal');
+  const head = el('div', 'w-cal-head');
+  head.append(el('div', 'w-dow', fmt({ weekday: 'long' }, now).toUpperCase()), el('div', 'w-date', fmt({ day: 'numeric' }, now)));
+  w.append(head);
+  const list = el('div', 'w-events');
+  if (!calendarOn()) {
+    list.append(el('div', 'w-note', app.accounts && app.accounts.calendar ? 'Calendar is off while computer actions are off.' : 'Connect Google Calendar to see your day.'));
+    w.onclick = () => openSettings('accounts');
+    w.title = 'Settings → Mail & Calendar';
+  } else {
+    w.onclick = () => ask('What\'s on my calendar today?');
+    w.title = 'Click to ask about your day.';
+    const d = calToday.data;
+    const events = (d && d.events) || null;
+    if (!events) list.append(el('div', 'w-note', d && d.error ? 'Couldn\'t read the calendar.' : 'Loading…'));
+    else {
+      const ms = (e) => new Date(e.allDay ? `${e.start}T00:00` : e.start).getTime();
+      const left = events.filter((e) => e.allDay || new Date(e.end || e.start).getTime() > Date.now()).sort((x, y) => ms(x) - ms(y));
+      if (!left.length) list.append(el('div', 'w-note', events.length ? 'No more events today' : 'No events today'));
+      for (const e of left.slice(0, 2)) {
+        const row = el('div', 'w-event');
+        row.append(el('div', 'w-ev-title', e.title), el('div', 'w-ev-time', e.allDay ? 'All day' : fmt({ hour: 'numeric', minute: '2-digit' }, new Date(e.start))));
+        list.append(row);
+      }
+      if (left.length > 2) list.append(el('div', 'w-more', `${left.length - 2} more`));
+    }
+  }
+  w.append(list);
+  return w;
+}
+
+function whenLabel(due) {
+  const d = new Date(due);
+  const t = fmt({ hour: 'numeric', minute: '2-digit' }, d);
+  const today = new Date();
+  const tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);
+  if (dayKey(d) === dayKey(today)) return `Today, ${t}`;
+  if (dayKey(d) === dayKey(tomorrow)) return `Tomorrow, ${t}`;
+  return `${fmt({ weekday: 'short' }, d)}, ${t}`;
+}
+function leftLabel(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  if (m < 1) return 'less than a minute left';
+  if (m < 60) return `${m} min left`;
+  return `${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+
+let reminderFormOpen = false;
+function remindersWidget() {
+  const items = app.timers || [];
+  const w = widget('w-rem');
+  const head = el('div', 'w-rem-head');
+  const ico = el('span', 'w-rem-ico');
+  ico.innerHTML = svg('list');
+  const count = el('span', 'w-count', String(items.length));
+  const add = el('button', 'w-add');
+  add.innerHTML = svg('plus');
+  add.title = 'New reminder';
+  add.setAttribute('aria-label', 'New reminder');
+  add.onclick = () => { reminderFormOpen = !reminderFormOpen; refreshWidgets(true); };
+  head.append(ico, el('span', 'w-title', 'Reminders'), count, add);
+  w.append(head);
+  if (reminderFormOpen) w.append(reminderForm());
+  const list = el('div', 'w-rem-list');
+  if (!items.length && !reminderFormOpen) {
+    list.append(el('div', 'w-note', 'Nothing due. Press + or say “remind me at 5 pm to call Sam”.'));
+  }
+  for (const t of items.slice(0, 4)) {
+    const row = el('div', 'w-rem-row');
+    const done = el('button', 'w-check');
+    done.title = t.kind === 'timer' ? 'Cancel this timer' : 'Done: remove this reminder';
+    done.setAttribute('aria-label', done.title);
+    done.onclick = async () => { row.classList.add('done'); setTimeout(() => pai.cancelReminder(t.id), 350); };
+    const txt = el('div', 'w-rem-txt');
+    txt.append(el('div', 'w-rem-name', t.kind === 'timer' ? `${t.label || 'Timer'}` : (t.text || 'Reminder')));
+    txt.append(el('div', `w-rem-when${t.kind === 'timer' ? ' timer' : ''}`, t.kind === 'timer' ? leftLabel(t.due - Date.now()) : whenLabel(t.due)));
+    row.append(done, txt);
+    list.append(row);
+  }
+  if (items.length > 4) list.append(el('div', 'w-more', `${items.length - 4} more`));
+  w.append(list);
+  return w;
+}
+
+function reminderForm() {
+  const f = el('form', 'w-rem-form');
+  const text = el('input');
+  text.type = 'text';
+  text.placeholder = 'Remind me to…';
+  text.maxLength = 200;
+  text.required = true;
+  const day = el('select');
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(); d.setDate(d.getDate() + i);
+    const o = el('option', null, i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : fmt({ weekday: 'long' }, d));
+    o.value = dayKey(d);
+    day.append(o);
+  }
+  const time = el('input');
+  time.type = 'time';
+  const soon = new Date(Date.now() + 60 * 60 * 1000);
+  time.value = `${String(soon.getHours()).padStart(2, '0')}:00`;
+  if (soon.getDate() !== new Date().getDate()) day.selectedIndex = 1;
+  time.required = true;
+  const go = el('button', 'btn', 'Add');
+  go.type = 'submit';
+  const row = el('div', 'w-rem-form-row');
+  row.append(day, time, go);
+  f.append(text, row);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const at = `${day.value} ${time.value}`;
+    if (new Date(`${day.value}T${time.value}`).getTime() <= Date.now()) { toast('That time has already passed.', 'error'); return; }
+    const r = await pai.addReminder(at, text.value.trim());
+    if (r && r.error) { toast(`Reminder not set: ${r.error}`, 'error'); return; }
+    reminderFormOpen = false;
+    refreshWidgets(true);
+  };
+  setTimeout(() => text.focus(), 30);
+  f.onkeydown = (e) => { if (e.key === 'Escape') { e.stopPropagation(); reminderFormOpen = false; refreshWidgets(true); } };
+  return f;
+}
+
+function quickActions(f) {
+  const row = el('div', 'quick');
+  for (const q of QUICK.filter((x) => x.when(f)).slice(0, 4)) {
+    const b = el('button', 'quick-btn');
+    const ico = el('span', 'q-ico');
+    ico.style.background = q.color;
+    ico.innerHTML = svg(q.icon);
+    b.append(ico, el('span', 'q-label', q.label));
+    b.title = q.ask || q.label;
+    b.onclick = () => q.run(q.ask);
+    row.append(b);
+  }
+  return row;
+}
+
+// The parts of the start screen that change often (clock, weather, reminders, calendar)
+// are redrawn in place, and only when what they show has changed.
+const widgetKeys = {};
+function refreshWidgets(force) {
+  const box = $('#widgets');
+  if (!box) return;
+  const now = new Date();
+  const hero = $('#w-clock');
+  if (hero) { // "9:41" large, "AM" small (12-hour clocks only)
+    const parts = new Intl.DateTimeFormat(undefined, { timeZone: tz(), hour: 'numeric', minute: '2-digit' }).formatToParts(now);
+    const period = parts.find((p) => p.type === 'dayPeriod');
+    const time = parts.filter((p) => p.type !== 'dayPeriod').map((p) => p.value).join('').trim();
+    hero.replaceChildren(time);
+    if (period) hero.append(el('span', 'ampm', period.value));
+  }
+  const date = $('#w-today');
+  if (date) date.textContent = fmt({ weekday: 'long', day: 'numeric', month: 'long' }, now);
+  const minute = Math.floor(Date.now() / 60000);
+  const parts = {
+    weather: [weatherWidget, [app.live && app.live.internet, app.live && app.live.location, app.live && app.live.weather]],
+    cal: [calendarWidget, [calendarOn(), app.accounts, calToday.data, dayKey(now), minute]],
+    rem: [remindersWidget, [app.timers, reminderFormOpen, minute]],
+  };
+  for (const [id, [make, keyParts]] of Object.entries(parts)) {
+    const slot = box.querySelector(`[data-slot="${id}"]`);
+    if (!slot) continue;
+    const key = JSON.stringify(keyParts);
+    if (!force && widgetKeys[id] === key && slot.firstChild) continue;
+    if (id === 'rem' && reminderFormOpen && !force && slot.firstChild) continue; // don't wipe a half-typed reminder
+    widgetKeys[id] = key;
+    slot.replaceChildren(make());
+  }
+}
+setInterval(() => { if (!history.length && !current) refreshWidgets(); }, 20 * 1000);
 
 function renderWelcome() {
   lastWelcomeKey = '';
@@ -311,30 +563,33 @@ function renderWelcome() {
   if (app.phase !== 'ready') return;
   const f = app.features || {};
   const w = el('div', 'welcome');
+
   const hello = el('div', 'hello');
-  hello.append(el('div', 'mini-orb'));
-  hello.append(el('h3', null, greeting()));
-  const sub = el('div', 'sub', `Running privately on this ${app.hw.identity.name}`);
-  hello.append(sub);
+  const left = el('div', 'hello-l');
+  left.append(el('div', 'today', ''), el('h3', null, greeting()), el('div', 'sub', `Running privately on this ${app.hw.identity.name}`));
+  left.firstChild.id = 'w-today';
+  const clockEl = el('div', 'big-clock');
+  clockEl.id = 'w-clock';
+  hello.append(left, clockEl);
   w.append(hello);
 
-  const grid = el('div', 'suggestions');
-  for (const s of SUGGESTIONS.filter((x) => x.when(f)).slice(0, 4)) {
-    const b = el('button', 'suggestion');
-    const ico = el('span', 'ico');
-    ico.style.background = s.color;
-    ico.innerHTML = svg(s.icon);
-    b.append(ico, el('span', null, s.text));
-    b.onclick = () => s.run(s.text);
-    grid.append(b);
+  const grid = el('div', 'widgets');
+  grid.id = 'widgets';
+  for (const id of ['weather', 'cal', 'rem']) {
+    const slot = el('div', `slot slot-${id}`);
+    slot.dataset.slot = id;
+    grid.append(slot);
   }
   w.append(grid);
   w.append(briefCard());
+  w.append(quickActions(f));
 
   const v = app.vault || {};
   if (!v.exists || !v.unlocked) {
     const row = el('div', 'notice-row');
-    row.append(el('span', null, v.exists ? 'Your private vault is locked. Unlock it to use memories and see your last chat.' : 'Keep memories, notes and private files in an encrypted vault.'));
+    const ico = el('span', 'n-ico');
+    ico.innerHTML = svg('lock');
+    row.append(ico, el('span', null, v.exists ? 'Your private vault is locked. Unlock it to use memories and see your last chat.' : 'Keep memories, notes and private files in an encrypted vault.'));
     const b = el('button', 'btn ghost', v.exists ? 'Unlock' : 'Set up');
     b.onclick = () => openVault();
     row.append(b);
@@ -347,6 +602,9 @@ function renderWelcome() {
     w.append(hint);
   }
   messagesEl.append(w);
+  for (const k of Object.keys(widgetKeys)) delete widgetKeys[k];
+  refreshWidgets(true);
+  loadCalendar();
 }
 
 function ask(text) {
@@ -1635,7 +1893,7 @@ if (pai.onCollapse) pai.onCollapse(() => collapse());
 
 // A timer or reminder is due: sound, voice and a toast, even with the panel closed.
 pai.onTimer((t) => {
-  const said = t.kind === 'timer' ? `Your ${t.label ? `${t.label} ` : ''}timer is done.` : `Reminder: ${t.text || 'it is time'}.`;
+  const said = t.kind === 'timer' ? `Your ${t.label ? `${t.label} ` : ''}timer is done.` : `${t.missed ? 'Missed reminder' : 'Reminder'}: ${t.text || 'it is time'}.`;
   toast(said, 'info', 15000);
   PaiListen.chime('alarm');
   setTimeout(() => { if (!current) speaker.speakText(said); else speaker.enqueue(said); }, 900);

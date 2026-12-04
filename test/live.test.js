@@ -153,6 +153,8 @@ test('city search returns named places', async () => {
 test('weather helpers', () => {
   const d = describeWeather(METEO, 'C');
   assert.strictEqual(d.days.length, 3);
+  assert.deepStrictEqual([d.card.temp, d.card.code, d.card.isDay, d.card.sunset], [29, 2, 1, '17:42']);
+  assert.deepStrictEqual(d.card.days[1], { date: '2026-11-29', code: 61, hi: 30, lo: 24, rain: 60 });
   assert.match(weatherUrl({ lat: 1.234, lon: 5.678 }, 'C'), /latitude=1\.23&longitude=5\.68/);
   assert.match(formatNow(new Date('2026-11-28T23:59:00Z'), 'America/New_York'), /Saturday,? 28 November 2026, 18:59 \(America\/New_York, GMT-5\)/);
 });

@@ -309,3 +309,18 @@ test('phone documents: their text is accepted (long ones to read in parts), with
   const five = [0, 1, 2, 3, 4].map(() => ({ role: 'user', parts: [doc] }));
   assert.throws(() => cleanHistory(five), /Too many long documents/);
 });
+
+test('start-screen data and reminders (kept on the server for later): paired devices only', async () => {
+  const { srv, base } = await setup();
+  srv.handlers.home = async () => ({ reminders: [] });
+  const got = [];
+  srv.handlers.reminders = (cmd, a) => { got.push([cmd, a]); return { ok: true }; };
+  try {
+    assert.strictEqual((await fetch(`${base}/api/home`)).status, 401);
+    assert.strictEqual((await post(base, '/api/reminders', { cancel: 1 }, { Origin: base })).status, 401);
+    const cookie = await paired(base, srv);
+    assert.deepStrictEqual(await (await fetch(`${base}/api/home`, { headers: { Cookie: cookie } })).json(), { reminders: [] });
+    assert.strictEqual((await post(base, '/api/reminders', { at: '2026-12-06 09:30', text: 'Pay rent' }, { Cookie: cookie, Origin: base })).status, 200);
+    assert.deepStrictEqual(got, [['add', { at: '2026-12-06 09:30', text: 'Pay rent' }]]);
+  } finally { await srv.stop(); }
+});

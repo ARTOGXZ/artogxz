@@ -33,7 +33,33 @@
   },
   "engine": {
     "repo": "ggml-org/llama.cpp",
-    "tag": "b12822"
+    "tag": "b12822",
+    "files": {
+      "llama-b12822-bin-win-vulkan-x64.zip": {
+        "sha256": "df20ac30e4a1389829e2a78649f876af77b55d1ec3591b3debccdccc10585b5c",
+        "size": 39353633
+      },
+      "llama-b12822-bin-win-cpu-arm64.zip": {
+        "sha256": "b5923d78d73e09a256e62d5c1af50390218c16734a6c2d4cefaff46190cb3e2b",
+        "size": 13395795
+      },
+      "llama-b12822-bin-macos-arm64.tar.gz": {
+        "sha256": "da0b63fd07e5212bc459181c08bd23dabedac4c56771a9aa494db2970a1af69f",
+        "size": 16928709
+      },
+      "llama-b12822-bin-macos-x64.tar.gz": {
+        "sha256": "e16541b30073530410fb2294965651927bd1d6d9d381e3e97df62dee98051b53",
+        "size": 12657364
+      },
+      "llama-b12822-bin-ubuntu-vulkan-x64.tar.gz": {
+        "sha256": "7494746bbc323f5c420879ae000d3fd1ec11fd2e986cbaea0ea18df7dc38b655",
+        "size": 37325776
+      },
+      "llama-b12822-bin-ubuntu-x64.tar.gz": {
+        "sha256": "389f305b052817263e43627df06379f77d98295c2b759fb28c8dd234b2c5154a",
+        "size": 23521945
+      }
+    }
   },
   "electron": "45.5.0",
   "voice": {
@@ -43,7 +69,12 @@
     "mmproj": "mmproj-Kokoro-82M-F16.gguf",
     "sizeGB": 0.27,
     "license": "Apache-2.0",
-    "defaultVoice": "af_heart"
+    "defaultVoice": "af_heart",
+    "revision": "ed4a98eab16351c7d803ff011e88267a5b036666",
+    "sha256": {
+      "Kokoro-82M-F32.gguf": "be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e",
+      "mmproj-Kokoro-82M-F16.gguf": "071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d"
+    }
   },
   "embed": {
     "name": "nomic-embed-text v1.5 (note search)",
@@ -53,21 +84,44 @@
     "license": "Apache-2.0",
     "queryPrefix": "search_query: ",
     "documentPrefix": "search_document: ",
-    "minSimilarity": 0.6
+    "minSimilarity": 0.6,
+    "revision": "0188c9bf409793f810680a5a431e7b899c46104c",
+    "sha256": {
+      "nomic-embed-text-v1.5.Q8_0.gguf": "3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7"
+    }
   },
   "stt": {
     "name": "Moonshine tiny (speech-to-text)",
     "repo": "csukuangfj/sherpa-onnx-moonshine-tiny-en-int8",
-    "files": ["preprocess.onnx", "encode.int8.onnx", "uncached_decode.int8.onnx", "cached_decode.int8.onnx", "tokens.txt"],
+    "files": [
+      "preprocess.onnx",
+      "encode.int8.onnx",
+      "uncached_decode.int8.onnx",
+      "cached_decode.int8.onnx",
+      "tokens.txt"
+    ],
     "sizeGB": 0.12,
-    "license": "MIT"
+    "license": "MIT",
+    "revision": "bf2b762c076d8ea61e2af0b3851c9564fb77552e",
+    "sha256": {
+      "preprocess.onnx": "f33addce61a143460fe753b5ee5b7db255e5140b5b779c065b94f6c83ff0bf4e",
+      "encode.int8.onnx": "8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb",
+      "uncached_decode.int8.onnx": "216737000dd5881a17aa043f6bbd286add33e4c3b0ae257153e2ec15438bdc41",
+      "cached_decode.int8.onnx": "2aff28bba6a03d8dcf5c9feac45462629bae37317442299f28115ad09da773f6",
+      "tokens.txt": "1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea"
+    }
   },
   "wake": {
     "name": "Wake word runtime (sherpa-onnx WebAssembly)",
     "npm": "sherpa-onnx",
     "version": "2.0.3",
     "integrity": "sha512-Tt3XNk58RwSleBw5oX5SOqsuT04uQcOb2OxpxynjJE0oRGpUUjLlIegRygJVhnsLtGRKpEtkacsOnNrjj5txyA==",
-    "files": ["sherpa-onnx-wasm-nodejs.js", "sherpa-onnx-wasm-nodejs.wasm", "sherpa-onnx-kws.js", "sherpa-onnx-asr.js"],
+    "files": [
+      "sherpa-onnx-wasm-nodejs.js",
+      "sherpa-onnx-wasm-nodejs.wasm",
+      "sherpa-onnx-kws.js",
+      "sherpa-onnx-asr.js"
+    ],
     "sizeGB": 0.02,
     "license": "Apache-2.0"
   },
@@ -106,7 +160,12 @@
       "needGB": 17,
       "activeParamsB": 4,
       "license": "Apache-2.0",
-      "optional": true
+      "optional": true,
+      "revision": "1ca99aae748b4b01f609fa51eb23682ee5f00b85",
+      "sha256": {
+        "gemma-4-26B-A4B-it-Q4_0.gguf": "d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03",
+        "mmproj-gemma-4-26B-A4B-it-Q8_0.gguf": "cc4e855736da450bf1e162d8cccfe0ad685727d0c9e04ef7dd8d884f3121039b"
+      }
     },
     {
       "id": "gemma4-12b",
@@ -118,7 +177,12 @@
       "sizeGB": 7.38,
       "needGB": 9,
       "activeParamsB": 12,
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "revision": "501d13dba70e3c02b1b12c78fd9e6b08ad413960",
+      "sha256": {
+        "gemma-4-12B-it-Q4_0.gguf": "3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70",
+        "mmproj-gemma-4-12B-it-Q8_0.gguf": "6b1088334bda27d7f293dcf426c0efaf1f1f20b65415ea354b695dbed9a0d65d"
+      }
     },
     {
       "id": "gemma4-12b-uncensored",
@@ -130,7 +194,8 @@
       "mmproj": "mmproj-gemma-4-12B-it-Q8_0.gguf",
       "mmprojRepo": "ggml-org/gemma-4-12B-it-GGUF",
       "sha256": {
-        "Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf": "8cfe39c96b966b2bc99d908315404914e9128fb35e134ca36f1a199507d6da6b"
+        "Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-Q4_K.gguf": "8cfe39c96b966b2bc99d908315404914e9128fb35e134ca36f1a199507d6da6b",
+        "mmproj-gemma-4-12B-it-Q8_0.gguf": "6b1088334bda27d7f293dcf426c0efaf1f1f20b65415ea354b695dbed9a0d65d"
       },
       "sizeGB": 7.38,
       "needGB": 9,
@@ -138,7 +203,8 @@
       "license": "Apache-2.0",
       "optional": true,
       "manual": true,
-      "note": "Uncensored (abliterated by huihui-ai): refuses less. Used only when you choose it."
+      "note": "Uncensored (abliterated by huihui-ai): refuses less. Used only when you choose it.",
+      "mmprojRevision": "501d13dba70e3c02b1b12c78fd9e6b08ad413960"
     },
     {
       "id": "gemma4-e4b",
@@ -150,7 +216,12 @@
       "sizeGB": 5.15,
       "needGB": 6,
       "activeParamsB": 4,
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+      "sha256": {
+        "gemma-4-E4B-it-Q4_0.gguf": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+        "mmproj-gemma-4-E4B-it-Q8_0.gguf": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34"
+      }
     },
     {
       "id": "gemma4-e2b",
@@ -162,7 +233,12 @@
       "sizeGB": 3.4,
       "needGB": 4,
       "activeParamsB": 2,
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "revision": "2a8538c2e2d4687953a86c422c7c623cfd022880",
+      "sha256": {
+        "gemma-4-E2B-it-Q4_0.gguf": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
+        "mmproj-gemma-4-E2B-it-Q8_0.gguf": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429"
+      }
     },
     {
       "id": "qwen3vl-2b",
@@ -174,7 +250,33 @@
       "sizeGB": 1.11,
       "needGB": 2,
       "activeParamsB": 2,
-      "license": "Apache-2.0"
+      "license": "Apache-2.0",
+      "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+      "sha256": {
+        "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+      }
     }
-  ]
+  ],
+  "electronFiles": {
+    "electron-v45.5.0-darwin-arm64.zip": {
+      "sha256": "00d345b061064de7e6e2c02bec7ffa1adb7ef488fe4b673bd8ad3e059a182245",
+      "size": 120872990
+    },
+    "electron-v45.5.0-darwin-x64.zip": {
+      "sha256": "9ce4b0e25ce95e743b2d8f04ebfbfd76027060ff8b47829de22334fbdbdd4cc4",
+      "size": 125153068
+    },
+    "electron-v45.5.0-linux-x64.zip": {
+      "sha256": "36b44cd0c3d355ee74557bea2353e4539f96e1a09733a52a052bd093134a6142",
+      "size": 123890853
+    },
+    "electron-v45.5.0-win32-arm64.zip": {
+      "sha256": "5b00f9a9fb4dff9ce448b7ff33eae14af9318b3207f7a66170254cd541becd48",
+      "size": 156163109
+    },
+    "electron-v45.5.0-win32-x64.zip": {
+      "sha256": "20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd",
+      "size": 158528093
+    }
+  }
 }

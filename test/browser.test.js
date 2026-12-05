@@ -27,6 +27,15 @@ test('secret fields: passwords, codes, card details, PINs are recognised', () =>
     { tag: 'input', label: 'Card number' },
     { tag: 'textarea', label: 'Your secret recovery phrase' },
     { tag: 'div', editable: true, label: 'Password' },
+    { tag: 'input', name: 'apiKey' },
+    { tag: 'input', id: 'aws_access_key' },
+    { tag: 'textarea', name: 'private-key' },
+    { tag: 'input', name: 'backup_code' },
+    { tag: 'input', name: 'mfa' },
+    { tag: 'textarea', name: 'seed_phrase' },
+    { tag: 'input', label: 'API key' },
+    { tag: 'input', label: 'Authenticator code' },
+    { tag: 'input', label: 'Recovery code' },
   ];
   for (const a of yes) assert.strictEqual(isSensitive(a), true, JSON.stringify(a));
   const no = [
@@ -37,6 +46,8 @@ test('secret fields: passwords, codes, card details, PINs are recognised', () =>
     { tag: 'a', label: 'Forgot password?' },   // a link, not a field
     { tag: 'button', label: 'Show password' },
     { tag: 'textarea', name: 'bio', label: 'Bio' },
+    { tag: 'input', name: 'keywords', label: 'Keywords' },
+    { tag: 'input', name: 'monkey', label: 'Favourite animal' },
   ];
   for (const a of no) assert.strictEqual(isSensitive(a), false, JSON.stringify(a));
 });

@@ -26,7 +26,7 @@ const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
-const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson } = require('./lib/actions');
+const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { WebSearch } = require('./lib/websearch');
 const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
@@ -2447,6 +2447,9 @@ vaultCall('read', async (rel) => {
 // Other apps can only open a normal file, so this makes a temporary decrypted copy
 // on this computer; it is deleted when the vault locks or the app quits.
 vaultCall('openExternal', async (rel) => {
+  // A program or script kept in the vault is not started from a click: it can be saved instead.
+  const ext = path.extname(String(rel || '')).slice(1).toLowerCase();
+  if (ACTION_BLOCKED.has(ext) || /\.app(\/|$)/i.test(String(rel || ''))) return { error: 'Programs and scripts are not opened from the vault. Use "Save a copy" if you need it.' };
   const file = await vault.exportTemp(rel);
   const err = await shell.openPath(file);
   return err ? { error: err } : { ok: true };

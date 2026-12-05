@@ -19,9 +19,9 @@ function isSensitive(attrs) {
   const type = String(a.type || '').toLowerCase();
   if (type === 'password') return true;
   if (/\b(current-password|new-password|one-time-code|cc-[a-z-]+)\b/.test(String(a.autocomplete || '').toLowerCase())) return true;
-  if (/pass|pwd|(?:^|[^a-z])otp|otp(?:$|[^a-z])|cvv|cvc|card|\bpin\b|pin[-_]|[-_]pin|ssn|secret|token|security[-_ ]?code/i.test(`${a.name || ''} ${a.id || ''}`)) return true;
+  if (/pass|pwd|(?:^|[^a-z])otp|otp(?:$|[^a-z])|cvv|cvc|card|\bpin\b|pin[-_]|[-_]pin|ssn|secret|token|security[-_ ]?code|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|recovery[-_ ]?(?:code|key|phrase)|backup[-_ ]?code|seed[-_ ]?phrase|mnemonic|totp|(?:^|[^a-z])(?:2fa|mfa)(?:$|[^a-z])/i.test(`${a.name || ''} ${a.id || ''}`)) return true;
   const fieldLike = ['input', 'textarea', 'select'].includes(String(a.tag || '').toLowerCase()) || a.editable;
-  if (fieldLike && /password|passcode|pass code|one[- ]time|verification code|security code|\botp\b|\bcvv\b|\bcvc\b|card number|credit card|debit card|\bpin\b|social security|secret|token/i.test(String(a.label || ''))) return true;
+  if (fieldLike && /password|passcode|pass code|one[- ]time|verification code|security code|\botp\b|\bcvv\b|\bcvc\b|card number|credit card|debit card|\bpin\b|social security|secret|token|api key|access key|private key|recovery (?:code|key|phrase)|backup code|seed phrase|authenticator code|\b2fa\b|\bmfa\b/i.test(String(a.label || ''))) return true;
   return false;
 }
 

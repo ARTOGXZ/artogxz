@@ -17,6 +17,7 @@ const { pipeline } = require('stream/promises');
 
 const layout = require('./drive-layout');
 const { readTgz } = require('./tarball');
+const { safeUnzip } = require('./safe-unzip');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const APP_DIR = path.join(REPO_ROOT, 'app');
 const catalog = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'catalog.json'), 'utf8'));
@@ -48,22 +49,20 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
   --no-stt           Skip speech-to-text (${Math.round(catalog.stt.sizeGB * 1000)} MB); spoken questions aren't shown as text
   --no-tor           Skip Tor (about 10 MB a platform); searches then can't hide your IP address
   --no-wake          Skip the wake word runtime ("Aeva"; ${Math.round(catalog.wake.sizeGB * 1000)} MB)
-  --engine-tag TAG   llama.cpp release to use (default: ${catalog.engine.tag})
-  --no-verify        Skip SHA-256 checks of downloads
+  (Every download is checked against the SHA-256 pinned in app/catalog.json.)
   --yes              Don't ask before starting`);
   process.exit(msg ? 1 : 0);
 }
 
 function parseArgs(argv) {
-  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, verify: true, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, tor: true };
+  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, tor: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (!v) usage(`${a} needs a value`); return v; };
     if (a === '-h' || a === '--help') usage();
     else if (a === '--platforms') opts.platforms = val().split(',').map((s) => s.trim()).filter(Boolean);
     else if (a === '--models') opts.models = val();
-    else if (a === '--engine-tag') opts.engineTag = val();
-    else if (a === '--no-verify') opts.verify = false;
+    else if (a === '--engine-tag' || a === '--no-verify') usage(`${a} is no longer offered: every download is pinned to the checksums in app/catalog.json`);
     else if (a === '--no-voice') opts.voice = false;
     else if (a === '--no-wake') opts.wake = false;
     else if (a === '--no-embed') opts.embed = false;
@@ -141,8 +140,10 @@ async function fetchWithRetry(url, init = {}, tries = 4) {
   throw err;
 }
 
-// Resumable download to dest; verifies size and (optionally) SHA-256.
-async function download(url, dest, { size, sha256, label, verify }) {
+// Resumable download to dest; checks the size and the SHA-256 pinned in app/catalog.json.
+// A file without a pinned checksum is not downloaded at all.
+async function download(url, dest, { size, sha256, label }) {
+  if (!/^[a-f0-9]{64}$/i.test(String(sha256 || ''))) throw new Error(`${label}: no pinned checksum in app/catalog.json, so it is not downloaded`);
   if (fs.existsSync(dest) && (!size || fs.statSync(dest).size === size)) {
     console.log(`  ${label}: already on the drive`);
     return;
@@ -160,7 +161,7 @@ async function download(url, dest, { size, sha256, label, verify }) {
   }
   const got = fs.statSync(part).size;
   if (size && got !== size) throw new Error(`${label}: expected ${size} bytes, got ${got}. Run again to resume.`);
-  if (verify && sha256) {
+  {
     process.stdout.write(`  ${label}: checking integrity... `);
     const actual = await sha256File(part);
     if (actual !== sha256.toLowerCase()) {
@@ -174,41 +175,14 @@ async function download(url, dest, { size, sha256, label, verify }) {
 
 // ---------- sources ----------
 
-async function engineAssets(tag) {
-  try {
-    const res = await fetch(`https://api.github.com/repos/${catalog.engine.repo}/releases/tags/${tag}`, {
-      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'portable-ai-make-drive' },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const rel = await res.json();
-    return Object.fromEntries(rel.assets.map((a) => [a.name, {
-      url: a.browser_download_url, size: a.size, sha256: a.digest && a.digest.startsWith('sha256:') ? a.digest.slice(7) : null,
-    }]));
-  } catch (e) {
-    console.log(`  (GitHub API unavailable: ${e.message}; downloading without checksums)`);
-    return null;
-  }
-}
-
-function engineAsset(assets, tag, suffix) {
+// The engine's files, from the pinned list in app/catalog.json (checksums taken when the
+// release was pinned; before, they were read from GitHub's API at setup time, and the files
+// were downloaded unchecked when the API couldn't be reached).
+function engineAsset(tag, suffix) {
   const name = `llama-${tag}-${suffix}`;
-  if (assets) {
-    const a = assets[name];
-    if (!a) throw new Error(`llama.cpp ${tag} has no ${name}. Try another --engine-tag.`);
-    return { name, ...a };
-  }
-  return { name, url: `https://github.com/${catalog.engine.repo}/releases/download/${tag}/${name}`, size: null, sha256: null };
-}
-
-async function electronSums(version) {
-  const res = await fetchWithRetry(`https://github.com/electron/electron/releases/download/v${version}/SHASUMS256.txt`);
-  if (!res.ok) return {};
-  const out = {};
-  for (const line of (await res.text()).split('\n')) {
-    const m = line.match(/^([a-f0-9]{64}) [ *]?(\S+)$/);
-    if (m) out[m[2]] = m[1];
-  }
-  return out;
+  const pinned = (catalog.engine.files || {})[name];
+  if (!pinned) throw new Error(`${name} has no pinned checksum in app/catalog.json.`);
+  return { name, url: `https://github.com/${catalog.engine.repo}/releases/download/${tag}/${name}`, size: pinned.size, sha256: pinned.sha256 };
 }
 
 // revision: a commit to pin to (community repositories can change); default: main.
@@ -233,7 +207,7 @@ function copyDir(src, dest) {
 
 // Downloads the npm package, checks it against the integrity hash in the catalog, and
 // keeps only the files the app uses. A stamp file skips it on the next run.
-async function installWake(dir, verify) {
+async function installWake(dir) {
   const w = catalog.wake;
   const stamp = path.join(dir, '.source');
   let had = '';
@@ -247,10 +221,9 @@ async function installWake(dir, verify) {
   const res = await fetchWithRetry(url);
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   const buf = Buffer.from(await res.arrayBuffer());
-  if (verify) {
-    const [algo, want] = w.integrity.split('-');
-    if (crypto.createHash(algo).update(buf).digest('base64') !== want) throw new Error(`${w.name}: checksum mismatch, run again`);
-  }
+  // Always checked against the integrity hash pinned in the catalog.
+  const [algo, want] = w.integrity.split('-');
+  if (crypto.createHash(algo).update(buf).digest('base64') !== want) throw new Error(`${w.name}: checksum mismatch, run again`);
   const entries = readTgz(buf);
   fs.mkdirSync(dir, { recursive: true });
   for (const f of w.files) {
@@ -262,10 +235,10 @@ async function installWake(dir, verify) {
   console.log('ok');
 }
 
+// Into an empty folder, refusing anything that would land outside it (scripts/safe-unzip.js).
 async function unzipTo(zipFile, destDir) {
-  const extract = require('extract-zip');
   fs.rmSync(destDir, { recursive: true, force: true });
-  await extract(zipFile, { dir: destDir });
+  await safeUnzip(zipFile, destDir);
 }
 
 function writeText(file, text, crlf = false) {
@@ -364,8 +337,6 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
   const runtime = path.join(sys, 'runtime');
   const tmp = path.join(runtime, '.downloads');
   fs.mkdirSync(tmp, { recursive: true });
-  const assets = await engineAssets(opts.engineTag);
-  const sums = await electronSums(catalog.electron);
   for (const key of opts.platforms) {
     const p = PLATFORMS[key];
     const dir = path.join(runtime, key);
@@ -378,34 +349,35 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
     if (p.unpack && unpacked === catalog.electron) {
       console.log(`  Electron ${p.electron}: already on the drive`);
     } else {
+      const pinned = catalog.electronFiles[ezip] || {};
       await download(`https://github.com/electron/electron/releases/download/v${catalog.electron}/${ezip}`, ezipPath,
-        { sha256: sums[ezip], label: `Electron ${p.electron}`, verify: opts.verify });
+        { sha256: pinned.sha256, size: pinned.size, label: `Electron ${p.electron}` });
       if (p.unpack) await unzipTo(ezipPath, path.join(dir, 'electron'));
     }
 
     for (const [name, suffix] of Object.entries(p.engines)) {
-      const a = engineAsset(assets, opts.engineTag, suffix);
+      const a = engineAsset(opts.engineTag, suffix);
       if (a.name.endsWith('.zip')) {
         // Unpacked engines remember which download they came from, so a re-run skips them.
         const stamp = path.join(dir, name, '.source');
         let had = '';
         try { had = fs.readFileSync(stamp, 'utf8').trim(); } catch { /* not there */ }
-        if (had === `${a.name} ${a.size}`) {
+        if (had === `${a.name} ${a.sha256}`) {
           console.log(`  ${a.name}: already on the drive`);
           continue;
         }
         const zipPath = path.join(tmp, a.name);
-        await download(a.url, zipPath, { size: a.size, sha256: a.sha256, label: a.name, verify: opts.verify });
+        await download(a.url, zipPath, { size: a.size, sha256: a.sha256, label: a.name });
         await unzipTo(zipPath, path.join(dir, name));
-        writeText(stamp, `${a.name} ${a.size}\n`);
+        writeText(stamp, `${a.name} ${a.sha256}\n`);
       } else {
-        await download(a.url, path.join(dir, `${name}.tar.gz`), { size: a.size, sha256: a.sha256, label: a.name, verify: opts.verify });
+        await download(a.url, path.join(dir, `${name}.tar.gz`), { size: a.size, sha256: a.sha256, label: a.name });
       }
     }
   }
   // Tor, to hide the computer's IP address when Aeva searches (lib/tor.js). Only the Tor
   // program and its libraries are kept (about 9-11 MB a platform), checked against the
-  // pinned SHA-256 whether or not --verify is given.
+  // pinned SHA-256, like every other download.
   if (opts.tor) {
     for (const key of opts.platforms) {
       const t = catalog.tor.files[key];
@@ -418,7 +390,7 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
       const tgz = path.join(tmp, t.file);
       let lastErr = null;
       for (const base of catalog.tor.urls) {
-        try { await download(`${base}${t.file}`, tgz, { sha256: t.sha256, label: `Tor ${catalog.tor.version} (${key})`, verify: true }); lastErr = null; break; } catch (e) { lastErr = e; }
+        try { await download(`${base}${t.file}`, tgz, { sha256: t.sha256, label: `Tor ${catalog.tor.version} (${key})` }); lastErr = null; break; } catch (e) { lastErr = e; }
       }
       if (lastErr) throw lastErr;
       fs.rmSync(dir, { recursive: true, force: true });
@@ -436,30 +408,31 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
   console.log('\n[3/3] Downloading models');
   for (const m of [...models, ...(opts.voice ? [catalog.voice] : []), ...(opts.embed ? [catalog.embed] : [])]) {
     // mmprojRepo: the vision file comes from another repository (the official one).
+    // Each file comes from a pinned commit of its repository and must match the SHA-256 in
+    // the catalog (Hugging Face's own figure is no longer used: a repository can change).
     const parts = [{ repo: m.repo, revision: m.revision, file: m.file }];
-    if (m.mmproj) parts.push(m.mmprojRepo ? { repo: m.mmprojRepo, file: m.mmproj } : { repo: m.repo, revision: m.revision, file: m.mmproj });
+    if (m.mmproj) parts.push(m.mmprojRepo ? { repo: m.mmprojRepo, revision: m.mmprojRevision, file: m.mmproj } : { repo: m.repo, revision: m.revision, file: m.mmproj });
     for (const { repo, revision, file } of parts) {
+      if (!revision) throw new Error(`${repo}: no pinned commit in app/catalog.json`);
       const info = await hfFileInfo(repo, revision);
       const meta = info[file];
-      if (!meta) throw new Error(`${repo} no longer has ${file}. Update app/catalog.json.`);
-      // A hash in the catalog wins over the one Hugging Face reports, and is always checked.
-      const pinned = m.sha256 && m.sha256[file];
-      await download(`https://huggingface.co/${repo}/resolve/${revision || 'main'}/${encodeURIComponent(file)}`, path.join(sys, 'models', file),
-        { size: meta.size, sha256: pinned || meta.sha256, label: file, verify: opts.verify || Boolean(pinned) });
+      if (!meta) throw new Error(`${repo} has no ${file} at ${revision}. Update app/catalog.json.`);
+      await download(`https://huggingface.co/${repo}/resolve/${revision}/${encodeURIComponent(file)}`, path.join(sys, 'models', file),
+        { size: meta.size, sha256: m.sha256 && m.sha256[file], label: file });
     }
   }
 
   // The wake word ("Aeva"): sherpa-onnx's WebAssembly runtime, from its npm package.
   // Wake word and speech-to-text share sherpa-onnx's runtime.
-  if (opts.wake || opts.stt) await installWake(path.join(sys, 'models', 'wake'), opts.verify);
+  if (opts.wake || opts.stt) await installWake(path.join(sys, 'models', 'wake'));
   if (opts.stt) {
     const s = catalog.stt;
-    const info = await hfFileInfo(s.repo);
+    const info = await hfFileInfo(s.repo, s.revision);
     for (const file of s.files) {
       const meta = info[file];
-      if (!meta) throw new Error(`${s.repo} no longer has ${file}. Update app/catalog.json.`);
-      await download(`https://huggingface.co/${s.repo}/resolve/main/${encodeURIComponent(file)}`, path.join(sys, 'models', 'stt', file),
-        { size: meta.size, sha256: meta.sha256, label: `speech-to-text ${file}`, verify: opts.verify });
+      if (!meta) throw new Error(`${s.repo} has no ${file} at ${s.revision}. Update app/catalog.json.`);
+      await download(`https://huggingface.co/${s.repo}/resolve/${s.revision}/${encodeURIComponent(file)}`, path.join(sys, 'models', 'stt', file),
+        { size: meta.size, sha256: s.sha256[file], label: `speech-to-text ${file}` });
     }
   }
 

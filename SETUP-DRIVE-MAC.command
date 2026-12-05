@@ -50,7 +50,7 @@ fi
 
 # 3. The one library the setup needs (unpacking zip files)
 if [ ! -d "$HERE/node_modules/extract-zip" ]; then
-  npm install --omit=dev --no-audit --no-fund
+  npm install --omit=dev --no-audit --no-fund --no-update-notifier
 fi
 
 # 4. Build the drive

@@ -51,7 +51,7 @@ if (-not $ok) {
 
 # 3. The one library the setup needs (unpacking zip files)
 if (-not (Test-Path (Join-Path $Here 'node_modules\extract-zip'))) {
-  & npm install --omit=dev --no-audit --no-fund
+  & npm install --omit=dev --no-audit --no-fund --no-update-notifier
   if ($LASTEXITCODE -ne 0) { throw 'npm install failed.' }
 }
 

@@ -15,6 +15,9 @@
     <svg class="orb-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.6 4.6 1.7-4.6 1.7L12 16.1l-1.7-4.6-4.6-1.7 4.6-1.7z"/><path d="M18.2 14.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></svg>
   </div>
 
+  <!-- The browser, collapsed: a tab on the panel's right edge -->
+  <button id="browser-tab" aria-label="Open the browser" title="Browser: sign in to sites and let Aeva fill in forms" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Browser</span></button>
+
   <!-- The browser pane, right of the panel (the page itself is a separate view placed over #browser-view) -->
   <div id="browser-frame" hidden aria-label="Browser">
     <div id="browser-bar">
@@ -43,7 +46,6 @@
         </div>
       </div>
       <div class="actions">
-        <button class="icon" id="btn-browser" aria-label="Browser" title="Browser: sign in to sites and let Aeva fill in forms" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
         <button class="icon" id="btn-brief" aria-label="Morning summary" title="Morning summary"><svg viewBox="0 0 24 24"><path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/></svg><span class="brief-dot" id="brief-badge" hidden></span></button>
         <button class="icon" id="btn-vault" aria-label="Private vault"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path class="shackle" d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></button>
         <button class="icon" id="btn-new" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12.5 4.5H7a2.5 2.5 0 0 0-2.5 2.5v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-5.5"/><path d="M17.8 3.7a1.6 1.6 0 0 1 2.3 2.3L12.6 13.5 9.5 14.5l1-3.1z"/></svg></button>

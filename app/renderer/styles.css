@@ -806,6 +806,18 @@ body:not(.motion-off) .w-weather:not(.w-compact) .w-toggle:active { transform: s
 
 /* ---------- browser pane (right of the panel; the page itself is a separate view over #browser-view) ---------- */
 body.browser-open #panel { right: auto; width: 420px; }
+/* Collapsed: the panel leaves room on its right for the browser's tab. */
+body.mode-panel:not(.browser-open) #panel { right: 26px; }
+#browser-tab {
+  position: fixed; right: 0; top: 64px; width: 26px; height: 104px; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 0 0 2px; border: 0; border-radius: 0 12px 12px 0; background: var(--bg); color: var(--text-2); cursor: pointer;
+  box-shadow: 3px 0 12px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(255, 255, 255, 0.08); backdrop-filter: blur(30px) saturate(180%);
+}
+body.mode-panel:not(.browser-open) #browser-tab { display: flex; }
+#browser-tab:hover { color: var(--accent); width: 28px; }
+#browser-tab svg { width: 16px; height: 16px; }
+#browser-tab span { writing-mode: vertical-rl; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
+body.closing #browser-tab { opacity: 0; }
 body.mode-orb #browser-frame { display: none !important; }
 #browser-frame {
   position: fixed; top: 0; bottom: 0; left: 428px; right: 0; display: flex; flex-direction: column; overflow: hidden;
@@ -826,4 +838,3 @@ body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--eas
 .bw-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 body:not(.motion-off) .bw-pulse { animation: breathe 1.2s ease-in-out infinite; }
 #browser-view { flex: 1; margin: 0 6px 6px; border-radius: 12px; background: var(--fill-2); } /* behind the page view: a gap never shows white */
-#btn-browser.on { color: var(--accent); }

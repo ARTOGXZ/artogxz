@@ -79,7 +79,13 @@ async function ask(win, text) {
   // ---------- first run ----------
   let { app, win } = await launch();
   const before = await bounds(app);
-  await win.evaluate(() => pai.browserToggle(true));
+  // Collapsed, the browser is a tab on the panel's right edge (the window is the panel + the tab).
+  assert.strictEqual(before.width, 446);
+  assert.ok(await win.isVisible('#browser-tab'));
+  const tabBox = await win.evaluate(() => { const r = document.getElementById('browser-tab').getBoundingClientRect(); const p = document.getElementById('panel').getBoundingClientRect(); return { tabLeft: r.left, panelRight: p.right }; });
+  assert.strictEqual(tabBox.tabLeft, tabBox.panelRight, 'the tab sits on the panel\'s right edge');
+  await win.screenshot({ path: path.join(root, 'tab.png') });
+  await win.click('#browser-tab');
   await win.waitForTimeout(800);
   const wide = await bounds(app);
   assert.ok(wide.width > before.width + 300, `the window grows for the pane (${before.width} -> ${wide.width})`);
@@ -154,6 +160,7 @@ async function ask(win, text) {
   await win.waitForTimeout(400);
   const closed = await bounds(app);
   assert.deepStrictEqual([closed.x, closed.width], [before.x, before.width]);
+  assert.ok(await win.isVisible('#browser-tab'), 'the tab is back');
   ok(`closing the browser puts the panel back (x ${closed.x}, ${closed.width} px)`);
   await win.evaluate(() => pai.browserToggle(true));
   await win.waitForTimeout(400);

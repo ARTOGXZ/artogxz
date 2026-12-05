@@ -83,6 +83,8 @@ app.setPath('userData', paths.electronData); // keep browser data on the drive, 
 // through on macOS and Windows (see setClickThrough).
 const ORB = 76;
 const PANEL_W = 420;
+const TAB_W = 26;        // the browser's collapsed tab, always on the panel's right edge
+const PANEL_OUTER = PANEL_W + TAB_W;
 const BROWSER_W = 1000;  // the browser pane, on the right of the panel: up to this wide when the screen has room
 const BROWSER_MIN_W = 360;
 const BROWSER_GAP = 8;
@@ -993,12 +995,12 @@ function setMode(next) {
     settings.set({ orb: { x: b.x, y: b.y } });
     anchor = { right: b.x + ORB / 2 > area.x + area.width / 2, bottom: b.y + ORB / 2 > area.y + area.height / 2 };
     const h = Math.min(PANEL_MAX_H, area.height - 16);
-    let x = anchor.right ? b.x + ORB - PANEL_W : b.x;
+    let x = anchor.right ? b.x + ORB - PANEL_OUTER : b.x;
     let y = anchor.bottom ? b.y + ORB - h : b.y;
-    x = Math.max(area.x + 8, Math.min(x, area.x + area.width - PANEL_W - 8));
+    x = Math.max(area.x + 8, Math.min(x, area.x + area.width - PANEL_OUTER - 8));
     y = Math.max(area.y + 8, Math.min(y, area.y + area.height - h - 8));
     setClickThrough(false);
-    win.setBounds({ x, y, width: PANEL_W, height: h });
+    win.setBounds({ x, y, width: PANEL_OUTER, height: h });
     mode = next;
     win.webContents.send('mode', { mode, anchor });
     win.show();
@@ -1008,7 +1010,7 @@ function setMode(next) {
       browser.detach();
       win.webContents.send('browser:layout', { open: false });
       b.x = panelXAfterBrowser(b); // back where the panel was before the window moved for the pane
-      b.width = PANEL_W;
+      b.width = PANEL_OUTER;
       browserHome = null;
     }
     // Put the orb back at the panel corner it opened from (the panel may have been moved).
@@ -1046,7 +1048,7 @@ async function setBrowserPane(open) {
   }
   if (!open && browser.isOpen) {
     browser.detach();
-    win.setBounds({ x: panelXAfterBrowser(b), y: b.y, width: PANEL_W, height: b.height });
+    win.setBounds({ x: panelXAfterBrowser(b), y: b.y, width: PANEL_OUTER, height: b.height }); // back to the panel and its tab
     browserHome = null;
     win.webContents.send('browser:layout', { open: false });
   }

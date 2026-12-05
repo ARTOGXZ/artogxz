@@ -18,8 +18,7 @@ window.addEventListener('resize', placeBrowserView);
 function setBrowserLayout(open) {
   document.body.classList.toggle('browser-open', open);
   $('#browser-frame').hidden = !open;
-  $('#btn-browser').classList.toggle('on', open);
-  $('#btn-browser').setAttribute('aria-pressed', String(open));
+  $('#browser-tab').setAttribute('aria-expanded', String(open));
   if (open) requestAnimationFrame(() => { placeBrowserView(); if (!browserState.url) $('#bw-url').focus(); });
 }
 
@@ -43,7 +42,7 @@ function renderBrowserBar(s) {
   if (v) v.textContent = s.open ? 'Open' : '';
 }
 
-$('#btn-browser').onclick = () => pai.browserToggle();
+$('#browser-tab').onclick = () => pai.browserToggle(true);
 $('#bw-close').onclick = () => pai.browserToggle(false);
 $('#bw-back').onclick = () => pai.browserNav('back');
 $('#bw-forward').onclick = () => pai.browserNav('forward');
@@ -104,7 +103,7 @@ async function renderBrowserPage() {
   body.append(g2);
 
   body.append(el('p', 'group-title', 'What Aeva can and can\'t do'));
-  body.append(el('p', 'footnote', 'Open the browser with the compass button at the top. Sign in yourself; then ask Aeva to fill in a form or change something on the page. '
+  body.append(el('p', 'footnote', 'Open the browser with the Browser tab on the right edge of Aeva\'s panel. Sign in yourself; then ask Aeva to fill in a form or change something on the page. '
     + 'Aeva reads a copy of the page made by the app: password, one-time code, card and PIN fields are shown to her without their value, and she can never type into them or read them. '
     + 'She can\'t run code on the page or see cookies. Anything that sends, saves, pays, posts or deletes waits for you to press Confirm. '
     + 'The browser doesn\'t go through Tor (sites often block sign-ins from it), and it is only on this computer, not on the phone. Visited sites are listed by name in the network log.'));

@@ -325,23 +325,23 @@ body:not(.motion-off) .w-top:active { transform: scale(0.985); }
     radial-gradient(1.2px 1.2px at 230px 55px, #fff 99%, transparent), radial-gradient(1px 1px at 290px 15px, #fff 99%, transparent),
     radial-gradient(1.3px 1.3px at 330px 95px, #fff 99%, transparent), radial-gradient(1px 1px at 110px 150px, #fff 99%, transparent);
   background-size: 360px 180px; opacity: 0.6; -webkit-mask-image: linear-gradient(180deg, #000 30%, transparent 62%); mask-image: linear-gradient(180deg, #000 30%, transparent 62%); animation: fx-twinkle 5s ease-in-out infinite alternate; }
-.fx-cloud { width: 180px; height: 60px; border-radius: 60px; background: rgba(255, 255, 255, 0.35); filter: blur(14px); animation: fx-drift 38s linear infinite; }
+.fx-cloud { --o: 1; width: 180px; height: 60px; border-radius: 60px; background: rgba(255, 255, 255, 0.35); filter: blur(14px); animation: fx-cloud 38s linear infinite; }
 .fx-cloud.c1 { top: 4px; left: -40px; }
-.fx-cloud.c2 { top: 70px; left: 45%; width: 220px; opacity: 0.7; animation-duration: 52s; animation-delay: -20s; }
-.fx-cloud.c3 { top: 30px; left: 15%; width: 260px; height: 80px; opacity: 0.6; animation-duration: 64s; animation-delay: -35s; }
+.fx-cloud.c2 { --o: 0.7; top: 70px; left: 45%; width: 220px; animation-duration: 52s; animation-delay: -20s; }
+.fx-cloud.c3 { --o: 0.6; top: 30px; left: 15%; width: 260px; height: 80px; animation-duration: 64s; animation-delay: -35s; }
 .is-night .fx-cloud { background: rgba(190, 200, 225, 0.18); }
 .mood-rain .fx-cloud, .mood-storm .fx-cloud { background: rgba(30, 40, 60, 0.45); }
-.fx-rain { left: -10%; right: -10%; top: -100%; height: 200%;
+.fx-rain { left: -10%; right: -10%; top: 0; bottom: 0;
   background-image: repeating-linear-gradient(100deg, transparent 0 11px, rgba(255, 255, 255, 0.28) 11px 12px, transparent 12px 23px);
   background-size: 100% 26px; -webkit-mask-image: repeating-linear-gradient(180deg, #000 0 9px, transparent 9px 26px); mask-image: repeating-linear-gradient(180deg, #000 0 9px, transparent 9px 26px);
-  animation: fx-fall 0.8s linear infinite; }
-.fx-rain.r2 { opacity: 0.55; left: -5%; animation-duration: 1.15s; background-size: 100% 34px; }
+  animation: fx-rain 0.8s linear infinite; }
+.fx-rain.r2 { opacity: 0.55; left: -5%; animation: fx-rain2 1.15s linear infinite; background-size: 100% 34px; }
 .fx-flash { inset: 0; background: rgba(235, 240, 255, 0.85); opacity: 0; animation: fx-flash 9s linear infinite; }
-.fx-snow { inset: -100% 0 0 0; height: 200%;
+.fx-snow { inset: 0;
   background-image: radial-gradient(2px 2px at 20px 20px, #fff 99%, transparent), radial-gradient(2.5px 2.5px at 80px 60px, #fff 99%, transparent),
     radial-gradient(1.6px 1.6px at 140px 30px, #fff 99%, transparent), radial-gradient(2.2px 2.2px at 50px 95px, #fff 99%, transparent);
-  background-size: 180px 120px; opacity: 0.5; filter: blur(0.6px); animation: fx-fall 9s linear infinite; }
-.fx-snow.s2 { background-size: 120px 90px; opacity: 0.3; animation-duration: 14s; }
+  background-size: 180px 120px; opacity: 0.5; filter: blur(0.6px); animation: fx-snow 9s linear infinite; }
+.fx-snow.s2 { background-size: 120px 90px; opacity: 0.3; animation: fx-snow2 14s linear infinite; }
 .fx-fog { left: -30%; width: 160%; height: 40px; border-radius: 40px; background: rgba(255, 255, 255, 0.3); filter: blur(12px); animation: fx-drift 30s ease-in-out infinite alternate; }
 .fx-fog.f1 { top: 30%; }
 .fx-fog.f2 { top: 65%; opacity: 0.7; animation-duration: 42s; animation-direction: alternate-reverse; }
@@ -353,7 +353,19 @@ body:not(.motion-off) .w-top:active { transform: scale(0.985); }
 @keyframes fx-pulse { 0%, 100% { transform: scale(1); opacity: 0.95; } 50% { transform: scale(1.08); opacity: 1; } }
 @keyframes fx-twinkle { from { opacity: 0.35; } to { opacity: 0.7; } }
 @keyframes fx-drift { from { transform: translateX(-60px); } to { transform: translateX(260px); } }
-@keyframes fx-fall { from { transform: translateY(0); } to { transform: translateY(50%); } }
+/* Seamless loops: rain and snow scroll their pattern by exactly one repeat (the first and last
+   frames are the same picture, whatever the card's size); a cloud fades in and out at the ends
+   of its drift, so it never jumps back in view. */
+@keyframes fx-rain { from { background-position: 0 0; -webkit-mask-position: 0 0; mask-position: 0 0; } to { background-position: 0 26px; -webkit-mask-position: 0 26px; mask-position: 0 26px; } }
+@keyframes fx-rain2 { from { background-position: 0 0; -webkit-mask-position: 0 0; mask-position: 0 0; } to { background-position: 0 34px; -webkit-mask-position: 0 26px; mask-position: 0 26px; } }
+@keyframes fx-snow { from { background-position: 0 0; } to { background-position: 0 120px; } }
+@keyframes fx-snow2 { from { background-position: 0 0; } to { background-position: 0 90px; } }
+@keyframes fx-cloud {
+  0% { transform: translateX(-60px); opacity: 0; }
+  15% { opacity: var(--o); }
+  85% { opacity: var(--o); }
+  100% { transform: translateX(260px); opacity: 0; }
+}
 @keyframes fx-flash { 0%, 91%, 93.5%, 95%, 100% { opacity: 0; } 92% { opacity: 0.75; } 94.2% { opacity: 0.5; } }
 
 /* Calendar */

@@ -163,6 +163,7 @@ function sourcesRow(sources) {
 function renderMessage(m) {
   const wrap = el('div', `msg ${m.role}`);
   if (m.role === 'user') {
+    if (m.parts.some((p) => p.type === 'audio')) wrap.append(el('div', 'doc-chip', '🎤 Spoken question'));
     const imgs = m.parts.filter((p) => p.type === 'image');
     if (imgs.length) {
       const row = el('div', 'photos');
@@ -333,10 +334,12 @@ function takeDirect() { const d = directOnce; directOnce = false; return d; }
 
 // byVoice: the question was spoken. Its answer is read aloud (even with "Read answers
 // aloud" off) and kept short when the computer's "Short spoken answers" is on.
-async function send({ byVoice = false } = {}) {
+// audio: a spoken question as a WAV clip (base64), sent to a model that hears audio when
+// speech-to-text is off on the computer.
+async function send({ byVoice = false, audio = null } = {}) {
   if (current) return false;
   const text = input.value.trim();
-  if (!text && !pending.length && !pendingDocs.length) return false;
+  if (!text && !pending.length && !pendingDocs.length && !audio) return false;
   if (pendingDocs.some((d) => d.busy)) { toast('Still reading the document…'); return false; }
   if (!info || info.phase !== 'ready') {
     toast(info && info.phase === 'cooling' ? 'Aeva is paused while the computer cools down.' : 'Aeva isn\'t ready yet.');
@@ -345,6 +348,7 @@ async function send({ byVoice = false } = {}) {
   speaker.unlock(); // phones only allow sound that starts from a tap
   const parts = [];
   if (text) parts.push({ type: 'text', text });
+  if (audio) parts.push({ type: 'audio', data: audio });
   for (const url of pending) parts.push({ type: 'image', url });
   // Documents as on the computer: short ones in the question, long ones read in parts.
   for (const d of pendingDocs) {
@@ -389,7 +393,9 @@ async function send({ byVoice = false } = {}) {
     const res = await api('/api/chat', {
       method: 'POST',
       body: JSON.stringify({
-        history: history.map(({ role, parts: p }) => ({ role, parts: p })),
+        // Earlier recordings are sent as a note only (the model has answered them), so the
+        // chat stays small; the newest question keeps its recording.
+        history: history.map(({ role, parts: p }, i) => ({ role, parts: i === history.length - 1 ? p : p.map((x) => (x.type === 'audio' ? { type: 'text', text: '[A spoken question, already answered]' } : x)) })),
         thinking: Boolean(thinkOn && info.thinking),
         voice: byVoice,
         template: usedTpl && usedTpl.kind !== 'skill' ? usedTpl.id : null,
@@ -791,7 +797,9 @@ const talk = { on: false };
 // Phone browsers allow the microphone only on https pages (the Tailscale address with
 // HTTPS certificates), not on http addresses such as http://192.168.1.20:8765.
 const micAllowed = () => Boolean(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-const micReady = () => Boolean(micAllowed() && info && info.stt);
+// Speech-to-text on the computer writes the question down; without it, a model that hears
+// audio gets the recording itself.
+const micReady = () => Boolean(micAllowed() && info && (info.stt || info.hearsAudio));
 
 function micHelp() {
   const body = $('#mic-help-body');
@@ -806,8 +814,8 @@ function micHelp() {
       : '<li>Use Aeva through Tailscale: Settings → Phone &amp; iPad → <b>Use Tailscale from the drive</b> on the computer.</li><li>In Tailscale\'s admin page (<b>login.tailscale.com/admin/dns</b>) turn on <b>MagicDNS</b> and <b>HTTPS Certificates</b>.</li><li>Scan the QR code in Settings → Phone &amp; iPad again; the address starts with <b>https://</b>.</li>';
     body.append(ol);
     p('Until then you can type with your keyboard\'s own dictation (the microphone key on the keyboard). That is the phone\'s dictation, not Aeva\'s.');
-  } else if (!info || !info.stt) {
-    p('Speech-to-text is off on the computer. Turn on <b>Settings → Voice → Write down what I say</b> in Aeva on the computer, then try again.');
+  } else if (!info || (!info.stt && !info.hearsAudio)) {
+    p('Speech-to-text is off on the computer, and the model it runs now can\'t hear audio. Turn on <b>Settings → Voice → Write down what I say</b> in Aeva on the computer, then try again.');
   }
   $('#mic-help').hidden = false;
 }
@@ -874,6 +882,13 @@ async function stopRecording({ discard = false } = {}) {
   }
   PaiListen.chime('end');
   const pcm = toPcm16k(chunks, rate);
+  // No speech-to-text on the computer: the model listens to the recording itself.
+  if (!info.stt && info.hearsAudio) {
+    talkState('thinking');
+    const sent = await send({ byVoice: true, audio: wavFromPcm(pcm) });
+    if (!sent && talk.on) endTalk();
+    return;
+  }
   $('#btn-mic').disabled = true;
   talkState('hearing');
   try {
@@ -895,6 +910,21 @@ async function stopRecording({ discard = false } = {}) {
   } finally {
     $('#btn-mic').disabled = false;
   }
+}
+
+// 16 kHz, 16-bit mono PCM (base64) -> a WAV file (base64), as the computer sends recordings.
+function wavFromPcm(pcmB64) {
+  const pcm = atob(pcmB64);
+  const head = new DataView(new ArrayBuffer(44));
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) head.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); head.setUint32(4, 36 + pcm.length, true); str(8, 'WAVE'); str(12, 'fmt ');
+  head.setUint32(16, 16, true); head.setUint16(20, 1, true); head.setUint16(22, 1, true);
+  head.setUint32(24, 16000, true); head.setUint32(28, 32000, true); head.setUint16(32, 2, true); head.setUint16(34, 16, true);
+  str(36, 'data'); head.setUint32(40, pcm.length, true);
+  let bin = '';
+  const h = new Uint8Array(head.buffer);
+  for (let i = 0; i < h.length; i++) bin += String.fromCharCode(h[i]);
+  return btoa(bin + pcm);
 }
 
 function toPcm16k(chunks, rate) {

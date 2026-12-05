@@ -324,3 +324,13 @@ test('start-screen data and reminders (kept on the server for later): paired dev
     assert.deepStrictEqual(got, [['add', { at: '2026-12-06 09:30', text: 'Pay rent' }]]);
   } finally { await srv.stop(); }
 });
+
+test('phone voice clips: a WAV clip in the user\'s own message is accepted; anything else is dropped; at most 3', () => {
+  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(40)]).toString('base64');
+  const out = cleanHistory([{ role: 'user', parts: [{ type: 'audio', data: wav }] }]);
+  assert.deepStrictEqual(out[0].parts, [{ type: 'audio', data: wav }]);
+  assert.strictEqual(cleanHistory([{ role: 'user', parts: [{ type: 'audio', data: 'AAAA' }, { type: 'text', text: 'hi' }] }])[0].parts.length, 1);
+  assert.strictEqual(cleanHistory([{ role: 'user', parts: [{ type: 'audio', data: `${wav}${'A'.repeat(1800000)}` }] }])[0].parts[0].type, 'text'); // too long: dropped
+  const four = [0, 1, 2, 3].map(() => ({ role: 'user', parts: [{ type: 'audio', data: wav }] }));
+  assert.throws(() => cleanHistory(four), /Too many voice recordings/);
+});

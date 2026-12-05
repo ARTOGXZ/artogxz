@@ -620,6 +620,8 @@ const remote = new RemoteServer({
       heat: thermal.level,
       brief: Boolean(brief.latest()),
       stt: Boolean(state.stt && state.stt.ready),
+      // The model hears audio itself: the phone can send a recording when speech-to-text is off.
+      hearsAudio: Boolean(state.features && state.features.voice && state.inputs && state.inputs.includes('audio')),
       thinking: Boolean(state.features && state.features.thinking),
       shortVoice: settings.get().shortVoice !== false,
       // The models on the drive, as Settings → This device lists them on the computer.

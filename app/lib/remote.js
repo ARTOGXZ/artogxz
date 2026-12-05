@@ -142,12 +142,13 @@ function readBody(req, limit = MAX_BODY) {
   });
 }
 
-// What a phone may send as a conversation: text, photos and documents (their text, read on
-// the phone), within limits.
+// What a phone may send as a conversation: text, photos, documents (their text, read on the
+// phone) and a spoken question as a short WAV clip (when the model hears audio), within limits.
 function cleanHistory(history) {
   if (!Array.isArray(history) || !history.length || history.length > 200) throw Object.assign(new Error('Bad conversation.'), { status: 400 });
   let images = 0;
   let documents = 0;
+  let clips = 0;
   const out = history.map((m) => {
     if (!m || !['user', 'assistant'].includes(m.role) || !Array.isArray(m.parts)) throw Object.assign(new Error('Bad message.'), { status: 400 });
     const parts = m.parts.slice(0, 12).map((p) => {
@@ -155,6 +156,11 @@ function cleanHistory(history) {
       if (p && p.type === 'image' && m.role === 'user' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(String(p.url || '')) && p.url.length < 12 * 1024 * 1024) {
         images++;
         return { type: 'image', url: p.url };
+      }
+      // A spoken question, for a model that hears audio (16 kHz WAV, at most about 40 s).
+      if (p && p.type === 'audio' && m.role === 'user' && typeof p.data === 'string' && p.data.length < 1800000 && /^UklGR[A-Za-z0-9+/=]+$/.test(p.data)) {
+        clips++;
+        return { type: 'audio', data: p.data };
       }
       // A long document, read in parts by the computer (main.js condenseDocuments).
       if (p && p.type === 'document' && m.role === 'user' && typeof p.text === 'string') {
@@ -167,6 +173,7 @@ function cleanHistory(history) {
   });
   if (out[out.length - 1].role !== 'user') throw Object.assign(new Error('The last message must be a question.'), { status: 400 });
   if (images > 8) throw Object.assign(new Error('Too many photos in this chat. Start a new chat.'), { status: 400 });
+  if (clips > 3) throw Object.assign(new Error('Too many voice recordings in this chat. Start a new chat.'), { status: 400 });
   if (documents > 4) throw Object.assign(new Error('Too many long documents in this chat. Start a new chat.'), { status: 400 });
   return out;
 }

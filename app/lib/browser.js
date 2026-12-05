@@ -29,6 +29,19 @@ const CONFIRM_WAIT_MS = 15 * 60 * 1000;
 const SAVE_EVERY_MS = 2 * 60 * 1000;
 const MAX_BOOKMARKS = 40;
 
+const MAX_DOWNLOADS = 20; // shown in the list (finished ones drop off first)
+
+// A free name in the folder: "report.pdf", then "report (2).pdf", "report (3).pdf"...
+function freePath(dir, name, exists) {
+  const path = require('path');
+  const safe = String(name || 'download').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').slice(0, 180) || 'download';
+  const ext = path.extname(safe);
+  const base = safe.slice(0, safe.length - ext.length);
+  let p = path.join(dir, safe);
+  for (let i = 2; exists(p) && i < 1000; i++) p = path.join(dir, `${base} (${i})${ext}`);
+  return p;
+}
+
 const ACTIONS = ['browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
 
 // "example.com" or "https://example.com/x" -> a full http(s) address, or null.
@@ -60,9 +73,12 @@ class AevaBrowser extends EventEmitter {
   // store: a SecretFile for the saved sign-ins. guard: NetGuard (for the log).
   // getSettings(): { browserStaySignedIn }. limits(): { maxText, maxElements }.
   // openPane(): main.js widens the window and calls attach().
-  constructor({ electron, getWindow, store, guard, getSettings, limits = () => ({}), openPane = async () => {}, log = () => {} }) {
+  // downloadsDir(): where downloads go (the user's Downloads folder).
+  constructor({ electron, getWindow, store, guard, getSettings, limits = () => ({}), openPane = async () => {}, downloadsDir = () => require('os').homedir(), log = () => {} }) {
     super();
-    Object.assign(this, { electron, getWindow, store, guard, getSettings, limits, openPane, log });
+    Object.assign(this, { electron, getWindow, store, guard, getSettings, limits, openPane, downloadsDir, log });
+    this.downloads = []; // { id, name, path, received, total, state, item }
+    this.nextDownload = 1;
     this.view = null;
     this.attached = false;
     this.snap = null;           // the last snapshot Aeva read: { id, url, title, elements }
@@ -86,9 +102,11 @@ class AevaBrowser extends EventEmitter {
     ses.setPermissionRequestHandler((_wc, permission, cb) => cb(allow.has(permission)));
     ses.setPermissionCheckHandler((_wc, permission) => allow.has(permission));
     ses.setSpellCheckerEnabled(false); // the dictionaries would be downloaded from Google
+    // Downloads go straight to the Downloads folder, as in Safari (a "Save as" box could open
+    // behind Aeva's always-on-top window). A file that is there already is not replaced.
     ses.on('will-download', (_e, item) => {
-      // Asks where to save (Electron shows the save dialog when no path is set).
       this.record(item.getURL());
+      this.startDownload(item);
     });
     ses.cookies.on('changed', (_e, cookie, _cause, removed) => {
       const k = `${cookie.domain}|${cookie.path}|${cookie.name}`;
@@ -209,8 +227,61 @@ class AevaBrowser extends EventEmitter {
       staySignedIn: this.staySignedIn(),
       keystore: Boolean(this.store && this.store.available()),
       bookmarks: this.bookmarks(),
+      downloads: this.downloads.map(({ id, name, received, total, state }) => ({ id, name, received, total, state })),
       bookmarked: this.bookmarks().some((b) => b.url === url),
     };
+  }
+
+  // ---------- downloads ----------
+
+  startDownload(item) {
+    const fs = require('fs');
+    let dir = this.downloadsDir();
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { dir = require('os').homedir(); }
+    const file = freePath(dir, item.getFilename(), (p) => fs.existsSync(p) || this.downloads.some((d) => d.path === p && d.state === 'progressing'));
+    item.setSavePath(file);
+    const d = { id: this.nextDownload++, name: require('path').basename(file), path: file, received: 0, total: item.getTotalBytes(), state: 'progressing', item };
+    this.downloads = [d, ...this.downloads];
+    // Too many: drop the oldest finished ones from the list (the files stay).
+    while (this.downloads.length > MAX_DOWNLOADS) {
+      const i = this.downloads.map((x) => x.state !== 'progressing').lastIndexOf(true);
+      if (i < 0) break;
+      this.downloads.splice(i, 1);
+    }
+    let last = 0;
+    item.on('updated', (_e, state) => {
+      d.received = item.getReceivedBytes();
+      d.total = item.getTotalBytes();
+      d.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+      if (Date.now() - last > 250) { last = Date.now(); this.emitState(); } // at most 4 updates a second
+    });
+    item.once('done', (_e, state) => {
+      d.received = item.getReceivedBytes();
+      d.state = state; // completed | cancelled | interrupted
+      d.item = null;
+      this.log(`[browser] download ${state}: ${d.name}`);
+      this.emitState();
+      this.emit('download-done', { name: d.name, state });
+    });
+    this.log(`[browser] downloading ${d.name}`);
+    this.emitState();
+    this.emit('download-started', { name: d.name });
+  }
+
+  // The toolbar's downloads list: open a finished file, show it in the folder, cancel, clear.
+  downloadCommand(cmd, id) {
+    const d = this.downloads.find((x) => x.id === Number(id));
+    const shell = this.electron.shell;
+    if (cmd === 'clear') { this.downloads = this.downloads.filter((x) => x.state === 'progressing'); this.emitState(); return { ok: true }; }
+    if (!d) return { error: 'That download is no longer in the list.' };
+    if (cmd === 'cancel') { if (d.item) d.item.cancel(); return { ok: true }; }
+    if (cmd === 'show') { if (shell) shell.showItemInFolder(d.path); return { ok: true }; }
+    if (cmd === 'open') {
+      if (d.state !== 'completed') return { error: 'It hasn\'t finished downloading.' };
+      if (shell) return shell.openPath(d.path).then((err) => (err ? { error: err } : { ok: true }));
+      return { ok: true };
+    }
+    return { error: 'unknown' };
   }
 
   // ---------- bookmarks ----------
@@ -483,4 +554,4 @@ class AevaBrowser extends EventEmitter {
   }
 }
 
-module.exports = { AevaBrowser, ACTIONS, normalizeUrl, addressOrSearch, PARTITION };
+module.exports = { AevaBrowser, ACTIONS, normalizeUrl, addressOrSearch, freePath, PARTITION };

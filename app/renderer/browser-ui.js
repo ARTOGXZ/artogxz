@@ -42,6 +42,7 @@ function renderBrowserBar(s) {
   star.title = s.bookmarked ? 'Remove this bookmark' : 'Bookmark this page';
   star.disabled = !s.url || !/^https?:/.test(s.url);
   renderBookmarks(s.bookmarks || [], s.url);
+  renderDownloads(s.downloads || []);
   $('#bw-working').hidden = !s.working;
   if ($('#bw-working').hidden !== !s.working) requestAnimationFrame(placeBrowserView);
   requestAnimationFrame(placeBrowserView); // the working bar changes the space
@@ -101,6 +102,79 @@ $('#bw-star').onclick = async () => {
   if (r && r.error) toast(r.error, 'error');
   else if (r) toast(r.saved ? 'Bookmarked' : 'Bookmark removed', 'ok', 1800);
 };
+
+// ---------- downloads ----------
+// The toolbar button shows how many are running; it opens a list under the toolbar (in the
+// frame, above the page) with each file's progress and Open, Show in Finder, Cancel.
+let dlOpen = false;
+let lastDl = '';
+const isMacUi = navigator.platform.toLowerCase().includes('mac');
+function fmtBytes(n) {
+  if (!n) return '0 KB';
+  if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
+  if (n < 1e9) return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
+  return `${(n / 1e9).toFixed(1)} GB`;
+}
+function renderDownloads(list) {
+  const running = list.filter((d) => d.state === 'progressing').length;
+  const badge = $('#bw-dl-badge');
+  badge.hidden = !running;
+  badge.textContent = running ? String(running) : '';
+  $('#bw-dl').classList.toggle('active', running > 0);
+  $('#bw-dl').setAttribute('aria-expanded', String(dlOpen));
+  const key = JSON.stringify([list, dlOpen]);
+  if (key === lastDl) return;
+  lastDl = key;
+  const box = $('#bw-downloads');
+  box.hidden = !dlOpen;
+  if (!dlOpen) { requestAnimationFrame(placeBrowserView); return; }
+  box.replaceChildren();
+  const head = el('div', 'dl-head');
+  head.append(el('strong', null, 'Downloads'), el('span', 'dl-where', 'Saved in your Downloads folder'));
+  if (list.some((d) => d.state !== 'progressing')) {
+    const clear = el('button', 'dl-link', 'Clear');
+    clear.onclick = () => pai.browserDownload('clear');
+    head.append(clear);
+  }
+  box.append(head);
+  if (!list.length) box.append(el('div', 'dl-empty', 'Nothing downloaded yet. Files you download from a page appear here.'));
+  for (const d of list) {
+    const row = el('div', `dl-row ${d.state}`);
+    const info = el('div', 'dl-info');
+    const pct = d.total ? Math.min(100, Math.round((d.received / d.total) * 100)) : 0;
+    const status = d.state === 'progressing' ? (d.total ? `${fmtBytes(d.received)} of ${fmtBytes(d.total)}` : `${fmtBytes(d.received)}…`)
+      : d.state === 'completed' ? fmtBytes(d.received) : d.state === 'cancelled' ? 'Cancelled' : 'Failed';
+    info.append(el('div', 'dl-name', d.name), el('div', 'dl-status', status));
+    if (d.state === 'progressing') {
+      const bar = el('div', 'dl-bar');
+      const fill = el('div', 'dl-fill');
+      fill.style.width = d.total ? `${pct}%` : '30%';
+      if (!d.total) fill.classList.add('unknown');
+      bar.append(fill);
+      info.append(bar);
+    }
+    row.append(el('span', 'dl-ico', d.state === 'completed' ? '📄' : d.state === 'progressing' ? '⬇︎' : '⚠︎'), info);
+    const acts = el('div', 'dl-acts');
+    const btn = (label, title, fn) => { const b = el('button', 'dl-link', label); b.title = title; b.onclick = fn; acts.append(b); };
+    if (d.state === 'progressing') btn('Cancel', 'Stop this download', () => pai.browserDownload('cancel', d.id));
+    if (d.state === 'completed') {
+      btn('Open', 'Open the file', async () => { const r = await pai.browserDownload('open', d.id); if (r && r.error) toast(r.error, 'error'); });
+      btn(isMacUi ? 'Show in Finder' : 'Show in folder', 'Show the file in its folder', () => pai.browserDownload('show', d.id));
+    }
+    row.append(acts);
+    box.append(row);
+  }
+  requestAnimationFrame(placeBrowserView); // the list changes the space for the page
+}
+$('#bw-dl').onclick = () => { dlOpen = !dlOpen; lastDl = ''; renderDownloads(browserState.downloads || []); };
+pai.onBrowserDownload((d) => {
+  if (d && d.started) {
+    toast(`Downloading ${d.started}`, 'info', 2500);
+    dlOpen = true;
+    lastDl = '';
+    renderDownloads(browserState.downloads || []);
+  }
+});
 
 // The bookmarks bar: one chip per saved site (click: open it; ×: remove it).
 let lastMarks = '';

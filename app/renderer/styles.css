@@ -865,3 +865,26 @@ body.mode-panel.browser-open #browser-divider { display: block; }
 #browser-divider::before { content: ""; position: absolute; top: 50%; left: 2px; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--fill); opacity: 0; transition: opacity var(--t-fast); }
 #browser-divider:hover::before, body.browser-dragging #browser-divider::before { opacity: 1; background: var(--accent); }
 body.browser-dragging, body.browser-dragging * { cursor: col-resize !important; user-select: none !important; }
+
+/* Downloads: the toolbar button and the list under the toolbar */
+#bw-dl { position: relative; }
+#bw-dl.active { color: var(--accent); }
+#bw-dl-badge { position: absolute; top: 1px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 14px; text-align: center; }
+#bw-downloads { flex: none; max-height: 190px; overflow-y: auto; margin: 0 8px 7px; padding: 8px 10px; border-radius: 12px; background: var(--fill-2); }
+#bw-downloads[hidden] { display: none; }
+.dl-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 12.5px; }
+.dl-where { color: var(--text-2); font-size: 11.5px; }
+.dl-head .dl-link { margin-left: auto; }
+.dl-empty { color: var(--text-2); font-size: 12px; padding: 4px 0; }
+.dl-row { display: flex; align-items: center; gap: 9px; padding: 6px 0; border-top: 0.5px solid var(--separator); }
+.dl-ico { width: 22px; text-align: center; flex: none; }
+.dl-info { flex: 1; min-width: 0; }
+.dl-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-status { font-size: 11.5px; color: var(--text-2); }
+.dl-row.cancelled .dl-status, .dl-row.interrupted .dl-status { color: var(--orange); }
+.dl-bar { height: 4px; margin-top: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; }
+.dl-fill { height: 100%; background: var(--accent); border-radius: 2px; transition: width 0.25s; }
+.dl-fill.unknown { animation: dl-unknown 1.2s ease-in-out infinite alternate; }
+@keyframes dl-unknown { from { margin-left: 0; } to { margin-left: 70%; } }
+.dl-acts { display: flex; gap: 10px; flex: none; }
+.dl-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }

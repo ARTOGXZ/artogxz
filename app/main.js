@@ -350,7 +350,8 @@ const keystore = process.env.PORTABLE_AI_TEST_KEYSTORE ? testCipher(process.env.
 const accounts = new SecretFile({ dir: paths.data, name: 'accounts', cipher: keystore });
 // The browser pane (lib/browser.js). Computer only: the phone never gets it.
 const browser = new AevaBrowser({
-  electron: { WebContentsView, session },
+  electron: { WebContentsView, session, shell },
+  downloadsDir: () => process.env.PORTABLE_AI_DOWNLOADS_DIR || app.getPath('downloads'),
   getWindow: () => win,
   store: new SecretFile({ dir: paths.data, name: 'browser', cipher: keystore }),
   guard,
@@ -1115,6 +1116,8 @@ ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBo
 ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go', 'home'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
 ipcMain.handle('browser:state', () => browser.state());
 ipcMain.handle('browser:signOut', () => browser.signOutEverywhere());
+ipcMain.handle('browser:download', (_e, cmd, id) => (['open', 'show', 'cancel', 'clear'].includes(cmd) ? browser.downloadCommand(cmd, id) : { error: 'unknown' }));
+browser.on('download-started', (d) => { if (win && !win.isDestroyed()) win.webContents.send('browser:download', { started: d.name }); });
 ipcMain.handle('browser:bookmark', (_e, cmd, url) => {
   if (cmd === 'toggle') return browser.toggleBookmark();
   if (cmd === 'remove') return browser.removeBookmark(String(url || ''));

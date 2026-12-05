@@ -31,7 +31,15 @@ fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${pat
 const dataDir = path.join(root, 'Aeva System', 'data');
 
 const page = fs.readFileSync(path.join(REPO, 'test/fixtures/browser-form.html'));
-const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(page); });
+const downloads = path.join(root, 'Downloads');
+const server = http.createServer((req, res) => {
+  if (req.url.startsWith('/download')) { // a file the page offers as a download
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="report.txt"', 'Content-Length': 11 });
+    res.end('hello world');
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(page);
+});
 
 const ok = (m) => console.log(`ok - ${m}`);
 
@@ -39,7 +47,7 @@ async function launch() {
   const app = await _electron.launch({
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2' },
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', PORTABLE_AI_DOWNLOADS_DIR: downloads },
   });
   const win = await app.firstWindow();
   win.on('pageerror', (e) => console.log('pageerror:', e.message));
@@ -162,6 +170,24 @@ async function ask(win, text) {
   const pngB = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').capturePage()).toPNG().toString('base64'));
   fs.writeFileSync(path.join(root, 'bookmarks.png'), Buffer.from(pngB, 'base64'));
   ok('the star bookmarks the page; it shows in the bookmarks bar');
+
+  // Downloads go straight to the Downloads folder (no Save box), listed under the toolbar.
+  const base = url.replace(/\/profile$/, '');
+  await win.evaluate((u) => pai.browserNav('go', u), `${base}/download`);
+  await win.waitForSelector('#bw-downloads .dl-row.completed', { timeout: 10000 });
+  await win.evaluate((u) => pai.browserNav('go', u), `${base}/download`);
+  for (let i = 0; i < 40 && (await win.$$('#bw-downloads .dl-row.completed')).length < 2; i++) await win.waitForTimeout(250);
+  assert.deepStrictEqual(fs.readdirSync(downloads).sort(), ['report (2).txt', 'report.txt']);
+  assert.strictEqual(fs.readFileSync(path.join(downloads, 'report.txt'), 'utf8'), 'hello world');
+  const rows = await win.$$eval('#bw-downloads .dl-row', (r) => r.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
+  console.log('   downloads list:', rows.join(' | '));
+  assert.match(rows[0], /^\S+ report \(2\)\.txt 1 KB Open Show in folder$/);
+  const pngD = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').capturePage()).toPNG().toString('base64'));
+  fs.writeFileSync(path.join(root, 'downloads.png'), Buffer.from(pngD, 'base64'));
+  ok('downloads go to the Downloads folder without a Save box, are listed with Open and Show, and never replace a file');
+  await win.click('#bw-dl'); // closes the list
+  await win.evaluate((u) => pai.browserNav('go', u), url);
+  await win.waitForTimeout(800);
 
   const log = fs.readFileSync(path.join(dataDir, 'logs', 'network.log'), 'utf8');
   assert.match(log, /allowed browser 127\.0\.0\.1/);

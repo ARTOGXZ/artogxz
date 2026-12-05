@@ -263,3 +263,12 @@ test('bookmarks: the star adds or removes the page shown; kept in the encrypted 
   assert.deepStrictEqual(noStore.toggleBookmark(), { ok: true, saved: true });
   assert.strictEqual(noStore.bookmarks().length, 1);
 });
+
+test('downloads: a free name in the folder, never replacing a file; odd characters made safe', () => {
+  const { freePath } = require('../app/lib/browser');
+  const taken = new Set(['/d/report.pdf', '/d/report (2).pdf']);
+  assert.strictEqual(freePath('/d', 'report.pdf', (p) => taken.has(p)), '/d/report (3).pdf');
+  assert.strictEqual(freePath('/d', 'new.pdf', (p) => taken.has(p)), '/d/new.pdf');
+  assert.strictEqual(freePath('/d', '../../x/y', () => false), '/d/_.._x_y');
+  assert.strictEqual(freePath('/d', '', () => false), '/d/download');
+});

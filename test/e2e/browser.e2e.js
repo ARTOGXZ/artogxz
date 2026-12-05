@@ -80,7 +80,7 @@ async function ask(win, text) {
   let { app, win } = await launch();
   const before = await bounds(app);
   // Collapsed, the browser is a tab on the panel's right edge (the window is the panel + the tab).
-  assert.strictEqual(before.width, 446);
+  assert.strictEqual(before.width, 434);
   assert.ok(await win.isVisible('#browser-tab'));
   const tabBox = await win.evaluate(() => { const r = document.getElementById('browser-tab').getBoundingClientRect(); const p = document.getElementById('panel').getBoundingClientRect(); return { tabLeft: r.left, panelRight: p.right }; });
   assert.strictEqual(tabBox.tabLeft, tabBox.panelRight, 'the tab sits on the panel\'s right edge');

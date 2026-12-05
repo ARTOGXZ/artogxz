@@ -83,7 +83,7 @@ app.setPath('userData', paths.electronData); // keep browser data on the drive, 
 // through on macOS and Windows (see setClickThrough).
 const ORB = 76;
 const PANEL_W = 420;
-const TAB_W = 26;        // the browser's collapsed tab, always on the panel's right edge
+const TAB_W = 14;        // the browser's collapsed tab, always on the panel's right edge
 const PANEL_OUTER = PANEL_W + TAB_W;
 const BROWSER_W = 1000;  // the browser pane, on the right of the panel: up to this wide when the screen has room
 const BROWSER_MIN_W = 360;

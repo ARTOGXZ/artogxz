@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('pai', {
   onShortcut: on('shortcut'),
   onChat: on('chat:event'),
   setMode: (mode) => ipcRenderer.send('win:mode', mode),
+  // Orb <-> panel: the page hides itself before the window changes size (main.js whileHidden).
+  onHide: (cb) => ipcRenderer.on('win:hide', (_e, n) => cb(n)),
+  hidden: (n) => ipcRenderer.send('win:hidden', n),
   dragStart: (x, y) => ipcRenderer.send('win:dragStart', { x, y }),
   dragMove: (x, y) => ipcRenderer.send('win:dragMove', { x, y }),
   dragEnd: () => ipcRenderer.send('win:dragEnd'),
@@ -25,6 +28,7 @@ contextBridge.exposeInMainWorld('pai', {
   send: (id, history, thinking, wake, template, voice, skill, direct) => ipcRenderer.send('chat:send', { id, history, thinking, wake: Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct) }),
   skills: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`skills:${name}`, arg) : Promise.resolve(null)),
   decideDraft: (id, save) => ipcRenderer.invoke('drafts:decide', id, Boolean(save)),
+  decideMemory: (id, keep) => ipcRenderer.invoke('memory:decide', String(id || ''), Boolean(keep)),
   devices: (name, ...args) => (['list', 'discover', 'add', 'rename', 'password', 'remove', 'try', 'installApk', 'apps', 'uninstall'].includes(name) ? ipcRenderer.invoke(`devices:${name}`, ...args) : Promise.resolve(null)),
   backup: (name) => (['info', 'choose', 'now', 'show', 'off'].includes(name) ? ipcRenderer.invoke(`backup:${name}`) : Promise.resolve(null)),
   selfTest: (fromWindow) => ipcRenderer.invoke('selftest:run', fromWindow || {}),

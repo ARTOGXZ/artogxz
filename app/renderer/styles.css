@@ -900,3 +900,7 @@ body.browser-dragging, body.browser-dragging * { cursor: col-resize !important; 
 @keyframes dl-unknown { from { margin-left: 0; } to { margin-left: 70%; } }
 .dl-acts { display: flex; gap: 10px; flex: none; }
 .dl-link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+
+/* Orb <-> panel: nothing is drawn while the window changes size (main.js whileHidden). */
+html.swapping { opacity: 0 !important; }
+html.swapping *, html.swapping *::before, html.swapping *::after { transition: none !important; }

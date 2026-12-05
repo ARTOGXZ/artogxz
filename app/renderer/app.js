@@ -103,10 +103,10 @@ document.addEventListener('click', (e) => {
 
 // The model's answer with its tags turned into clickable markers.
 // tor: the answer searched through Tor (shown in purple).
-function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false) {
+function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false, memory = null) {
   const acted = PaiDoTags.display(PaiDraftTags.display(text, { streaming }), { streaming, results: actions });
   const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming, tor }), sources);
-  const shown = PaiMemTags.display(searched).text;
+  const shown = PaiMemTags.display(searched, { results: memory && memory.length ? memory : null }).text;
   const r = PaiPoints.extract(shown, { imageSize: screen && screen.imageSize, linkable: Boolean(screen) });
   return { html: PaiSearchTags.markTor(renderMarkdown(r.text)), points: r.points };
 }
@@ -790,7 +790,7 @@ function renderMessage(m, animate = false) {
   } else {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
-    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor);
+    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory);
     b.innerHTML = r.html;
     if (r.points.length && m.screen) pointsByLink.set(wrap, { points: r.points, screen: m.screen });
     if (m.memory) memoryByLink.set(wrap, m.memory);
@@ -839,8 +839,49 @@ function addMeta(wrap, m) {
   if (m.meta && !m.tps && !m.warn) meta.append(el('span', null, m.meta)); // chats saved by older versions
   wrap.append(meta);
   if (typeof calendarCards === 'function') calendarCards(wrap, m); // calendar changes to confirm (mail-ui.js)
+  memoryCard(wrap, m);
   if (typeof draftCards === 'function') draftCards(wrap, m); // templates and skills to save (skills-ui.js)
   searchCard(wrap, m);
+}
+
+// What Aeva wrote to remember, forget or save: nothing is kept until the user presses Keep
+// (main.js holds it), so a page or document can't plant a "fact" by itself.
+function memoryCard(wrap, m) {
+  const list = (m.memory || []).filter((r) => r.pending && r.memId);
+  if (!list.length) return;
+  const card = el('div', 'confirm-card');
+  card.append(el('div', 'confirm-title', '🧠 Keep this in your vault?'));
+  const what = { remember: 'Remember', forget: 'Forget', save: 'Save a note' };
+  for (const r of list) {
+    const where = r.kind === 'save' ? ` (${[r.folder || 'Notes', r.title].filter(Boolean).join(' › ')})` : r.section ? ` (${r.section})` : '';
+    card.append(el('div', 'confirm-text', `${what[r.kind] || r.kind}${where}: ${r.kind === 'save' ? r.text.slice(0, 200) + (r.text.length > 200 ? '…' : '') : r.text}`));
+  }
+  const row = el('div', 'confirm-actions');
+  const yes = el('button', 'btn', 'Keep');
+  const no = el('button', 'btn ghost', 'Don\'t keep');
+  const decide = async (keep) => {
+    yes.disabled = true; no.disabled = true;
+    const res = await pai.decideMemory(list[0].memId, keep);
+    // Each tag gets its outcome, in the same order as before.
+    const out = res.results || list.map((r) => ({ kind: r.kind, ok: false, error: res.message }));
+    m.memory = m.memory.map((r) => (r.memId === list[0].memId ? (out.shift() || { ...r, pending: false }) : r));
+    memoryByLink.set(wrap, m.memory);
+    card.replaceChildren(el('div', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message}`));
+    const bubble = wrap.querySelector('.bubble');
+    if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory).html;
+    if (res.ok && !res.cancelled) {
+      renderVault();
+      const saved = m.memory.filter((x) => x.ok && x.kind === 'save').length;
+      const kept = m.memory.filter((x) => x.ok && x.kind === 'remember' && !x.duplicate).length;
+      if (saved || kept) toast([kept ? `Remembered ${kept} thing${kept > 1 ? 's' : ''}` : '', saved ? `saved ${saved} note${saved > 1 ? 's' : ''}` : ''].filter(Boolean).join(' and ') + ' in your vault', 'ok', 3000);
+    }
+    try { pai.saveChat(history); } catch { /* not saved */ }
+  };
+  yes.onclick = () => decide(true);
+  no.onclick = () => decide(false);
+  row.append(yes, no);
+  card.append(row);
+  wrap.append(card);
 }
 
 // A search that didn't work through Tor: offer this one question again without Tor. The
@@ -1191,7 +1232,7 @@ pai.onChat((ev) => {
     if (!history.length) renderWelcome();
   } else {
     const text = c.text.trim() || '(no answer)';
-    const failed = (ev.memory || []).filter((r) => !r.ok && r.error !== 'not found');
+    const failed = (ev.memory || []).filter((r) => !r.ok && !r.pending && r.error !== 'not found');
     const why = (e) => ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[e] || `Couldn't save to the vault: ${e}`);
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
@@ -1202,7 +1243,7 @@ pai.onChat((ev) => {
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
     memoryByLink.set(c.wrap, msg.memory);
     history.push(msg);
-    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions, msg.viaTor);
+    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions, msg.viaTor, msg.memory);
     c.bubble.innerHTML = r.html;
     addMeta(c.wrap, msg);
     pai.saveChat(history);
@@ -2030,6 +2071,29 @@ orb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ')
 orb.addEventListener('pointerenter', () => pai.clickThrough(false));
 orb.addEventListener('pointerleave', () => { if (!drag) pai.clickThrough(true); });
 
+// Orb <-> panel without a visible jump: hidden while the window changes size (main.js
+// whileHidden); shown again once the new mode is drawn at the new size.
+const afterPaint = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
+let revealTimer = 0;
+if (pai.onHide) {
+  pai.onHide((n) => {
+    clearTimeout(revealTimer);
+    document.documentElement.classList.add('swapping');
+    afterPaint(() => pai.hidden(n));
+    revealTimer = setTimeout(() => document.documentElement.classList.remove('swapping'), 1500); // never stay hidden
+  });
+}
+function reveal(width, height) {
+  let frames = 0;
+  const check = () => {
+    // Wait until the window really has its new size (a few frames at most), then show.
+    const sized = !width || (Math.abs(window.innerWidth - width) <= 1 && Math.abs(window.innerHeight - height) <= 1);
+    if (sized || ++frames > 20) afterPaint(() => { clearTimeout(revealTimer); document.documentElement.classList.remove('swapping'); });
+    else requestAnimationFrame(check);
+  };
+  requestAnimationFrame(check);
+}
+
 pai.onMode((m) => {
   const mode = typeof m === 'string' ? m : m.mode;
   const anchor = (m && m.anchor) || {};
@@ -2040,6 +2104,7 @@ pai.onMode((m) => {
   b.classList.toggle('mode-panel', mode === 'panel');
   b.classList.toggle('mode-orb', mode !== 'panel');
   if (mode === 'panel') setTimeout(() => input.focus(), 40);
+  if (document.documentElement.classList.contains('swapping')) reveal(m && m.width, m && m.height);
 });
 if (pai.onCollapse) pai.onCollapse(() => collapse());
 

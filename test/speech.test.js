@@ -60,7 +60,7 @@ test('the voice does not read out what was remembered or forgotten', () => {
   assert.ok(!/Name is Arto|Remembered|Paris|Forgot|#5560E8|Primary/.test(all), all);
   assert.ok(all.includes('Got it, Arto!'), all);
   assert.ok(all.includes('I will keep that in mind.'), all);
-  assert.ok(all.includes('Saved to Figma, Brand colours.'), all);
+  assert.ok(all.includes('A note for Figma, Brand colours is below.'), all); // not "Saved": it waits for Keep
   // The chat itself still shows them.
   assert.ok(MemTags.display(answer).text.includes('Remembered: Name is Arto'));
 });

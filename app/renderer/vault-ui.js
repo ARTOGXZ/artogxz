@@ -67,11 +67,11 @@ function renderVault(opts = {}) {
   return renderVaultMain();
 }
 
+// The same rules the vault enforces (pwrules.js).
 function strength(pw) {
-  if (pw.length < 8) return [1, 'Too short: use at least 8 characters'];
-  const kinds = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(pw)).length;
-  if (pw.length >= 14 || (pw.length >= 10 && kinds >= 3)) return [3, 'Strong'];
-  return [2, 'OK. A short sentence is stronger'];
+  const why = PaiPwRules.problem(pw);
+  if (why) return [1, why];
+  return PaiPwRules.strength(pw) >= 3 ? [3, 'Strong'] : [2, 'OK. A short sentence is stronger'];
 }
 
 function passwordPair(onSubmit, label) {
@@ -89,7 +89,8 @@ function passwordPair(onSubmit, label) {
   };
   const go = button(label, 'btn wide', async () => {
     err.textContent = '';
-    if (p1.value.length < 8) { err.textContent = 'Use at least 8 characters.'; return; }
+    const why = PaiPwRules.problem(p1.value);
+    if (why) { err.textContent = why; return; }
     if (p1.value !== p2.value) { err.textContent = 'The two passwords are different.'; return; }
     go.disabled = true;
     try { await onSubmit(p1.value, err); } finally { go.disabled = false; }

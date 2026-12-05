@@ -184,7 +184,7 @@ function cleanHistory(history) {
 class RemoteServer {
   // handlers: { state(): object, chat({ history, thinking, voice, template, reply, signal }), tts({ text, voice, speed }),
   //   brief(), transcribe(samples), templates(): [{ id, icon, name }], skills(): [{ id, icon, name }],
-//   useModel(id | null), decideDraft(id, save) }
+//   useModel(id | null), decideDraft(id, save), decideMemory(id, keep) }
   constructor({ dataDir, staticDir, handlers, log = () => {}, now = () => Date.now() }) {
     this.file = path.join(dataDir, 'remote-devices.json');
     this.staticDir = staticDir;
@@ -434,6 +434,14 @@ class RemoteServer {
       if (!this.handlers.decideDraft) { this.json(res, 404, { error: 'Not available.' }); return; }
       const body = JSON.parse((await readBody(req, 4096)) || '{}');
       this.json(res, 200, this.handlers.decideDraft(String(body.id || ''), body.save === true));
+      return;
+    }
+
+    // Keep (or not) what Aeva asked to remember, forget or save in an answer to this device.
+    if (p === '/api/memory' && req.method === 'POST') {
+      if (!this.handlers.decideMemory) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      this.json(res, 200, await this.handlers.decideMemory(String(body.id || ''), body.keep === true));
       return;
     }
 

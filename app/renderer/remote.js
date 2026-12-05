@@ -120,9 +120,9 @@ function renderHeader(reachable) {
 // ---------- messages ----------
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(PaiMath.convert(text || '')), { ADD_ATTR: ['target'] });
 
-function answerHtml(text, sources, streaming = false, tor = false) {
+function answerHtml(text, sources, streaming = false, tor = false, memory = null) {
   let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(text, { streaming }), { streaming, tor }), sources);
-  t = PaiMemTags.display(t, { linkable: true }).text;
+  t = PaiMemTags.display(t, { linkable: true, results: memory && memory.length ? memory : null }).text;
   t = PaiPoints.extract(t, { linkable: false }).text;
   // Web searches and memories are notes about what Aeva did, not part of the answer:
   // shown small and grey.
@@ -178,9 +178,10 @@ function renderMessage(m) {
   } else {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
-    b.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor);
+    b.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory);
     wrap.append(b);
     for (const d of m.drafts || []) wrap.append(draftCard(d));
+    if ((m.memory || []).some((r) => r.pending && r.memId)) wrap.append(memoryCard(m, b));
     if (m.searchFailed && !m.searchRetried) wrap.append(searchCard(m));
     if (m.sources && m.sources.length) wrap.append(sourcesRow(m.sources));
     const meta = el('div', 'meta');
@@ -224,6 +225,35 @@ function draftCard(d) {
     card.replaceWith(draftCard(d));
     saveHistory();
     if (r.ok) loadTemplates();
+  };
+  yes.onclick = () => decide(true);
+  no.onclick = () => decide(false);
+  row.append(yes, no);
+  card.append(row);
+  return card;
+}
+
+// What Aeva wrote to remember, forget or save: kept in the vault on the computer only if
+// Keep is tapped.
+function memoryCard(m, bubble) {
+  const card = el('div', 'draft-card');
+  const list = m.memory.filter((r) => r.pending && r.memId);
+  card.append(el('div', 'draft-title', '🧠 Keep this in your vault?'));
+  const what = { remember: 'Remember', forget: 'Forget', save: 'Save a note' };
+  for (const r of list) card.append(el('div', 'draft-sub', `${what[r.kind] || r.kind}: ${r.kind === 'save' ? [r.folder || 'Notes', r.title].filter(Boolean).join(' › ') : r.text}`));
+  const row = el('div', 'draft-actions');
+  const yes = el('button', 'draft-yes', 'Keep');
+  const no = el('button', 'draft-no', 'Don\'t keep');
+  const decide = async (keep) => {
+    yes.disabled = true; no.disabled = true;
+    let r;
+    try { r = await (await api('/api/memory', { method: 'POST', body: JSON.stringify({ id: list[0].memId, keep }) })).json(); } catch { r = null; }
+    if (!r) { yes.disabled = false; no.disabled = false; toast('Can\'t reach the computer.'); return; }
+    const out = r.results || list.map((x) => ({ kind: x.kind, ok: false, error: r.message }));
+    m.memory = m.memory.map((x) => (x.memId === list[0].memId ? (out.shift() || { ...x, pending: false }) : x));
+    card.replaceChildren(el('div', r.ok ? 'draft-done' : 'draft-sub', `${r.ok ? '✓' : r.cancelled ? '✗' : '⚠️'} ${r.message || ''}`));
+    bubble.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory);
+    saveHistory();
   };
   yes.onclick = () => decide(true);
   no.onclick = () => decide(false);
@@ -483,8 +513,8 @@ function finish(ev) {
     if (talk.on && ev.type === 'error') endTalk(ev.message ? '' : 'Voice chat ended.');
   } else {
     const text = c.text.trim() || '(no answer)';
-    const failed = (ev.memory || []).filter((r) => !r.ok && r.error !== 'not found');
-    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor) };
+    const failed = (ev.memory || []).filter((r) => !r.ok && !r.pending && r.error !== 'not found');
+    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [] };
     if (ev.stopped) msg.note = 'Stopped';
     else if (failed.length) msg.note = failed[0].error === 'locked' ? 'Not saved: the vault is locked on the computer' : 'Not saved to the vault';
     history.push(msg);

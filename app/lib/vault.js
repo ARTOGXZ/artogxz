@@ -12,6 +12,7 @@
 // Locking wipes the data key from memory. Forgetting both the password and the recovery
 // code means the data cannot be recovered by anyone.
 
+const PwRules = require('../renderer/pwrules'); // the password rules, shared with the setup screen
 const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
@@ -118,7 +119,7 @@ class Vault {
 
   async create(password) {
     if (this.exists()) throw new Error('A vault already exists on this drive.');
-    if (String(password).length < 8) throw new Error('Use a password of at least 8 characters.');
+    { const why = PwRules.problem(password); if (why) throw new Error(why); }
     const dataKey = crypto.randomBytes(32);
     const recovery = makeRecoveryCode();
     const saltP = crypto.randomBytes(16);
@@ -182,7 +183,7 @@ class Vault {
   }
 
   async setPasswordSlot(newPassword) {
-    if (String(newPassword).length < 8) throw new Error('Use a password of at least 8 characters.');
+    { const why = PwRules.problem(newPassword); if (why) throw new Error(why); }
     const kf = this.readKeyFile();
     const salt = crypto.randomBytes(16);
     const kek = await deriveKey(newPassword, salt, kf.kdf);
@@ -200,7 +201,7 @@ class Vault {
 
   // Forgotten password: the recovery code opens the vault and sets a new password.
   async recover(code, newPassword) {
-    if (String(newPassword).length < 8) throw new Error('Use a password of at least 8 characters.');
+    { const why = PwRules.problem(newPassword); if (why) throw new Error(why); }
     const key = await this.openSlot('recovery', normaliseCode(code));
     this.key = key;
     await this.loadIndex();

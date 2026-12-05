@@ -60,7 +60,8 @@ test('changing the password needs the old one', async () => {
   await v.changePassword('old password 1', 'new password 2');
   v.lock();
   await v.unlock('new password 2');
-  await assert.rejects(() => v.changePassword('new password 2', 'short'), /at least 8/);
+  await assert.rejects(() => v.changePassword('new password 2', 'short'), /at least 10/);
+  await assert.rejects(() => v.changePassword('new password 2', 'Password2024!'), /common password/);
 });
 
 test('large files are streamed in and out intact', async () => {
@@ -143,4 +144,29 @@ test('derived keys: only while unlocked, stable across unlocks and password chan
   v.lock();
   await v.recover(recovery, 'third password');
   assert.deepStrictEqual(v.deriveKey('tailnet'), a);
+});
+
+test('password rules: length, common passwords (with digits added), runs, repeats, mixed kinds; enforced by create, change and recover', async () => {
+  const R = require('../app/renderer/pwrules');
+  const bad = {
+    'short1!': /at least 10/,
+    'Password2024!': /common password/,
+    'P@ssw0rd123': /common password/,
+    'iloveyouiloveyou': /common password/,
+    'qwerty123456': /common password|run/,
+    '1234567890': /run/,
+    'qwertyuiop1': /run/,
+    'aaaaaaaaaaaa': /different characters/,
+    'abababababab': /different characters/,
+    'lowercaseonly': /Mix in/,
+  };
+  for (const [pw, why] of Object.entries(bad)) assert.match(R.problem(pw), why, pw);
+  for (const pw of ['correct horse battery', 'Bengaluru-Mac-77', 'lemonpasta42', 'Tr0ub4dor&3x']) assert.strictEqual(R.problem(pw), '', pw);
+  assert.strictEqual(R.strength('lemonpasta42'), 2);
+  assert.strictEqual(R.strength('correct horse battery'), 3);
+  const v = newVault();
+  await assert.rejects(() => v.create('password1234'), /common password/);
+  assert.strictEqual(v.exists(), false, 'nothing was created');
+  const code = await v.create('correct horse battery');
+  await assert.rejects(() => v.recover(code, '1234567890'), /run/);
 });

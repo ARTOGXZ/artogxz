@@ -43,20 +43,30 @@
 
   // speech: true gives what the voice reads: memories and forgotten facts are left out
   // (they are shown in the chat), and a saved note is only mentioned, not read out.
-  function display(text, { linkable = true, speech = false } = {}) {
+  // results: what the app did with each tag, in order (main.js). Nothing is kept until the
+  // user presses Keep, so a tag waiting for that, or not kept, is labelled as such.
+  function display(text, { linkable = true, speech = false, results = null } = {}) {
     let n = 0;
+    let i = 0;
     const link = (label) => (linkable ? `[${label}](#mem-${n++})` : `**${label}**`);
     let out = String(text || '').replace(TAG, (m, tag, attrs, body) => {
       const a = toAction(tag, attrs, body);
       if (!a) return '';
+      const r = results ? results[i++] : null;
+      const state = !r ? 'done' : r.pending ? 'pending' : r.ok ? 'done' : 'not';
       if (speech) {
-        if (a.kind === 'save') return `\n\nSaved to ${[a.folder || 'Notes', a.title].filter(Boolean).join(', ')}.\n\n`;
+        // Not "Saved": the note is kept only after the user presses Keep.
+        if (a.kind === 'save') return `\n\nA note for ${[a.folder || 'Notes', a.title].filter(Boolean).join(', ')} is below.\n\n`;
         return '';
       }
-      if (a.kind === 'remember') return link(`🧠 Remembered: ${esc(a.text)}`);
-      if (a.kind === 'forget') return link(`🗑️ Forgot: ${esc(a.text)}`);
       const where = [a.folder || 'Notes', a.title].filter(Boolean).map(esc).join(' › ');
-      return `\n\n${link(`💾 Saved to ${where}`)}\n\n${a.text}\n\n`;
+      const label = {
+        remember: { done: `🧠 Remembered: ${esc(a.text)}`, pending: `🧠 To remember (Keep below): ${esc(a.text)}`, not: `🧠 Not remembered: ${esc(a.text)}` },
+        forget: { done: `🗑️ Forgot: ${esc(a.text)}`, pending: `🗑️ To forget (Keep below): ${esc(a.text)}`, not: `🗑️ Not forgotten: ${esc(a.text)}` },
+        save: { done: `💾 Saved to ${where}`, pending: `💾 To save to ${where} (Keep below)`, not: `💾 Not saved to ${where}` },
+      }[a.kind][state];
+      if (a.kind === 'save') return `\n\n${link(label)}\n\n${a.text}\n\n`;
+      return link(label);
     });
     // While the answer is still streaming:
     out = out

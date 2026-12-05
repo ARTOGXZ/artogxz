@@ -514,6 +514,31 @@ ipcMain.handle('brief:open', (_e, url) => {
 });
 ipcMain.handle('net:recent', () => guard.recent.slice(-40).reverse());
 
+// Memories, forgotten facts and notes the model wrote, waiting for the user's Keep (30 minutes).
+const pendingMemory = new Map();
+const MEMORY_WAIT_MS = 30 * 60 * 1000;
+function holdMemory(list) {
+  const memId = require('crypto').randomBytes(9).toString('hex');
+  dropExpired(pendingMemory, MEMORY_WAIT_MS);
+  pendingMemory.set(memId, { list, at: Date.now() });
+  return list.map((a) => ({
+    kind: a.kind, ok: false, pending: true, memId, text: String(a.text || '').slice(0, a.kind === 'save' ? 600 : 300),
+    ...(a.kind === 'remember' ? { section: a.section || '' } : {}), ...(a.kind === 'save' ? { folder: a.folder || '', title: a.title || '' } : {}),
+  }));
+}
+async function decideMemory(memId, keep) {
+  const p = pendingMemory.get(String(memId || ''));
+  pendingMemory.delete(String(memId || ''));
+  if (!p || Date.now() - p.at > MEMORY_WAIT_MS) return { ok: false, message: 'This has expired. Ask Aeva again.' };
+  if (!keep) return { ok: false, cancelled: true, message: 'Not kept', results: p.list.map((a) => ({ kind: a.kind, ok: false, error: 'not kept' })) };
+  const results = await memory.apply(p.list);
+  publish({ vault: vaultState() });
+  const kept = results.filter((r) => r.ok).length;
+  const err = results.find((r) => !r.ok && r.error !== 'not found');
+  return { ok: kept > 0 || !err, results, message: err ? ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[err.error] || `Couldn't save: ${err.error}`) : 'Kept in your vault' };
+}
+ipcMain.handle('memory:decide', (_e, memId, keep) => decideMemory(memId, Boolean(keep)));
+
 // Calendar changes the model asked for, waiting for the user to confirm (30 minutes).
 const pendingCalendar = new Map();
 const CALENDAR_WAIT_MS = 30 * 60 * 1000;
@@ -696,6 +721,7 @@ const remote = new RemoteServer({
     },
     skills: () => skills.list().map(({ id, icon, name }) => ({ id, icon, name })),
     decideDraft: (id, save) => decideDraft(id, save),
+    decideMemory: (id, keep) => decideMemory(id, keep),
     useModel: (id) => {
       if (id !== null && !(state.plan && state.plan.options.some((o) => o.id === id))) return { error: 'That model is not on this drive.' };
       if (['detecting', 'loading', 'starting'].includes(state.phase)) return { error: 'Aeva is still loading a model. Try again in a moment.' };
@@ -1030,7 +1056,39 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+// Orb <-> panel: the window is resized only while the page shows nothing. The page is made
+// transparent first (it says when that has been drawn), then the window changes size, then
+// the page draws the new mode at the new size and shows itself again. Before, the old mode was
+// drawn at the new size for a frame or two: the orb blown up to the panel's size, or the
+// panel's corner squeezed into the orb.
+let swapSeq = 0;
+function whileHidden(change) {
+  if (!win || win.webContents.isLoading() || !win.isVisible()) { change(); return Promise.resolve(); }
+  const n = ++swapSeq;
+  return new Promise((resolve) => {
+    let done = false;
+    const go = () => {
+      if (done) return;
+      done = true;
+      ipcMain.removeListener('win:hidden', onHidden);
+      clearTimeout(timer);
+      try { if (win) change(); } finally { resolve(); }
+    };
+    const onHidden = (e, k) => { if (win && e.sender === win.webContents && k === n) go(); };
+    const timer = setTimeout(go, 300); // the page didn't answer: change anyway
+    ipcMain.on('win:hidden', onHidden);
+    win.webContents.send('win:hide', n);
+  });
+}
+
+// One change at a time, in order (a hotkey and a click can come together).
+let modeQueue = Promise.resolve();
 function setMode(next) {
+  modeQueue = modeQueue.then(() => applyMode(next)).catch((err) => console.error(`[window] ${err.message}`));
+  return modeQueue;
+}
+
+async function applyMode(next) {
   if (!win || next === mode) return;
   const b = win.getBounds();
   const area = screen.getDisplayMatching(b).workArea;
@@ -1043,9 +1101,12 @@ function setMode(next) {
     x = Math.max(area.x + 8, Math.min(x, area.x + area.width - PANEL_OUTER - 8));
     y = Math.max(area.y + 8, Math.min(y, area.y + area.height - h - 8));
     setClickThrough(false);
-    win.setBounds({ x, y, width: PANEL_OUTER, height: h });
-    mode = next;
-    win.webContents.send('mode', { mode, anchor });
+    await whileHidden(() => {
+      win.setBounds({ x, y, width: PANEL_OUTER, height: h });
+      mode = next;
+      win.webContents.send('mode', { mode, anchor, width: PANEL_OUTER, height: h });
+    });
+    if (!win) return;
     win.show();
     win.focus();
   } else {
@@ -1059,9 +1120,12 @@ function setMode(next) {
     // Put the orb back at the panel corner it opened from (the panel may have been moved).
     const x = anchor.right ? b.x + b.width - ORB : b.x;
     const y = anchor.bottom ? b.y + b.height - ORB : b.y;
-    mode = next;
-    win.webContents.send('mode', { mode, anchor });
-    win.setBounds({ x, y, width: ORB, height: ORB });
+    await whileHidden(() => {
+      win.setBounds({ x, y, width: ORB, height: ORB });
+      mode = next;
+      win.webContents.send('mode', { mode, anchor, width: ORB, height: ORB });
+    });
+    if (!win) return;
     setClickThrough(true);
     settings.set({ orb: { x, y } });
   }
@@ -1075,7 +1139,8 @@ const panelXAfterBrowser = (b) => (browserHome && b.x === browserHome.to ? brows
 
 async function setBrowserPane(open) {
   if (!win) return false;
-  if (open && mode !== 'panel') setMode('panel');
+  if (open && mode !== 'panel') await setMode('panel');
+  if (!win) return false;
   const b = win.getBounds();
   const area = screen.getDisplayMatching(b).workArea;
   if (open && !browser.isOpen) {
@@ -1702,10 +1767,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       send({ type: 'done', ignored: true });
       return;
     }
-    // Carry out what the model asked to remember, forget or save (only inside the vault).
+    // What the model asked to remember, forget or save waits for the user's Keep (lib/memory.js
+    // carries it out then): a page, mail or document can't plant a lasting "fact" by itself.
     const memActions = useMemory ? MemTags.parse(full) : [];
     const memoryResults = memActions.length
-      ? (vault.exists() ? await memory.apply(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
+      ? (vault.exists() ? holdMemory(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
       : [];
     // Each command was carried out as it was written. Any written after the task stopped
     // (step limit, failures) is listed as not done, so every tag in the answer has a result.

@@ -95,7 +95,7 @@ const CALENDAR_RULES = [
 // The browser pane (lib/browser.js), when it is open. Commands are carried out by the app,
 // which also refuses secret fields and asks the user before anything is sent.
 const BROWSER_RULES = [
-  'Browser: the browser pane is open on the left of your window. The user may be signed in to sites there. You can use it with these tags, one at a time, up to 16 in one answer while the browser is open (the app tells you the result and shows you the page again after a click):',
+  'Browser: the browser pane is open on the right of your window. The user may be signed in to sites there. You can use it with these tags, one at a time, up to 16 in one answer while the browser is open (the app tells you the result and shows you the page again after a click):',
   '<do action="browser_open" url="https://example.com"/>  open a web address in the pane',
   '<do action="browser_read"/>  read the page: you get its text and a numbered list of fields, buttons and links',
   '<do action="browser_type" n="3" text="Jane Doe"/>  type into text field number 3 (replaces what is there)',

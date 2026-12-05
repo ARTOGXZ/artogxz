@@ -83,8 +83,14 @@ async function ask(win, text) {
   await win.waitForTimeout(800);
   const wide = await bounds(app);
   assert.ok(wide.width > before.width + 300, `the window grows for the pane (${before.width} -> ${wide.width})`);
-  assert.strictEqual(wide.x + wide.width, before.x + before.width, 'the panel stays where it was (right edge)');
-  ok(`pane opens: window ${before.width} -> ${wide.width} px wide, right edge unchanged`);
+  // The pane is on the right: the window keeps its left edge, or moves left just enough to fit.
+  const area = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+  const expectX = Math.max(area.x + 8, Math.min(before.x, area.x + area.width - wide.width - 8));
+  assert.strictEqual(wide.x, expectX, 'the window grows to the right (or moves left only as far as needed)');
+  const panelLeft = await win.evaluate(() => document.getElementById('panel').getBoundingClientRect().left);
+  const paneLeft = await win.evaluate(() => document.getElementById('browser-frame').getBoundingClientRect().left);
+  assert.ok(panelLeft === 0 && paneLeft > 400, `panel on the left (${panelLeft}), browser on the right (${paneLeft})`);
+  ok(`pane opens on the right: window ${before.width} -> ${wide.width} px wide (x ${before.x} -> ${wide.x}, screen ${area.width} px)`);
   await win.screenshot({ path: path.join(root, 'open.png') });
 
   const r = await ask(win, `fill my profile at ${url}`);
@@ -122,12 +128,22 @@ async function ask(win, text) {
   assert.doesNotMatch(log, /profile|hunter|Jane/);
   ok('network.log lists the visit by host only');
 
+  // Closing the pane puts the panel back where it was.
+  await win.evaluate(() => pai.browserToggle(false));
+  await win.waitForTimeout(400);
+  const closed = await bounds(app);
+  assert.deepStrictEqual([closed.x, closed.width], [before.x, before.width]);
+  ok(`closing the browser puts the panel back (x ${closed.x}, ${closed.width} px)`);
+  await win.evaluate(() => pai.browserToggle(true));
+  await win.waitForTimeout(400);
   // The orb closes the pane and puts the window back to the panel's size.
   await win.evaluate(() => pai.setMode('orb'));
   await win.waitForTimeout(500);
   const orb = await bounds(app);
   assert.strictEqual(orb.width, 76);
-  ok('collapsing to the orb closes the pane');
+  // The orb is back at the corner of where the panel was before the window moved for the pane.
+  assert.ok(Math.abs((orb.x + orb.width) - (before.x + before.width)) <= 1, `orb back in place (${orb.x + orb.width} vs ${before.x + before.width})`);
+  ok('collapsing to the orb closes the pane and puts Aeva back where she was');
   await app.close(); // saves the sign-in cookies, encrypted
 
   const saved = fs.readdirSync(dataDir).filter((f) => /^browser-.*\.enc$/.test(f));

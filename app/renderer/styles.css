@@ -804,11 +804,11 @@ body:not(.motion-off) .w-weather:not(.w-compact) .w-toggle:active { transform: s
 .w-compact .fx-snow { opacity: 0.28; }
 .w-compact .fx-snow.s2 { display: none; }
 
-/* ---------- browser pane (left of the panel; the page itself is a separate view over #browser-view) ---------- */
-body.browser-open #panel { left: auto; width: 420px; }
+/* ---------- browser pane (right of the panel; the page itself is a separate view over #browser-view) ---------- */
+body.browser-open #panel { right: auto; width: 420px; }
 body.mode-orb #browser-frame { display: none !important; }
 #browser-frame {
-  position: fixed; top: 0; bottom: 0; left: 0; right: 428px; display: flex; flex-direction: column; overflow: hidden;
+  position: fixed; top: 0; bottom: 0; left: 428px; right: 0; display: flex; flex-direction: column; overflow: hidden;
   background: var(--bg); border-radius: var(--r-panel); box-shadow: var(--shadow); backdrop-filter: blur(30px) saturate(180%);
 }
 body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--ease-out) both; }

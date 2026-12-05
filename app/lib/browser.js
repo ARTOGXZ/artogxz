@@ -1,5 +1,5 @@
 'use strict';
-// The browser pane: a web page on the left of Aeva's panel, for signing in to sites and
+// The browser pane: a web page on the right of Aeva's panel, for signing in to sites and
 // letting Aeva fill in forms and edit things on them. Computer only (never from the phone).
 //
 // Safety, enforced here and in lib/browser-page.js, not only in the prompt:
@@ -141,7 +141,7 @@ class AevaBrowser extends EventEmitter {
     if (host && this.guard) this.guard.record('browser', host, true);
   }
 
-  // Shown on the left of the window (main.js sizes the window, the page measures the space).
+  // Shown on the right of the window (main.js sizes the window, the page measures the space).
   async attach(url) {
     const win = this.getWindow();
     if (!win) return false;

@@ -83,7 +83,7 @@ app.setPath('userData', paths.electronData); // keep browser data on the drive, 
 // through on macOS and Windows (see setClickThrough).
 const ORB = 76;
 const PANEL_W = 420;
-const BROWSER_W = 760;   // the browser pane, on the left of the panel
+const BROWSER_W = 760;   // the browser pane, on the right of the panel
 const BROWSER_GAP = 8;
 const PANEL_MAX_H = 680;
 
@@ -981,8 +981,9 @@ function setMode(next) {
     if (browser.isOpen) { // the orb goes where the panel is, not the browser
       browser.detach();
       win.webContents.send('browser:layout', { open: false });
-      b.x = b.x + b.width - PANEL_W;
+      b.x = panelXAfterBrowser(b); // back where the panel was before the window moved for the pane
       b.width = PANEL_W;
+      browserHome = null;
     }
     // Put the orb back at the panel corner it opened from (the panel may have been moved).
     const x = anchor.right ? b.x + b.width - ORB : b.x;
@@ -995,8 +996,12 @@ function setMode(next) {
   }
 }
 
-// The browser pane: the window grows to the left (or moves right when there is no room)
-// and the panel stays 420 px wide on the right.
+// The browser pane: the window grows to the right (or moves left when there is no room)
+// and the panel stays 420 px wide on the left.
+// Where the panel was before the window moved left to make room (null: it didn't move).
+let browserHome = null;
+const panelXAfterBrowser = (b) => (browserHome && b.x === browserHome.to ? browserHome.from : b.x); // unless the user dragged it
+
 async function setBrowserPane(open) {
   if (!win) return false;
   if (open && mode !== 'panel') setMode('panel');
@@ -1006,7 +1011,8 @@ async function setBrowserPane(open) {
     const bw = Math.min(BROWSER_W, area.width - PANEL_W - BROWSER_GAP - 16);
     if (bw < 360) { notify('The screen is too small for the browser next to Aeva.'); return false; }
     const width = PANEL_W + BROWSER_GAP + bw;
-    const x = Math.max(area.x + 8, Math.min(b.x + b.width - width, area.x + area.width - width - 8));
+    const x = Math.max(area.x + 8, Math.min(b.x, area.x + area.width - width - 8));
+    browserHome = x !== b.x ? { from: b.x, to: x } : null;
     win.setBounds({ x, y: b.y, width, height: b.height });
     win.webContents.send('browser:layout', { open: true });
     await browser.attach();
@@ -1014,7 +1020,8 @@ async function setBrowserPane(open) {
   }
   if (!open && browser.isOpen) {
     browser.detach();
-    win.setBounds({ x: b.x + b.width - PANEL_W, y: b.y, width: PANEL_W, height: b.height });
+    win.setBounds({ x: panelXAfterBrowser(b), y: b.y, width: PANEL_W, height: b.height });
+    browserHome = null;
     win.webContents.send('browser:layout', { open: false });
   }
   return true;

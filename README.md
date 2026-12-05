@@ -338,7 +338,7 @@ Aeva controls devices on your own network: "turn on the projector", "switch the 
 
 ### Browser (the compass button; computer only)
 
-A browser pane opens on the left of Aeva's panel (the window grows to the left, or moves right when there's no room; the panel stays 420 px wide). You sign in to sites there yourself; then ask Aeva to fill in a form, edit your profile or change something on the page. It has back, forward, reload, an address field (words search DuckDuckGo) and a lock or ⚠ for pages without https. Collapsing Aeva to the orb closes it. It isn't on the phone page and phone questions can't use it.
+A browser pane opens on the right of Aeva's panel (the window grows to the right, or moves left when there's no room; the panel stays 420 px wide). You sign in to sites there yourself; then ask Aeva to fill in a form, edit your profile or change something on the page. It has back, forward, reload, an address field (words search DuckDuckGo) and a lock or ⚠ for pages without https. Collapsing Aeva to the orb closes it. It isn't on the phone page and phone questions can't use it.
 
 **What Aeva can do** (`<do action="browser_…"/>`, carried out one at a time like other computer actions, only with "Let Aeva do things on this computer" on; up to 16 steps per answer while the pane is open): open an address, read the page, click a numbered button or link, type into a numbered field, choose in a list, scroll, go back. Clicks and typing are real input events (`sendInputEvent`, and focus + `insertText` for typing), so they work with modern site editors. While she works, a blue "Aeva is working on this page" bar with **Stop** shows above the page, and the field or button she uses is outlined.
 

@@ -80,6 +80,11 @@ const animated = () => !document.body.classList.contains('motion-off');
 
 // ---------- markdown and links ----------
 marked.setOptions({ gfm: true, breaks: true });
+// A link's text can say anything ("Google"): hovering shows the real address before a click
+// opens it in the default browser.
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'A' && /^https?:/i.test(node.getAttribute('href') || '')) node.setAttribute('title', node.getAttribute('href'));
+});
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(PaiMath.convert(text || '')));
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[href]');

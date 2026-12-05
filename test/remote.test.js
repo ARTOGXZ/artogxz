@@ -363,3 +363,19 @@ test('Tailscale serving: the server moves to 127.0.0.1 on the same port, so the 
     await assert.rejects(srv.start(0, '192.168.1.5'), /not an address/);
   } finally { await srv.stop(); }
 });
+
+test('phone: Keep / Don\'t keep for memories goes to the computer, for paired devices only', async () => {
+  const { srv, base } = await setup();
+  const calls = [];
+  srv.handlers.decideMemory = async (id, keep) => { calls.push([id, keep]); return keep ? { ok: true, message: 'Kept in your vault', results: [{ kind: 'remember', ok: true }] } : { ok: false, cancelled: true, message: 'Not kept' }; };
+  try {
+    assert.strictEqual((await post(base, '/api/memory', { id: 'abc', keep: true })).status, 401, 'not paired');
+    assert.deepStrictEqual(calls, []);
+    const cookie = await paired(base, srv);
+    const r = await (await post(base, '/api/memory', { id: 'abc', keep: true }, { Cookie: cookie })).json();
+    assert.deepStrictEqual(r, { ok: true, message: 'Kept in your vault', results: [{ kind: 'remember', ok: true }] });
+    await post(base, '/api/memory', { id: 'abc', keep: 'yes' }, { Cookie: cookie }); // only true keeps
+    assert.deepStrictEqual(calls, [['abc', true], ['abc', false]]);
+    assert.strictEqual((await post(base, '/api/memory', { id: 'abc', keep: true }, { Cookie: cookie, Origin: 'https://evil.example' })).status, 403);
+  } finally { await srv.stop(); }
+});

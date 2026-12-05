@@ -27,6 +27,7 @@ const WORLD = 1077;                // the isolated world the page script runs in
 const HOME = 'https://duckduckgo.com/'; // the start page, and the Home button
 const CONFIRM_WAIT_MS = 15 * 60 * 1000;
 const SAVE_EVERY_MS = 2 * 60 * 1000;
+const MAX_BOOKMARKS = 40;
 
 const ACTIONS = ['browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
 
@@ -206,7 +207,52 @@ class AevaBrowser extends EventEmitter {
       working: this.working,
       staySignedIn: this.staySignedIn(),
       keystore: Boolean(this.store && this.store.available()),
+      bookmarks: this.bookmarks(),
+      bookmarked: this.bookmarks().some((b) => b.url === url),
     };
+  }
+
+  // ---------- bookmarks ----------
+  // Favourite sites, saved encrypted with this computer's key store (in the same file as the
+  // sign-ins; "Sign out of everything" keeps them). Without a key store: only until Aeva quits.
+
+  bookmarks() {
+    if (!this.marks) {
+      let saved = [];
+      try { if (this.store && this.store.available()) saved = this.store.get('bookmarks') || []; } catch { /* unreadable: none */ }
+      this.marks = Array.isArray(saved) ? saved.filter((b) => b && normalizeUrl(b.url)).slice(0, MAX_BOOKMARKS) : [];
+    }
+    return this.marks;
+  }
+
+  saveBookmarks() {
+    try { if (this.store && this.store.available()) this.store.set('bookmarks', this.marks); } catch (err) { this.log(`[browser] bookmarks not saved: ${err.message}`); }
+    this.emitState();
+  }
+
+  // The page shown now: added if it isn't saved, removed if it is.
+  toggleBookmark() {
+    const wc = this.view && this.view.webContents;
+    const url = normalizeUrl(wc ? wc.getURL() : '');
+    if (!url || this.failed) return { error: 'Only a web page that has loaded can be saved.' };
+    const list = this.bookmarks();
+    if (list.some((b) => b.url === url)) { this.marks = list.filter((b) => b.url !== url); this.saveBookmarks(); return { ok: true, saved: false }; }
+    if (list.length >= MAX_BOOKMARKS) return { error: `You can keep up to ${MAX_BOOKMARKS} bookmarks. Remove one first.` };
+    const title = String(wc.getTitle() || hostOf(url)).replace(/\s+/g, ' ').trim().slice(0, 80) || hostOf(url);
+    this.marks = [...list, { url, title }];
+    this.saveBookmarks();
+    return { ok: true, saved: true };
+  }
+
+  removeBookmark(url) {
+    this.marks = this.bookmarks().filter((b) => b.url !== url);
+    this.saveBookmarks();
+    return { ok: true };
+  }
+
+  openBookmark(url) {
+    const u = normalizeUrl(url);
+    if (u && this.view) this.view.webContents.loadURL(u).catch(() => {});
   }
 
   emitState() { this.emit('state', this.state()); }

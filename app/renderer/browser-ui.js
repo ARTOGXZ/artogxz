@@ -35,6 +35,13 @@ function renderBrowserBar(s) {
   lock.className = s.url ? (s.secure ? 'secure' : 'insecure') : '';
   lock.title = s.url ? (s.secure ? 'Encrypted connection (https)' : 'Not secure: don\'t type passwords or card details here') : '';
   lock.textContent = s.url ? (s.secure ? '🔒' : '⚠︎') : '';
+  const star = $('#bw-star');
+  star.textContent = s.bookmarked ? '★' : '☆';
+  star.classList.toggle('on', Boolean(s.bookmarked));
+  star.setAttribute('aria-pressed', String(Boolean(s.bookmarked)));
+  star.title = s.bookmarked ? 'Remove this bookmark' : 'Bookmark this page';
+  star.disabled = !s.url || !/^https?:/.test(s.url);
+  renderBookmarks(s.bookmarks || [], s.url);
   $('#bw-working').hidden = !s.working;
   if ($('#bw-working').hidden !== !s.working) requestAnimationFrame(placeBrowserView);
   requestAnimationFrame(placeBrowserView); // the working bar changes the space
@@ -47,6 +54,36 @@ $('#bw-close').onclick = () => pai.browserToggle(false);
 $('#bw-back').onclick = () => pai.browserNav('back');
 $('#bw-forward').onclick = () => pai.browserNav('forward');
 $('#bw-home').onclick = () => pai.browserNav('home');
+$('#bw-star').onclick = async () => {
+  const r = await pai.browserBookmark('toggle');
+  if (r && r.error) toast(r.error, 'error');
+  else if (r) toast(r.saved ? 'Bookmarked' : 'Bookmark removed', 'ok', 1800);
+};
+
+// The bookmarks bar: one chip per saved site (click: open it; ×: remove it).
+let lastMarks = '';
+function renderBookmarks(list, current) {
+  const key = JSON.stringify([list, current]);
+  if (key === lastMarks) return;
+  lastMarks = key;
+  const bar = $('#bw-bookmarks');
+  bar.replaceChildren();
+  bar.hidden = !list.length;
+  for (const b of list) {
+    let host = '';
+    try { host = new URL(b.url).hostname.replace(/^www\./, ''); } catch { /* keep empty */ }
+    const chip = el('button', `bw-mark${b.url === current ? ' current' : ''}`);
+    chip.title = `${b.title}\n${b.url}`;
+    chip.append(el('span', 'bw-mark-ico', (host || b.title || '?').charAt(0).toUpperCase()), el('span', 'bw-mark-name', b.title || host));
+    chip.onclick = () => pai.browserBookmark('open', b.url);
+    const x = el('span', 'bw-mark-x', '×');
+    x.title = 'Remove this bookmark';
+    x.onclick = (e) => { e.stopPropagation(); pai.browserBookmark('remove', b.url); };
+    chip.append(x);
+    bar.append(chip);
+  }
+  requestAnimationFrame(placeBrowserView); // the bar changes the space for the page
+}
 $('#bw-reload').onclick = () => pai.browserNav(browserState.loading ? 'stop' : 'reload');
 $('#bw-form').onsubmit = (e) => {
   e.preventDefault();

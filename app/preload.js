@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('pai', {
   browserNav: (cmd, arg) => ipcRenderer.send('browser:nav', cmd, arg),
   browserState: () => ipcRenderer.invoke('browser:state'),
   browserSignOut: () => ipcRenderer.invoke('browser:signOut'),
+  browserBookmark: (cmd, url) => ipcRenderer.invoke('browser:bookmark', cmd, url),
   onBrowserState: on('browser:state'),
   onBrowserLayout: on('browser:layout'),
   transcribe: (samples) => ipcRenderer.invoke('stt:transcribe', samples),

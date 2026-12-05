@@ -230,3 +230,36 @@ test('commands fail clearly when the pane is closed', async () => {
   const bad = await b.perform({ action: 'browser_open', url: 'file:///etc/passwd' }, 'label');
   assert.match(bad.message, /only web addresses/);
 });
+
+test('bookmarks: the star adds or removes the page shown; kept in the encrypted store; at most 40', () => {
+  const saved = {};
+  const store = { available: () => true, get: (k) => saved[k], set: (k, v) => { saved[k] = JSON.parse(JSON.stringify(v)); }, remove: (k) => { delete saved[k]; } };
+  let url = 'https://example.com/portfolio';
+  const b = new AevaBrowser({ electron: {}, getWindow: () => null, store, guard: null, getSettings: () => ({}) });
+  b.view = { webContents: { getURL: () => url, getTitle: () => 'My portfolio', isLoading: () => false, navigationHistory: { canGoBack: () => false, canGoForward: () => false } } };
+  assert.deepStrictEqual(b.toggleBookmark(), { ok: true, saved: true });
+  assert.deepStrictEqual(saved.bookmarks, [{ url: 'https://example.com/portfolio', title: 'My portfolio' }]);
+  assert.strictEqual(b.state().bookmarked, true);
+  assert.deepStrictEqual(b.toggleBookmark(), { ok: true, saved: false }); // pressed again: removed
+  assert.deepStrictEqual(saved.bookmarks, []);
+  // Only loaded web pages.
+  url = 'data:text/html,x';
+  assert.match(b.toggleBookmark().error, /Only a web page/);
+  // Up to 40.
+  for (let i = 0; i < 40; i++) { url = `https://site${i}.example/`; b.toggleBookmark(); }
+  url = 'https://one-more.example/';
+  assert.match(b.toggleBookmark().error, /up to 40/);
+  b.removeBookmark('https://site0.example/');
+  assert.strictEqual(saved.bookmarks.length, 39);
+  // A new start reads them back; Sign out of everything doesn't touch them (only "cookies").
+  const again = new AevaBrowser({ electron: {}, getWindow: () => null, store, guard: null, getSettings: () => ({}) });
+  assert.strictEqual(again.bookmarks().length, 39);
+  again.forgetSaved();
+  assert.strictEqual(saved.bookmarks.length, 39);
+  // No key store: kept only until Aeva quits.
+  const noStore = new AevaBrowser({ electron: {}, getWindow: () => null, store: { available: () => false }, guard: null, getSettings: () => ({}) });
+  noStore.view = b.view;
+  url = 'https://example.com/';
+  assert.deepStrictEqual(noStore.toggleBookmark(), { ok: true, saved: true });
+  assert.strictEqual(noStore.bookmarks().length, 1);
+});

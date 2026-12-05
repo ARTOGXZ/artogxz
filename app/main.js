@@ -1060,6 +1060,12 @@ ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBo
 ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go', 'home'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
 ipcMain.handle('browser:state', () => browser.state());
 ipcMain.handle('browser:signOut', () => browser.signOutEverywhere());
+ipcMain.handle('browser:bookmark', (_e, cmd, url) => {
+  if (cmd === 'toggle') return browser.toggleBookmark();
+  if (cmd === 'remove') return browser.removeBookmark(String(url || ''));
+  if (cmd === 'open') { browser.openBookmark(String(url || '')); return { ok: true }; }
+  return { error: 'unknown' };
+});
 
 // Closing goes through the page, so it can play its short animation first.
 function collapsePanel() {

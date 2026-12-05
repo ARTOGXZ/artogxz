@@ -28,9 +28,11 @@
       <form id="bw-form" class="bw-address">
         <span id="bw-lock" aria-hidden="true"></span>
         <input id="bw-url" type="text" spellcheck="false" autocomplete="off" aria-label="Address or search" placeholder="Search or type an address">
+        <button type="button" id="bw-star" aria-label="Bookmark this page" title="Bookmark this page" aria-pressed="false">☆</button>
       </form>
       <button class="icon" id="bw-close" aria-label="Close the browser" title="Close the browser"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
     </div>
+    <div id="bw-bookmarks" hidden aria-label="Bookmarks"></div>
     <div id="bw-working" hidden><span class="bw-pulse"></span><span>Aeva is working on this page</span><button class="btn ghost" id="bw-stop">Stop</button></div>
     <div id="browser-view"></div>
   </div>

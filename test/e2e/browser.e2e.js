@@ -150,6 +150,19 @@ async function ask(win, text) {
   assert.strictEqual(await inPane(app, 'document.title'), 'Saved');
   ok('Confirm clicked "Save profile" (the page saved)');
 
+  // Bookmark the page with the star: a chip appears in the bar, and the page view moves down for it.
+  const viewTop = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').contentView.children.find((c) => c.webContents).getBounds().y);
+  const topBefore = await viewTop();
+  await win.click('#bw-star');
+  await win.waitForSelector('.bw-mark');
+  assert.strictEqual(await win.textContent('#bw-star'), '★');
+  assert.match(await win.textContent('.bw-mark .bw-mark-name'), /Saved|Profile/);
+  await win.waitForTimeout(300);
+  assert.ok((await viewTop()) > topBefore + 20, 'the page view makes room for the bookmarks bar');
+  const pngB = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').capturePage()).toPNG().toString('base64'));
+  fs.writeFileSync(path.join(root, 'bookmarks.png'), Buffer.from(pngB, 'base64'));
+  ok('the star bookmarks the page; it shows in the bookmarks bar');
+
   const log = fs.readFileSync(path.join(dataDir, 'logs', 'network.log'), 'utf8');
   assert.match(log, /allowed browser 127\.0\.0\.1/);
   assert.doesNotMatch(log, /profile|hunter|Jane/);
@@ -188,6 +201,14 @@ async function ask(win, text) {
   await win.waitForTimeout(1200);
   assert.match(await inPane(app, 'document.cookie'), /session=signed-in-cookie/);
   ok('after a restart the site\'s cookie is back (still signed in)');
+  // The bookmark is still there; clicking it opens the page.
+  await win.evaluate(() => pai.browserNav('home'));
+  await win.waitForTimeout(600);
+  await win.waitForSelector('.bw-mark');
+  await win.click('.bw-mark');
+  for (let i = 0; i < 20 && !/127\.0\.0\.1/.test((await win.evaluate(() => pai.browserState())).url); i++) await win.waitForTimeout(250);
+  assert.match((await win.evaluate(() => pai.browserState())).url, /127\.0\.0\.1/);
+  ok('after a restart the bookmark is still there and opens the page');
 
   await win.evaluate(() => pai.browserSignOut());
   await win.waitForTimeout(300);

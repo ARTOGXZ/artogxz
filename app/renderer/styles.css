@@ -838,3 +838,19 @@ body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--eas
 .bw-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 body:not(.motion-off) .bw-pulse { animation: breathe 1.2s ease-in-out infinite; }
 #browser-view { flex: 1; margin: 0 6px 6px; border-radius: 12px; background: var(--fill-2); } /* behind the page view: a gap never shows white */
+
+/* Bookmarks: the star in the address field, and the bar under the toolbar */
+#bw-star { flex: none; border: 0; background: none; padding: 0 2px; font-size: 15px; line-height: 1; color: var(--text-2); cursor: pointer; }
+#bw-star.on { color: var(--orange); }
+#bw-star:disabled { opacity: 0.3; cursor: default; }
+#bw-bookmarks { display: flex; gap: 6px; padding: 0 8px 7px; overflow-x: auto; scrollbar-width: none; flex: none; }
+#bw-bookmarks[hidden] { display: none; }
+#bw-bookmarks::-webkit-scrollbar { display: none; }
+.bw-mark { flex: none; display: flex; align-items: center; gap: 6px; max-width: 190px; height: 26px; padding: 0 6px 0 4px; border: 0; border-radius: 8px; background: var(--fill-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.bw-mark:hover { background: var(--fill); }
+.bw-mark.current { box-shadow: inset 0 0 0 1px var(--accent); }
+.bw-mark-ico { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 700; flex: none; }
+.bw-mark-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bw-mark-x { color: var(--text-3); font-size: 14px; line-height: 1; padding: 0 2px; opacity: 0; }
+.bw-mark:hover .bw-mark-x { opacity: 1; }
+.bw-mark-x:hover { color: var(--red); }

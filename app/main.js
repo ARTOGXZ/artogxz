@@ -83,7 +83,8 @@ app.setPath('userData', paths.electronData); // keep browser data on the drive, 
 // through on macOS and Windows (see setClickThrough).
 const ORB = 76;
 const PANEL_W = 420;
-const BROWSER_W = 760;   // the browser pane, on the right of the panel
+const BROWSER_W = 1000;  // the browser pane, on the right of the panel: up to this wide when the screen has room
+const BROWSER_MIN_W = 360;
 const BROWSER_GAP = 8;
 const PANEL_MAX_H = 680;
 
@@ -1034,7 +1035,7 @@ async function setBrowserPane(open) {
   const area = screen.getDisplayMatching(b).workArea;
   if (open && !browser.isOpen) {
     const bw = Math.min(BROWSER_W, area.width - PANEL_W - BROWSER_GAP - 16);
-    if (bw < 360) { notify('The screen is too small for the browser next to Aeva.'); return false; }
+    if (bw < BROWSER_MIN_W) { notify('The screen is too small for the browser next to Aeva.'); return false; }
     const width = PANEL_W + BROWSER_GAP + bw;
     const x = Math.max(area.x + 8, Math.min(b.x, area.x + area.width - width - 8));
     browserHome = x !== b.x ? { from: b.x, to: x } : null;

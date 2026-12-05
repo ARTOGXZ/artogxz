@@ -104,7 +104,7 @@ class AevaBrowser extends EventEmitter {
     const view = new this.electron.WebContentsView({
       webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, autoplayPolicy: 'user-gesture-required' },
     });
-    if (typeof view.setBackgroundColor === 'function') view.setBackgroundColor('#ffffff');
+    if (typeof view.setBackgroundColor === 'function') view.setBackgroundColor('#00000000'); // corners and loading show the frame, not white
     if (typeof view.setBorderRadius === 'function') view.setBorderRadius(12);
     const wc = view.webContents;
     // Pop-ups open in the pane itself.

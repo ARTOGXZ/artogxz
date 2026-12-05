@@ -825,5 +825,5 @@ body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--eas
 #bw-working .btn { margin-left: auto; padding: 3px 10px; font-size: 12px; }
 .bw-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 body:not(.motion-off) .bw-pulse { animation: breathe 1.2s ease-in-out infinite; }
-#browser-view { flex: 1; margin: 0 6px 6px; border-radius: 12px; background: #fff; }
+#browser-view { flex: 1; margin: 0 6px 6px; border-radius: 12px; background: var(--fill-2); } /* behind the page view: a gap never shows white */
 #btn-browser.on { color: var(--accent); }

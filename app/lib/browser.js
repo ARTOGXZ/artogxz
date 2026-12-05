@@ -1,0 +1,419 @@
+'use strict';
+// The browser pane: a web page on the left of Aeva's panel, for signing in to sites and
+// letting Aeva fill in forms and edit things on them. Computer only (never from the phone).
+//
+// Safety, enforced here and in lib/browser-page.js, not only in the prompt:
+//   - Aeva sees a snapshot made by the app (title, address, visible text, numbered fields
+//     and buttons). Secret fields (passwords, one-time codes, card details, PINs) are
+//     listed without their value; typing into, focusing or reading them is refused here,
+//     before anything runs, and again in the page.
+//   - No JavaScript from the model, no cookies, storage or headers: only the fixed
+//     commands below (open, read, click, type, select, scroll, back).
+//   - A click that sends or commits something (submit, pay, delete, post...) waits for
+//     the user's Confirm.
+//   - Its own session, in memory: not Tor (sign-ins over Tor get flagged), not the
+//     network guard's host lists (the user browses freely), no camera, microphone,
+//     location or notifications. Each page visited is logged by host only.
+//   - Sign-ins are kept only if "Stay signed in" is on and this computer has a key store:
+//     the cookies are saved encrypted with it (data/browser-<computer>.enc), never as
+//     plain files on the drive.
+
+const EventEmitter = require('events');
+const crypto = require('crypto');
+const { agentCode, formatSnapshot } = require('./browser-page');
+
+const PARTITION = 'aeva-browser'; // no "persist:": nothing written to disk by Chromium
+const WORLD = 1077;                // the isolated world the page script runs in
+const HOME = 'https://duckduckgo.com/';
+const CONFIRM_WAIT_MS = 15 * 60 * 1000;
+const SAVE_EVERY_MS = 2 * 60 * 1000;
+
+const ACTIONS = ['browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
+
+// "example.com" or "https://example.com/x" -> a full http(s) address, or null.
+function normalizeUrl(input) {
+  let s = String(input || '').trim();
+  if (!s) return null;
+  // A scheme ("https://", "javascript:"...) is kept as written (and refused below unless web);
+  // "localhost:3000/x" is a host and port, not a scheme.
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(javascript|data|mailto|file|about|chrome|blob|view-source|vbscript|tel|sms):/i.test(s);
+  if (!scheme) {
+    if (/\s/.test(s) || !/\.[a-z]{2,}(?:[/:?#]|$)|^localhost(?::\d+)?(?:\/|$)|^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/|$)/i.test(s)) return null;
+    s = `${/^(localhost|\d{1,3}(?:\.\d{1,3}){3})/i.test(s) ? 'http' : 'https'}://${s}`;
+  }
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null;
+  } catch { return null; }
+}
+
+// What the user typed in the address field: an address, or words to search for.
+function addressOrSearch(input) {
+  return normalizeUrl(input) || `https://duckduckgo.com/?q=${encodeURIComponent(String(input || '').trim())}`;
+}
+
+const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
+
+class AevaBrowser extends EventEmitter {
+  // electron: { WebContentsView, session }; getWindow(): the main BrowserWindow.
+  // store: a SecretFile for the saved sign-ins. guard: NetGuard (for the log).
+  // getSettings(): { browserStaySignedIn }. limits(): { maxText, maxElements }.
+  // openPane(): main.js widens the window and calls attach().
+  constructor({ electron, getWindow, store, guard, getSettings, limits = () => ({}), openPane = async () => {}, log = () => {} }) {
+    super();
+    Object.assign(this, { electron, getWindow, store, guard, getSettings, limits, openPane, log });
+    this.view = null;
+    this.attached = false;
+    this.snap = null;           // the last snapshot Aeva read: { id, url, title, elements }
+    this.pending = new Map();   // clicks waiting for Confirm
+    this.cookies = new Map();   // a copy of the session's cookies, to save
+    this.dirty = false;
+    this.working = false;
+  }
+
+  get isOpen() { return this.attached; }
+
+  // ---------- the session and the view ----------
+
+  session() {
+    if (this.ses) return this.ses;
+    const ses = this.electron.session.fromPartition(PARTITION);
+    // Look like the Chrome it is, without "Electron/…" (some sites refuse unknown browsers).
+    ses.setUserAgent(ses.getUserAgent().replace(/\s(?:Electron|aeva|portable-ai)\/\S+/gi, ''));
+    // No camera, microphone, location, notifications, MIDI, USB...: only copying to the clipboard and full screen.
+    const allow = new Set(['clipboard-sanitized-write', 'fullscreen']);
+    ses.setPermissionRequestHandler((_wc, permission, cb) => cb(allow.has(permission)));
+    ses.setPermissionCheckHandler((_wc, permission) => allow.has(permission));
+    ses.setSpellCheckerEnabled(false); // the dictionaries would be downloaded from Google
+    ses.on('will-download', (_e, item) => {
+      // Asks where to save (Electron shows the save dialog when no path is set).
+      this.record(item.getURL());
+    });
+    ses.cookies.on('changed', (_e, cookie, _cause, removed) => {
+      const k = `${cookie.domain}|${cookie.path}|${cookie.name}`;
+      if (removed) this.cookies.delete(k); else this.cookies.set(k, cookie);
+      this.dirty = true;
+    });
+    this.ses = ses;
+    return ses;
+  }
+
+  create() {
+    if (this.view) return this.view;
+    const ses = this.session();
+    const view = new this.electron.WebContentsView({
+      webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, autoplayPolicy: 'user-gesture-required' },
+    });
+    if (typeof view.setBackgroundColor === 'function') view.setBackgroundColor('#ffffff');
+    if (typeof view.setBorderRadius === 'function') view.setBorderRadius(12);
+    const wc = view.webContents;
+    // Pop-ups open in the pane itself.
+    wc.setWindowOpenHandler(({ url }) => {
+      const u = normalizeUrl(url);
+      if (u) wc.loadURL(u);
+      return { action: 'deny' };
+    });
+    // Only web pages (no file:, javascript:, other apps' links).
+    const onlyWeb = (e, url) => {
+      if (!/^https?:/i.test(url || '')) {
+        e.preventDefault();
+        this.log(`[browser] refused a link to ${String(url || '').split(':')[0]}:`);
+      }
+    };
+    wc.on('will-navigate', onlyWeb);
+    wc.on('will-redirect', onlyWeb);
+    wc.on('did-start-navigation', (e, url, _inPlace, isMain) => {
+      const main = e && e.isMainFrame != null ? e.isMainFrame : isMain;
+      const same = e && e.isSameDocument;
+      if (main && !same) { this.snap = null; this.record((e && e.url) || url); }
+    });
+    for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, () => this.emitState());
+    wc.on('render-process-gone', () => { this.log('[browser] the page stopped'); this.emitState(); });
+    this.view = view;
+    this.restoring = this.restore().catch(() => {});
+    this.timer = setInterval(() => this.save(), SAVE_EVERY_MS);
+    if (this.timer.unref) this.timer.unref();
+    return view;
+  }
+
+  record(url) {
+    const host = hostOf(url);
+    if (host && this.guard) this.guard.record('browser', host, true);
+  }
+
+  // Shown on the left of the window (main.js sizes the window, the page measures the space).
+  async attach(url) {
+    const win = this.getWindow();
+    if (!win) return false;
+    const view = this.create();
+    if (!this.attached) {
+      win.contentView.addChildView(view);
+      this.attached = true;
+    }
+    await this.restoring; // saved sign-ins first, so the first page is signed in
+    const wc = view.webContents;
+    if (url) wc.loadURL(url).catch(() => {});
+    else if (!wc.getURL()) wc.loadURL(HOME).catch(() => {});
+    this.emitState();
+    return true;
+  }
+
+  detach() {
+    const win = this.getWindow();
+    if (this.view && this.attached && win) win.contentView.removeChildView(this.view);
+    this.attached = false;
+    this.setWorking(false);
+    this.emitState();
+  }
+
+  setBounds(r) {
+    if (!this.view || !r) return;
+    const b = { x: Math.round(r.x), y: Math.round(r.y), width: Math.max(0, Math.round(r.width)), height: Math.max(0, Math.round(r.height)) };
+    this.view.setBounds(b);
+  }
+
+  state() {
+    const wc = this.view && this.view.webContents;
+    const url = wc ? wc.getURL() : '';
+    const nav = wc && wc.navigationHistory;
+    return {
+      open: this.attached,
+      url,
+      title: wc ? wc.getTitle() : '',
+      secure: url.startsWith('https:'),
+      loading: Boolean(wc && wc.isLoading()),
+      canBack: Boolean(nav && nav.canGoBack()),
+      canForward: Boolean(nav && nav.canGoForward()),
+      working: this.working,
+      staySignedIn: this.staySignedIn(),
+      keystore: Boolean(this.store && this.store.available()),
+    };
+  }
+
+  emitState() { this.emit('state', this.state()); }
+
+  setWorking(on) {
+    if (this.working === Boolean(on)) return;
+    this.working = Boolean(on);
+    this.emitState();
+  }
+
+  // The toolbar's buttons and address field.
+  nav(cmd, arg) {
+    if (!this.view) return;
+    const wc = this.view.webContents;
+    const h = wc.navigationHistory;
+    if (cmd === 'back' && h.canGoBack()) h.goBack();
+    else if (cmd === 'forward' && h.canGoForward()) h.goForward();
+    else if (cmd === 'reload') wc.reload();
+    else if (cmd === 'stop') wc.stop();
+    else if (cmd === 'go') wc.loadURL(addressOrSearch(arg));
+  }
+
+  // ---------- staying signed in ----------
+
+  staySignedIn() {
+    return this.getSettings().browserStaySignedIn !== false && Boolean(this.store && this.store.available());
+  }
+
+  async restore() {
+    if (!this.staySignedIn()) return;
+    let list = [];
+    try { list = this.store.get('cookies') || []; } catch (err) { this.log(`[browser] saved sign-ins not read: ${err.message}`); }
+    const now = Date.now() / 1000;
+    let n = 0;
+    for (const c of list) {
+      if (c.expirationDate && c.expirationDate < now) continue;
+      const host = String(c.domain || '').replace(/^\./, '');
+      const details = {
+        url: `${c.secure ? 'https' : 'http'}://${host}${c.path || '/'}`,
+        name: c.name, value: c.value, path: c.path, secure: c.secure, httpOnly: c.httpOnly,
+        ...(c.hostOnly ? {} : { domain: c.domain }),
+        ...(c.expirationDate ? { expirationDate: c.expirationDate } : {}),
+        ...(c.sameSite && c.sameSite !== 'unspecified' ? { sameSite: c.sameSite } : {}),
+      };
+      try { await this.ses.cookies.set(details); n++; } catch { /* a cookie the site no longer accepts */ }
+    }
+    this.dirty = false;
+    if (n) this.log(`[browser] restored ${n} saved sign-in cookies`);
+  }
+
+  // Encrypted with this computer's key store. Synchronous, so it also works while quitting.
+  save(force = false) {
+    if (!this.ses || (!this.dirty && !force)) return;
+    if (!this.staySignedIn()) return;
+    try {
+      this.store.set('cookies', [...this.cookies.values()]);
+      this.dirty = false;
+    } catch (err) {
+      this.log(`[browser] sign-ins not saved: ${err.message}`);
+    }
+  }
+
+  async signOutEverywhere() {
+    this.cookies.clear();
+    this.dirty = false;
+    try { if (this.store && this.store.available()) this.store.remove('cookies'); } catch { /* nothing saved */ }
+    if (this.ses) {
+      await this.ses.clearStorageData();
+      await this.ses.clearCache();
+    }
+    if (this.view) this.view.webContents.loadURL(HOME);
+    this.log('[browser] signed out of everything');
+    return { ok: true };
+  }
+
+  // Turned off in Settings: forget what was saved (the pages stay signed in until Aeva quits).
+  forgetSaved() {
+    try { if (this.store && this.store.available()) this.store.remove('cookies'); } catch { /* nothing saved */ }
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.save(true);
+  }
+
+  // ---------- Aeva's commands ----------
+
+  async run(cmd, arg = {}) {
+    const wc = this.view.webContents;
+    return wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: agentCode(cmd, arg) }]);
+  }
+
+  async waitSettled(ms = 8000) {
+    const wc = this.view.webContents;
+    await new Promise((r) => setTimeout(r, 350));
+    const end = Date.now() + ms;
+    while (wc.isLoading() && Date.now() < end) await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  async snapshot() {
+    const lim = { maxText: 8000, maxElements: 120, ...this.limits() };
+    const s = await this.run('snapshot', { maxText: 8000, maxElements: lim.maxElements + 40 });
+    this.snap = s;
+    return formatSnapshot(s, lim);
+  }
+
+  element(n) {
+    return this.snap && this.snap.elements.find((e) => e.n === Number(n));
+  }
+
+  // One command from the model. Returns { label, ok, message, note?, pending?, confirmId?, confirmText? }.
+  async perform(a, label) {
+    const fail = (message) => ({ action: a.action, label, ok: false, message });
+    if (!ACTIONS.includes(a.action)) return fail('not a browser command');
+    if (a.action === 'browser_open') {
+      const url = normalizeUrl(a.url);
+      if (!url) return fail('only web addresses (http or https) can be opened');
+      if (!this.attached) await this.openPane(); // main.js widens the window and attaches the view
+      if (!this.attached) return fail('the browser could not be opened');
+      this.setWorking(true);
+      this.view.webContents.loadURL(url).catch(() => {});
+      await this.waitSettled(15000);
+      return { label, ok: true, message: hostOf(this.view.webContents.getURL()), note: await this.snapshot() };
+    }
+    if (!this.attached) return fail('the browser is closed: open a page first (browser_open), or ask the user to open the browser with the globe button');
+    this.setWorking(true);
+    const wc = this.view.webContents;
+
+    if (a.action === 'browser_read') return { label, ok: true, message: 'read the page', note: await this.snapshot() };
+    if (a.action === 'browser_scroll') {
+      await this.run('scroll', { dir: /up/i.test(a.direction || a.dir || '') ? 'up' : 'down' });
+      await new Promise((r) => setTimeout(r, 300));
+      return { label, ok: true, message: 'scrolled', note: await this.snapshot() };
+    }
+    if (a.action === 'browser_back') {
+      if (!wc.navigationHistory.canGoBack()) return fail('there is no page to go back to');
+      wc.navigationHistory.goBack();
+      await this.waitSettled();
+      return { label, ok: true, message: 'went back', note: await this.snapshot() };
+    }
+
+    // The rest use a number from the last snapshot.
+    if (!this.snap) return fail('read the page first (browser_read): there are no numbers yet');
+    if (this.snap.url !== wc.getURL()) { this.snap = null; return fail('the page changed since it was read: read it again (browser_read)'); }
+    const e = this.element(a.n);
+    if (!e) return fail(`there is no number ${a.n} on the page: read it again (browser_read)`);
+    // Secret fields: refused here, before anything runs in the page.
+    if (e.secret) return fail(`number ${e.n} is a secret field (password, code or card). Only the user types into it: ask them to`);
+    const at = { id: this.snap.id, n: e.n };
+    const stale = (r) => r && r.error === 'stale';
+
+    if (a.action === 'browser_type') {
+      const text = String(a.text == null ? '' : a.text);
+      if (!['textbox', 'combobox', 'searchbox'].includes(e.role)) return fail(`number ${e.n} is a ${e.role}, not a text field`);
+      await this.run('highlight', at);
+      const f = await this.run('focus', at);
+      if (stale(f)) return fail('the page changed since it was read: read it again (browser_read)');
+      if (f.error === 'secret') { e.secret = true; return fail(`number ${e.n} is a secret field. Only the user types into it: ask them to`); }
+      if (f.error) return fail({ 'not-text': 'that is not a text field', disabled: 'that field cannot be changed', 'no-focus': 'that field could not be selected' }[f.error] || f.error);
+      wc.focus();
+      const ok = await this.run('focused-ok', at);
+      if (!ok || !ok.ok) return fail('the field lost the focus, so nothing was typed');
+      await wc.insertText(f.multiline ? text : text.replace(/[\r\n]+/g, ' '));
+      return { label, ok: true, message: `typed into “${e.label || `number ${e.n}`}”` };
+    }
+    if (a.action === 'browser_select') {
+      if (e.role !== 'select') return fail(`number ${e.n} is not a list to choose from`);
+      await this.run('highlight', at);
+      const r = await this.run('select', { ...at, option: a.option || a.value || '' });
+      if (stale(r)) return fail('the page changed since it was read: read it again (browser_read)');
+      if (r.error === 'no-option') return fail(`no such choice; the choices are: ${(r.options || []).join(', ')}`);
+      if (r.error) return fail(r.error);
+      return { label, ok: true, message: `chose “${r.chosen}”` };
+    }
+    if (a.action === 'browser_click') {
+      const loc = await this.run('locate', at);
+      if (stale(loc)) return fail('the page changed since it was read: read it again (browser_read)');
+      if (loc.error === 'secret') { e.secret = true; return fail('that is a secret field: only the user uses it'); }
+      if (loc.error) return fail(loc.error);
+      if (loc.disabled) return fail('that button is disabled (a required field may be empty)');
+      await this.run('highlight', at);
+      if (loc.confirm || e.confirm) {
+        // Sending, paying, deleting, posting...: the user presses Confirm.
+        const confirmId = crypto.randomBytes(9).toString('hex');
+        for (const [k, p] of this.pending) if (Date.now() - p.at > CONFIRM_WAIT_MS) this.pending.delete(k);
+        const held = await this.run('hold', { ...at, holdKey: confirmId });
+        if (!held || !held.ok) return fail('the page changed since it was read: read it again (browser_read)');
+        this.pending.set(confirmId, { at: Date.now(), url: this.snap.url, label: loc.label || e.label });
+        return { label, ok: false, pending: true, confirmId, confirmText: `Click “${loc.label || e.label || `number ${e.n}`}” on ${hostOf(this.snap.url)}`, message: 'waiting for you to confirm' };
+      }
+      await this.click(at, loc);
+      await this.waitSettled();
+      return { label, ok: true, message: `clicked “${loc.label || e.label}”`, note: await this.snapshot() };
+    }
+    return fail('not a browser command');
+  }
+
+  // A real (trusted) mouse click at the element's middle; if something covers it, a plain click.
+  async click(at, loc) {
+    const wc = this.view.webContents;
+    if (loc.hit) {
+      wc.sendInputEvent({ type: 'mouseMove', x: loc.x, y: loc.y });
+      wc.sendInputEvent({ type: 'mouseDown', x: loc.x, y: loc.y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x: loc.x, y: loc.y, button: 'left', clickCount: 1 });
+    } else {
+      await this.run('click', at);
+    }
+  }
+
+  // The user pressed Confirm (or Cancel) on a click that sends or commits something.
+  async confirm(confirmId, yes) {
+    const p = this.pending.get(String(confirmId));
+    this.pending.delete(String(confirmId));
+    if (!p || Date.now() - p.at > CONFIRM_WAIT_MS) return { ok: false, message: 'This request has expired. Ask again.' };
+    if (!yes) return { ok: false, cancelled: true, message: 'Cancelled' };
+    if (!this.attached || !this.view) return { ok: false, message: 'The browser is closed.' };
+    const wc = this.view.webContents;
+    if (wc.getURL() !== p.url) return { ok: false, message: 'The page has changed since then, so nothing was clicked. Ask again.' };
+    const at = { key: String(confirmId) };
+    const loc = await this.run('locate', at);
+    if (!loc || loc.error) return { ok: false, message: 'The page has changed since then, so nothing was clicked. Ask again.' };
+    await this.click(at, loc);
+    this.log(`[browser] clicked “${p.label}” after the user confirmed`);
+    return { ok: true, message: `Clicked “${p.label}”` };
+  }
+}
+
+module.exports = { AevaBrowser, ACTIONS, normalizeUrl, addressOrSearch, PARTITION };

@@ -12,7 +12,8 @@
 
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
     'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'device',
-    'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete'];
+    'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
+    'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
   const LOOKUPS = ['find_file', 'calendar_list'];
   // Calendar changes are never carried out straight away: the user confirms each one.
   const CONFIRM = ['calendar_add', 'calendar_move', 'calendar_delete'];
@@ -50,7 +51,8 @@
   // fixed JSON format instead of dropping it silently.
   const REQUIRED = { open_app: ['name'], open_url: ['url'], open_file: ['path'], find_file: ['query'], remind: ['at'], media: ['command'],
     shortcut: ['name'], copy: ['text'], wifi: ['on'], dark_mode: ['mode'], device: ['device', 'command'],
-    calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'] };
+    calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'],
+    browser_open: ['url'], browser_click: ['n'], browser_type: ['n'], browser_select: ['n', 'option'] };
   const RAW = /<do\b[^>]*>/gi;
   function malformed(text) {
     const out = [];
@@ -104,6 +106,13 @@
       case 'dark_mode': return a.mode === 'toggle' ? 'Switch dark mode' : `Dark mode ${a.mode || ''}`;
       case 'lock_screen': return 'Lock the screen';
       case 'dictate': return 'Take a note';
+      case 'browser_open': return `Open ${String(a.url || '').replace(/^https?:\/\//, '').slice(0, 60)} in the browser`;
+      case 'browser_read': return 'Read the page';
+      case 'browser_click': return `Click number ${a.n || '?'}${a.label ? ` (${String(a.label).slice(0, 40)})` : ''}`;
+      case 'browser_type': return `Type into number ${a.n || '?'}${a.text != null ? `: “${String(a.text).slice(0, 40)}${String(a.text).length > 40 ? '…' : ''}”` : ''}`;
+      case 'browser_select': return `Choose “${String(a.option || '').slice(0, 40)}” in number ${a.n || '?'}`;
+      case 'browser_scroll': return /up/i.test(a.direction || '') ? 'Scroll up' : 'Scroll down';
+      case 'browser_back': return 'Go back a page';
       case 'volume': return a.level != null ? `Volume ${a.level}%` : a.mute != null ? (/^(true|1|yes|on)$/i.test(a.mute) ? 'Mute' : 'Unmute') : a.change === 'down' ? 'Volume down' : 'Volume up';
       default: return a.action;
     }
@@ -111,6 +120,7 @@
 
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
+    browser_open: '🧭', browser_read: '🧭', browser_click: '👆', browser_type: '⌨️', browser_select: '🧭', browser_scroll: '🧭', browser_back: '🧭',
     shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', device: '📺' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 

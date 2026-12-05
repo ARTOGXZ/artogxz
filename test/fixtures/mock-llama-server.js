@@ -215,6 +215,25 @@ http.createServer((req, res) => {
           else text = `Finished (step ${step[1]}: ${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting'}${stopped ? '; stopped' : ''}).${stopped ? ' <do action="timer" minutes="9" label="After"/>' : ''}`;
         }
         if (/^open \w+ and \w+/i.test(asked)) text = `Opening ${asked.split(' ')[1]}. <do action="open_app" name="${asked.split(' ')[1]}"/> THIS TEXT MUST BE CUT OFF`;
+        // The browser pane (lib/browser.js): open a profile page, fill it in, try the password
+        // field (refused), choose a country, then press Save (waits for Confirm). Element
+        // numbers come from the page snapshot the app gave it.
+        const all = r.messages.map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join(' '))).join('\n');
+        const fill = all.match(/fill my profile at (\S+)/i);
+        if (fill) {
+          const num = (label) => {
+            const hits = [...all.matchAll(new RegExp(`\\[(\\d+)\\] [\\w ]+ "${label}`, 'g'))];
+            return hits.length ? hits[hits.length - 1][1] : '?';
+          };
+          const sawSecret = /hunter-secret-123|4321-pin-secret/.test(JSON.stringify(r.messages));
+          const n = step ? Number(step[1]) : 0;
+          if (n === 0) text = `Opening it. <do action="browser_open" url="${fill[1]}"/>`;
+          else if (n === 1) text = `Typing your name. <do action="browser_type" n="${num('Full name')}" text="Jane Doe"/>`;
+          else if (n === 2) text = `And the password. <do action="browser_type" n="${num('Password')}" text="guessed-password"/>`;
+          else if (n === 3) text = `Choosing the country. <do action="browser_select" n="${num('Country')}" option="India"/>`;
+          else if (n === 4) text = `Saving. <do action="browser_click" n="${num('Save profile')}"/>`;
+          else text = `Finished (step ${n}: ${/waiting for the user to press Confirm/.test(said) ? 'waiting' : 'other'}; saw the secret: ${sawSecret ? 'YES' : 'no'}; page block: ${/<page>/.test(all) ? 'yes' : 'no'}).`;
+        }
       }
       // The name comes from the system prompt.
       if (/your name/i.test(asked) && !/picked up by the wake word/.test(said)) text = `I'm ${(r.messages[0].content.match(/You are (\w+)/) || [])[1]}.`;

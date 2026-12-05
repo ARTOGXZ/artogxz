@@ -1,5 +1,5 @@
 'use strict';
-/* global PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -1525,6 +1525,7 @@ function renderPage(name) {
   if (name === 'remote') renderRemoteSetting();
   if (name === 'accounts') renderAccountsPage();
   if (name === 'network') renderNetworkPage();
+  if (name === 'browser' && typeof renderBrowserPage === 'function') renderBrowserPage();
   if (name === 'answers') {
     const f = app.features || {};
     $('#set-thinking').checked = Boolean(settings.thinking);

@@ -1,0 +1,157 @@
+'use strict';
+// End-to-end test of the browser pane in the real app (not part of `npm test`: it needs
+// Electron and a display). Run:
+//   node node_modules/electron/install.js        (once)
+//   NODE_PATH=<folder with playwright> xvfb-run -a node test/e2e/browser.e2e.js
+// It uses the stand-in model (test/fixtures/mock-llama-server.js) and a local page with a
+// sign-in form and a profile form (test/fixtures/browser-form.html), and checks:
+//   - the window grows to the left for the pane and shrinks back; the orb closes it
+//   - Aeva fills in the profile (name, country) through the real command pipeline
+//   - the password and PIN never reach the model, and typing into the password is refused
+//   - "Save profile" waits for Confirm; Confirm clicks it
+//   - the visit is in network.log as "browser 127.0.0.1"
+//   - sign-in cookies are saved encrypted and come back after a restart
+//   - Sign out of everything removes them
+
+const { _electron } = require('playwright');
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+
+const REPO = path.join(__dirname, '..', '..');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-browser-e2e-'));
+fs.mkdirSync(path.join(root, 'Aeva System', 'models'), { recursive: true });
+fs.mkdirSync(path.join(root, 'Aeva System', 'data'), { recursive: true });
+for (const f of ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf']) fs.writeFileSync(path.join(root, 'Aeva System', 'models', f), 'x');
+const engine = path.join(root, 'engine');
+fs.mkdirSync(engine);
+fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${path.join(REPO, 'test/fixtures/mock-llama-server.js')}" "$@"\n`, { mode: 0o755 });
+const dataDir = path.join(root, 'Aeva System', 'data');
+
+const page = fs.readFileSync(path.join(REPO, 'test/fixtures/browser-form.html'));
+const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(page); });
+
+const ok = (m) => console.log(`ok - ${m}`);
+
+async function launch() {
+  const app = await _electron.launch({
+    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2' },
+  });
+  const win = await app.firstWindow();
+  win.on('pageerror', (e) => console.log('pageerror:', e.message));
+  for (let i = 0; i < 80; i++) {
+    if (await win.evaluate(() => typeof app !== 'undefined' && app.phase).catch(() => '') === 'ready') break;
+    await win.waitForTimeout(500);
+  }
+  await win.waitForTimeout(1500);
+  await win.evaluate(() => openPanelAndFocus());
+  await win.waitForTimeout(500);
+  return { app, win };
+}
+
+const bounds = (app) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').getBounds());
+// The page in the pane, read directly by the test (Aeva has no such access).
+const inPane = (app, code) => app.evaluate(({ webContents }, c) => {
+  const wc = webContents.getAllWebContents().find((w) => /127\.0\.0\.1/.test(w.getURL()));
+  return wc ? wc.executeJavaScript(c) : null;
+}, code);
+
+async function ask(win, text) {
+  await win.evaluate((t) => { document.querySelector('#input').value = t; send(); }, text);
+  for (let i = 0; i < 120; i++) {
+    if (await win.evaluate(() => !current)) break;
+    await win.waitForTimeout(250);
+  }
+  return win.evaluate(() => {
+    const last = history[history.length - 1];
+    return { text: last.display ? last.display.text : '', actions: last.actions || [] };
+  });
+}
+
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/profile`;
+
+  // ---------- first run ----------
+  let { app, win } = await launch();
+  const before = await bounds(app);
+  await win.evaluate(() => pai.browserToggle(true));
+  await win.waitForTimeout(800);
+  const wide = await bounds(app);
+  assert.ok(wide.width > before.width + 300, `the window grows for the pane (${before.width} -> ${wide.width})`);
+  assert.strictEqual(wide.x + wide.width, before.x + before.width, 'the panel stays where it was (right edge)');
+  ok(`pane opens: window ${before.width} -> ${wide.width} px wide, right edge unchanged`);
+  await win.screenshot({ path: path.join(root, 'open.png') });
+
+  const r = await ask(win, `fill my profile at ${url}`);
+  const steps = r.actions.map((a) => `${a.action}:${a.pending ? 'pending' : a.ok ? 'ok' : `failed (${a.message})`}`);
+  console.log('   steps:', steps.join(' | '));
+  assert.match(r.text, /saw the secret: no/, 'the model never saw the password or the PIN');
+  assert.match(r.text, /page block: yes/, 'page text is inside a <page> data block');
+  ok('the password and PIN values never reached the model; the page was a marked data block');
+  assert.strictEqual(r.actions[0].action, 'browser_open'); assert.ok(r.actions[0].ok);
+  assert.ok(r.actions[1].ok, 'typed the name');
+  assert.strictEqual(r.actions[2].ok, false); assert.match(r.actions[2].message, /secret field/);
+  ok(`typing into the password field was refused: "${r.actions[2].message}"`);
+  assert.ok(r.actions[3].ok, 'chose the country');
+  assert.ok(r.actions[4].pending && r.actions[4].confirmId, 'Save waits for Confirm');
+  assert.match(r.text, /waiting/);
+  const form = await inPane(app, `({ name: document.getElementById('name').value, country: document.getElementById('country').value, pw: document.getElementById('pw').value, bio: document.getElementById('bio').value, title: document.title })`);
+  assert.deepStrictEqual(form, { name: 'Jane Doe', country: 'in', pw: 'hunter-secret-123', bio: '', title: 'Profile – Test site' });
+  ok('the profile was filled in (name, country), the password untouched, nothing saved yet');
+
+  await win.waitForSelector('.confirm-card .btn:not(.ghost)');
+  const cardTitle = await win.textContent('.confirm-card .confirm-title');
+  assert.match(cardTitle, /browser/);
+  // The whole window as drawn, with the page view (a screenshot of the panel alone leaves it blank).
+  const png = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').capturePage()).toPNG().toString('base64'));
+  fs.writeFileSync(path.join(root, 'confirm.png'), Buffer.from(png, 'base64'));
+  assert.match(await win.inputValue('#bw-url'), /127\.0\.0\.1/, 'the address field shows the page');
+  await win.click('.confirm-card .btn:not(.ghost)');
+  for (let i = 0; i < 20 && (await inPane(app, 'document.title')) !== 'Saved'; i++) await win.waitForTimeout(250);
+  console.log('   confirm card:', await win.textContent('.confirm-card'));
+  assert.strictEqual(await inPane(app, 'document.title'), 'Saved');
+  ok('Confirm clicked "Save profile" (the page saved)');
+
+  const log = fs.readFileSync(path.join(dataDir, 'logs', 'network.log'), 'utf8');
+  assert.match(log, /allowed browser 127\.0\.0\.1/);
+  assert.doesNotMatch(log, /profile|hunter|Jane/);
+  ok('network.log lists the visit by host only');
+
+  // The orb closes the pane and puts the window back to the panel's size.
+  await win.evaluate(() => pai.setMode('orb'));
+  await win.waitForTimeout(500);
+  const orb = await bounds(app);
+  assert.strictEqual(orb.width, 76);
+  ok('collapsing to the orb closes the pane');
+  await app.close(); // saves the sign-in cookies, encrypted
+
+  const saved = fs.readdirSync(dataDir).filter((f) => /^browser-.*\.enc$/.test(f));
+  assert.strictEqual(saved.length, 1, 'one encrypted sign-in file');
+  const raw = fs.readFileSync(path.join(dataDir, saved[0]));
+  assert.ok(!raw.includes('signed-in-cookie') && !raw.includes('session'), 'the file is not plain text');
+  ok(`sign-ins saved encrypted (${saved[0]}, ${raw.length} bytes, no plain text)`);
+
+  // ---------- second run: still signed in ----------
+  ({ app, win } = await launch());
+  await win.evaluate(() => pai.browserToggle(true));
+  await win.waitForTimeout(600);
+  await win.evaluate((u) => pai.browserNav('go', u), url);
+  await win.waitForTimeout(1200);
+  assert.match(await inPane(app, 'document.cookie'), /session=signed-in-cookie/);
+  ok('after a restart the site\'s cookie is back (still signed in)');
+
+  await win.evaluate(() => pai.browserSignOut());
+  await win.waitForTimeout(300);
+  await win.evaluate((u) => pai.browserNav('go', u), url);
+  await win.waitForTimeout(1200);
+  assert.doesNotMatch(await inPane(app, 'document.cookie') || '', /session=/);
+  ok('Sign out of everything removed it');
+  await app.close();
+  server.close();
+  console.log(`all browser checks passed (screenshots in ${root})`);
+})().catch((e) => { console.error(e); server.close(); process.exit(1); });

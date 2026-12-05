@@ -6,8 +6,9 @@ const path = require('path');
 const fs = require('fs');
 const {
   app, BrowserWindow, ipcMain, globalShortcut, screen, desktopCapturer,
-  Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage, clipboard,
+  Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage, clipboard, WebContentsView,
 } = require('electron');
+const { AevaBrowser, ACTIONS: BROWSER_ACTIONS } = require('./lib/browser');
 const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
 const { Devices } = require('./lib/devices');
@@ -82,6 +83,8 @@ app.setPath('userData', paths.electronData); // keep browser data on the drive, 
 // through on macOS and Windows (see setClickThrough).
 const ORB = 76;
 const PANEL_W = 420;
+const BROWSER_W = 760;   // the browser pane, on the left of the panel
+const BROWSER_GAP = 8;
 const PANEL_MAX_H = 680;
 
 const catalog = loadCatalog(__dirname);
@@ -116,6 +119,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
+  browserStaySignedIn: true, // the browser pane keeps sign-ins, encrypted with this computer's key store (lib/browser.js)
   briefTime: '07:00',   // when the morning summary is made (lib/brief.js)
   jobInterests: '',     // what jobs the summary lists, e.g. "product designer, Bengaluru or remote"
   tailnetDrive: false,  // Tailscale from the drive (lib/tailnet.js)
@@ -341,6 +345,22 @@ function testCipher(pass) {
 }
 const keystore = process.env.PORTABLE_AI_TEST_KEYSTORE ? testCipher(process.env.PORTABLE_AI_TEST_KEYSTORE) : electronCipher(safeStorage);
 const accounts = new SecretFile({ dir: paths.data, name: 'accounts', cipher: keystore });
+// The browser pane (lib/browser.js). Computer only: the phone never gets it.
+const browser = new AevaBrowser({
+  electron: { WebContentsView, session },
+  getWindow: () => win,
+  store: new SecretFile({ dir: paths.data, name: 'browser', cipher: keystore }),
+  guard,
+  getSettings: () => settings.get(),
+  // How much of a page the model reads, by mode.
+  limits: () => (state.plan && state.plan.tierId === 'full' ? { maxText: 4000, maxElements: 80 } : { maxText: 2200, maxElements: 60 }),
+  openPane: () => setBrowserPane(true),
+  log: (m) => console.log(m),
+});
+function sendBrowserState(s = browser.state()) {
+  if (win && !win.isDestroyed()) win.webContents.send('browser:state', s);
+}
+browser.on('state', sendBrowserState);
 // Projectors, TVs and lights on the local network (lib/devices). Pairings are encrypted with
 // this computer's key store, like the mail password.
 const devices = new Devices({
@@ -535,6 +555,7 @@ async function prepareCalendar(a) {
 }
 
 ipcMain.handle('calendar:confirm', async (_e, confirmId, yes) => {
+  if (browser.pending.has(String(confirmId))) return browser.confirm(confirmId, yes); // a click in the browser pane
   const p = pendingCalendar.get(String(confirmId));
   pendingCalendar.delete(String(confirmId));
   if (!p || Date.now() - p.at > CALENDAR_WAIT_MS) return { ok: false, message: 'This request has expired. Ask again.' };
@@ -957,6 +978,12 @@ function setMode(next) {
     win.show();
     win.focus();
   } else {
+    if (browser.isOpen) { // the orb goes where the panel is, not the browser
+      browser.detach();
+      win.webContents.send('browser:layout', { open: false });
+      b.x = b.x + b.width - PANEL_W;
+      b.width = PANEL_W;
+    }
     // Put the orb back at the panel corner it opened from (the panel may have been moved).
     const x = anchor.right ? b.x + b.width - ORB : b.x;
     const y = anchor.bottom ? b.y + b.height - ORB : b.y;
@@ -967,6 +994,37 @@ function setMode(next) {
     settings.set({ orb: { x, y } });
   }
 }
+
+// The browser pane: the window grows to the left (or moves right when there is no room)
+// and the panel stays 420 px wide on the right.
+async function setBrowserPane(open) {
+  if (!win) return false;
+  if (open && mode !== 'panel') setMode('panel');
+  const b = win.getBounds();
+  const area = screen.getDisplayMatching(b).workArea;
+  if (open && !browser.isOpen) {
+    const bw = Math.min(BROWSER_W, area.width - PANEL_W - BROWSER_GAP - 16);
+    if (bw < 360) { notify('The screen is too small for the browser next to Aeva.'); return false; }
+    const width = PANEL_W + BROWSER_GAP + bw;
+    const x = Math.max(area.x + 8, Math.min(b.x + b.width - width, area.x + area.width - width - 8));
+    win.setBounds({ x, y: b.y, width, height: b.height });
+    win.webContents.send('browser:layout', { open: true });
+    await browser.attach();
+    return true;
+  }
+  if (!open && browser.isOpen) {
+    browser.detach();
+    win.setBounds({ x: b.x + b.width - PANEL_W, y: b.y, width: PANEL_W, height: b.height });
+    win.webContents.send('browser:layout', { open: false });
+  }
+  return true;
+}
+
+ipcMain.handle('browser:toggle', (_e, open) => setBrowserPane(open == null ? !browser.isOpen : Boolean(open)));
+ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBounds(r); });
+ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
+ipcMain.handle('browser:state', () => browser.state());
+ipcMain.handle('browser:signOut', () => browser.signOutEverywhere());
 
 // Closing goes through the page, so it can play its short animation first.
 function collapsePanel() {
@@ -1334,7 +1392,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       reply({ type: 'skill', skill: { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } });
     }
     const canCalendar = canAct && gcal.connected;
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [] });
+    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && browser.isOpen, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [] });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -1363,7 +1421,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Multi-step tasks (lib/steps.js): each command is carried out as soon as it is written,
     // and the model is told the result before it goes on.
     const limitTo = skillHow === 'chosen' ? activeSkill : null;
+    const canBrowse = canAct && browser.isOpen;
     const runner = new StepRunner({
+      // Filling in a form takes more steps; reading a page again is not a repeat.
+      max: canBrowse ? 16 : MAX_STEPS,
+      repeatable: (a) => ['browser_read', 'browser_scroll', 'browser_back', 'browser_click'].includes(a.action),
       describe: (a) => DoTags.describe(a),
       allows: (a) => (Skills.allows(limitTo, a.action) ? '' : `not allowed in the skill “${limitTo.name}”`),
       perform: async (a) => {
@@ -1378,6 +1440,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           const n = r.files ? r.files.length : 0;
           console.log(`[actions] find_file "${a.query}": ${n} found`);
           return { label: DoTags.describe(a), ok: r.ok !== false, message: r.ok === false ? 'the search did not work' : `${n} found`, note: r.note };
+        }
+        if (BROWSER_ACTIONS.includes(a.action)) {
+          // Page content is in the answer from here on: no web searches (they could carry it out).
+          privateData = true;
+          return browser.perform(a, DoTags.describe(a));
         }
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
         if (a.action === 'device') {
@@ -1458,7 +1525,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       if (!found.query) break;
       searches++;
       if (privateData) {
-        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains the user\'s calendar.] Answer without searching.' });
+        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar or a page from their browser).] Answer without searching.' });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
         continue;
@@ -1510,6 +1577,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     else reply({ type: 'error', message: err.message });
   } finally {
     active.delete(id);
+    if (!active.size) browser.setWorking(false);
     lastAnswerEnd = Date.now();
     thermal.setBusy(active.size > 0);
   }
@@ -1578,11 +1646,11 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -1593,6 +1661,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('toggleHotkey' in clean || 'screenHotkey' in clean || 'talkHotkey' in clean) registerHotkeys();
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();
+  if ('browserStaySignedIn' in clean) { if (clean.browserStaySignedIn) browser.save(true); else browser.forgetSaved(); sendBrowserState(); }
   // Keep it cool changes the engine's settings and maybe the model: load it again.
   if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)) {
     for (const c of active.values()) c.abort();
@@ -2285,6 +2354,6 @@ if (!app.requestSingleInstanceLock()) {
     }, 5000).unref();
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
-  app.on('before-quit', () => { tor.stop(); tailnet.stop(); vault.lock(); engine.stop(); voiceEngine.stop(); embedEngine.stop(); remote.stop(); wake.stop(); stt.stop(); actions.stopAll(); });
+  app.on('before-quit', () => { browser.stop(); tor.stop(); tailnet.stop(); vault.lock(); engine.stop(); voiceEngine.stop(); embedEngine.stop(); remote.stop(); wake.stop(); stt.stop(); actions.stopAll(); });
   app.on('window-all-closed', () => app.quit());
 }

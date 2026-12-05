@@ -25,8 +25,10 @@ class StepRunner {
   //   text for the model (a file list, calendar events).
   // allows(action) -> '' when allowed, or why not.
   // describe(action) -> a short label.
-  constructor({ perform, allows = () => '', describe = (a) => (a && a.action) || 'An action', max = MAX_STEPS, maxFailures = MAX_FAILURES } = {}) {
-    Object.assign(this, { perform, allows, describe, max, maxFailures });
+  // repeatable(action): true for commands that may be written again with the same settings
+  //   (the browser's "read the page", "scroll", "click number 3" on a page that changed).
+  constructor({ perform, allows = () => '', describe = (a) => (a && a.action) || 'An action', max = MAX_STEPS, maxFailures = MAX_FAILURES, repeatable = () => false } = {}) {
+    Object.assign(this, { perform, allows, describe, max, maxFailures, repeatable });
     this.results = [];
     this.seen = new Set();
     this.steps = 0;      // commands carried out (or prepared for Confirm)
@@ -53,7 +55,7 @@ class StepRunner {
     if (this.stopped) result = refuse(`not done: ${this.stopped}`, 'none');
     else if (signal && signal.aborted) { this.stop('stopped by you'); result = refuse('not done: stopped by you', 'none'); }
     else if (!action) result = refuse('the request was not understood');
-    else if (this.seen.has(signature(action))) result = refuse('already done in this answer, so not repeated', 'repeat');
+    else if (this.seen.has(signature(action)) && !this.repeatable(action)) result = refuse('already done in this answer, so not repeated', 'repeat');
     else if (this.steps >= this.max) { this.stop(`the limit of ${this.max} steps was reached`); result = refuse(`not done: ${this.stopped}`, 'none'); }
     else {
       const why = this.allows(action);

@@ -803,3 +803,27 @@ body:not(.motion-off) .w-weather:not(.w-compact) .w-toggle:active { transform: s
 .w-compact .fx-moon { display: none; }
 .w-compact .fx-snow { opacity: 0.28; }
 .w-compact .fx-snow.s2 { display: none; }
+
+/* ---------- browser pane (left of the panel; the page itself is a separate view over #browser-view) ---------- */
+body.browser-open #panel { left: auto; width: 420px; }
+body.mode-orb #browser-frame { display: none !important; }
+#browser-frame {
+  position: fixed; top: 0; bottom: 0; left: 0; right: 428px; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg); border-radius: var(--r-panel); box-shadow: var(--shadow); backdrop-filter: blur(30px) saturate(180%);
+}
+body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--ease-out) both; }
+#browser-bar { display: flex; align-items: center; gap: 2px; padding: 9px 8px 8px; -webkit-app-region: drag; }
+#browser-bar > * { -webkit-app-region: no-drag; }
+#browser-bar .icon:disabled { opacity: 0.3; }
+#bw-reload.loading svg { animation: spin 1s linear infinite; }
+.bw-address { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0 6px; padding: 0 10px; height: 30px; border-radius: 9px; background: var(--fill-2); }
+.bw-address:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
+#bw-url { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; outline: none; user-select: text; }
+#bw-lock { font-size: 11px; flex: none; }
+#bw-lock.insecure { color: var(--orange); font-weight: 700; }
+#bw-working { display: flex; align-items: center; gap: 8px; margin: 0 8px 6px; padding: 5px 6px 5px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
+#bw-working .btn { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+.bw-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+body:not(.motion-off) .bw-pulse { animation: breathe 1.2s ease-in-out infinite; }
+#browser-view { flex: 1; margin: 0 6px 6px; border-radius: 12px; background: #fff; }
+#btn-browser.on { color: var(--accent); }

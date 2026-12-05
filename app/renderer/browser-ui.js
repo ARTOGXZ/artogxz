@@ -49,7 +49,49 @@ function renderBrowserBar(s) {
   if (v) v.textContent = s.open ? 'Open' : '';
 }
 
-$('#browser-tab').onclick = () => pai.browserToggle(true);
+// The strip (closed) and the gap between the panel and the browser (open) can be dragged.
+// A click on the strip without dragging opens the browser. The pointer is captured by the
+// page body, which stays put while the window grows or shrinks under it.
+function dragHandle(handle, from) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const sx = e.screenX;
+    let moved = false;
+    let frame = 0;
+    let last = 0;
+    let done = false;
+    const body = document.body;
+    try { body.setPointerCapture(e.pointerId); } catch { /* the window events below still finish it */ }
+    body.classList.add('browser-dragging');
+    pai.browserDrag('start', 0, from);
+    const move = (ev) => {
+      last = ev.screenX - sx;
+      if (!moved && Math.abs(last) < 4) return;
+      moved = true;
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; pai.browserDrag('move', last, from); });
+    };
+    // Ends once: the button released (anywhere in the window), the pointer cancelled, or the
+    // window losing focus. (The capture itself is lost when the window first changes size under
+    // the pointer; the window still gets the moves and the release.)
+    const finish = (ev) => {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(frame);
+      if (ev && ev.type === 'pointerup' && Number.isFinite(ev.screenX)) last = ev.screenX - sx;
+      try { body.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+      window.removeEventListener('pointermove', move, true);
+      for (const t of ['pointerup', 'pointercancel', 'blur']) window.removeEventListener(t, finish, true);
+      body.classList.remove('browser-dragging');
+      pai.browserDrag('end', moved ? last : null, from);
+    };
+    window.addEventListener('pointermove', move, true);
+    for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, finish, true);
+  });
+}
+dragHandle($('#browser-tab'), 'strip');
+dragHandle($('#browser-divider'), 'divider');
+$('#browser-tab').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pai.browserToggle(true); } });
 $('#bw-close').onclick = () => pai.browserToggle(false);
 $('#bw-back').onclick = () => pai.browserNav('back');
 $('#bw-forward').onclick = () => pai.browserNav('forward');
@@ -140,7 +182,7 @@ async function renderBrowserPage() {
   body.append(g2);
 
   body.append(el('p', 'group-title', 'What Aeva can and can\'t do'));
-  body.append(el('p', 'footnote', 'Open the browser with the Browser tab on the right edge of Aeva\'s panel. Sign in yourself; then ask Aeva to fill in a form or change something on the page. '
+  body.append(el('p', 'footnote', 'Open the browser with the thin strip along the right side of Aeva\'s panel. Sign in yourself; then ask Aeva to fill in a form or change something on the page. '
     + 'Aeva reads a copy of the page made by the app: password, one-time code, card and PIN fields are shown to her without their value, and she can never type into them or read them. '
     + 'She can\'t run code on the page or see cookies. Anything that sends, saves, pays, posts or deletes waits for you to press Confirm. '
     + 'The browser doesn\'t go through Tor (sites often block sign-ins from it), and it is only on this computer, not on the phone. Visited sites are listed by name in the network log.'));

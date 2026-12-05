@@ -178,11 +178,12 @@ class AevaBrowser extends EventEmitter {
     return true;
   }
 
-  detach() {
+  // keepWorking: only hidden for a moment (the window is being resized by dragging).
+  detach(keepWorking = false) {
     const win = this.getWindow();
     if (this.view && this.attached && win) win.contentView.removeChildView(this.view);
     this.attached = false;
-    this.setWorking(false);
+    if (!keepWorking) this.setWorking(false);
     this.emitState();
   }
 

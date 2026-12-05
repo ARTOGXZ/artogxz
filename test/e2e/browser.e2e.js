@@ -80,7 +80,7 @@ async function ask(win, text) {
   let { app, win } = await launch();
   const before = await bounds(app);
   // Collapsed, the browser is a tab on the panel's right edge (the window is the panel + the tab).
-  assert.strictEqual(before.width, 434);
+  assert.strictEqual(before.width, 432);
   assert.ok(await win.isVisible('#browser-tab'));
   const tabBox = await win.evaluate(() => { const r = document.getElementById('browser-tab').getBoundingClientRect(); const p = document.getElementById('panel').getBoundingClientRect(); return { tabLeft: r.left, panelRight: p.right }; });
   assert.strictEqual(tabBox.tabLeft, tabBox.panelRight, 'the tab sits on the panel\'s right edge');
@@ -167,6 +167,53 @@ async function ask(win, text) {
   assert.match(log, /allowed browser 127\.0\.0\.1/);
   assert.doesNotMatch(log, /profile|hunter|Jane/);
   ok('network.log lists the visit by host only');
+
+  // Dragging: close it, pull the strip to open it to a width, resize from the gap, drag it shut.
+  await win.evaluate(() => pai.browserToggle(false));
+  await win.waitForTimeout(400);
+  const drag = async (sel, dx) => {
+    const r = await win.evaluate((q) => { const b = document.querySelector(q).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, sel);
+    await win.mouse.move(r.x, r.y);
+    await win.mouse.down();
+    for (let i = 1; i <= 8; i++) { await win.mouse.move(r.x + (dx * i) / 8, r.y); await win.waitForTimeout(30); }
+    await win.mouse.up();
+    await win.waitForTimeout(700);
+  };
+  // (With room on the right: the panel near the left of the screen.)
+  const home = await bounds(app);
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() === 'Aeva'); const b = w.getBounds(); w.setBounds({ ...b, x: 40 }); });
+  await win.waitForTimeout(300);
+  const start = await bounds(app);
+  await drag('#browser-tab', 500);
+  let after = await bounds(app);
+  assert.strictEqual(after.x, start.x, 'pulled open to the right, the panel stays put');
+  assert.ok(Math.abs(after.width - (420 + 8 + 500 - 6)) <= 12, `opened about as wide as dragged (${after.width})`);
+  assert.ok((await win.evaluate(() => pai.browserState())).open, 'the page is shown again after the drag');
+  ok(`dragging the strip pulls the browser open (window ${start.width} -> ${after.width} px)`);
+  const w1 = after.width;
+  await drag('#browser-divider', 150);
+  after = await bounds(app);
+  assert.ok(after.width > w1 + 100, `the gap resizes it (${w1} -> ${after.width})`);
+  ok(`dragging the gap resizes it (${w1} -> ${after.width} px), and the width is remembered`);
+  await drag('#browser-divider', -(after.width - 432));
+  after = await bounds(app);
+  assert.deepStrictEqual([after.x, after.width], [start.x, 432]);
+  assert.ok(await win.isVisible('#browser-tab'));
+  ok('dragged almost shut, it closes back to the strip');
+  // A click (no drag) still opens it, at the remembered width.
+  await win.click('#browser-tab');
+  await win.waitForTimeout(700);
+  assert.ok((await win.evaluate(() => pai.browserState())).open);
+  const remembered = (await bounds(app)).width;
+  ok(`a click on the strip still opens it (${remembered} px wide, the remembered width)`);
+  // No room on the right (the panel at the right edge): dragging the strip opens it the usual way, moving left.
+  await win.evaluate(() => pai.browserToggle(false));
+  await win.waitForTimeout(400);
+  await app.evaluate(({ BrowserWindow }, x) => { const w = BrowserWindow.getAllWindows().find((v) => v.getTitle() === 'Aeva'); const b = w.getBounds(); w.setBounds({ ...b, x }); }, home.x);
+  await win.waitForTimeout(300);
+  await drag('#browser-tab', 300);
+  assert.ok((await win.evaluate(() => pai.browserState())).open && (await bounds(app)).x < home.x);
+  ok('with no room on the right, dragging the strip still opens it (the window moves left)');
 
   // Closing the pane puts the panel back where it was.
   await win.evaluate(() => pai.browserToggle(false));

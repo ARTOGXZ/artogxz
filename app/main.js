@@ -83,7 +83,7 @@ app.setPath('userData', paths.electronData); // keep browser data on the drive, 
 // through on macOS and Windows (see setClickThrough).
 const ORB = 76;
 const PANEL_W = 420;
-const TAB_W = 14;        // the browser's collapsed tab, always on the panel's right edge
+const TAB_W = 12;        // the browser's collapsed strip, always along the panel's right edge
 const PANEL_OUTER = PANEL_W + TAB_W;
 const BROWSER_W = 1000;  // the browser pane, on the right of the panel: up to this wide when the screen has room
 const BROWSER_MIN_W = 360;
@@ -1036,7 +1036,8 @@ async function setBrowserPane(open) {
   const b = win.getBounds();
   const area = screen.getDisplayMatching(b).workArea;
   if (open && !browser.isOpen) {
-    const bw = Math.min(BROWSER_W, area.width - PANEL_W - BROWSER_GAP - 16);
+    // The width the user left it at (dragged), else the default; never more than the screen has.
+    const bw = Math.min(Number(settings.get().browserWidth) || BROWSER_W, area.width - PANEL_W - BROWSER_GAP - 16);
     if (bw < BROWSER_MIN_W) { notify('The screen is too small for the browser next to Aeva.'); return false; }
     const width = PANEL_W + BROWSER_GAP + bw;
     const x = Math.max(area.x + 8, Math.min(b.x, area.x + area.width - width - 8));
@@ -1056,6 +1057,60 @@ async function setBrowserPane(open) {
 }
 
 ipcMain.handle('browser:toggle', (_e, open) => setBrowserPane(open == null ? !browser.isOpen : Boolean(open)));
+
+// Dragging: the strip pulls the browser open to any width; the gap between the panel and the
+// open browser resizes it; dragged almost shut, it closes. The page view is hidden while the
+// window is resized (the mouse stays with Aeva's page) and comes back at the end.
+const BROWSER_SNAP_W = 320;
+let browserDrag = null;
+function dragWidth(d, dx) {
+  return Math.max(0, Math.min(d.maxBw, Math.round(d.bw + dx)));
+}
+ipcMain.on('browser:drag', async (_e, phase, dx, from) => {
+  if (!win || mode !== 'panel') return;
+  if (phase === 'start') {
+    const b = win.getBounds();
+    const area = screen.getDisplayMatching(b).workArea;
+    const open = browser.isOpen;
+    browserDrag = { b, open, bw: open ? b.width - PANEL_W - BROWSER_GAP : 0, maxBw: Math.min(1600, area.x + area.width - 8 - b.x - PANEL_W - BROWSER_GAP), shown: open };
+    if (open) browser.detach(true); // keeps the frame; the page comes back at the end
+    return;
+  }
+  if (!browserDrag) return;
+  const d = browserDrag;
+  if (phase === 'move') {
+    const bw = dragWidth(d, Number(dx) || 0);
+    const show = bw > 40;
+    if (show !== d.shown) { d.shown = show; win.webContents.send('browser:layout', { open: show, dragging: true }); }
+    win.setBounds({ x: d.b.x, y: d.b.y, width: show ? PANEL_W + BROWSER_GAP + bw : PANEL_OUTER, height: d.b.height });
+    return;
+  }
+  // end: dx is null for a click without a drag
+  browserDrag = null;
+  if (dx == null) {
+    if (from === 'strip' && !d.open) await setBrowserPane(true);
+    else if (d.open) await browser.attach();
+    return;
+  }
+  const bw = dragWidth(d, Number(dx) || 0);
+  if (bw >= BROWSER_SNAP_W) {
+    win.setBounds({ x: d.b.x, y: d.b.y, width: PANEL_W + BROWSER_GAP + bw, height: d.b.height });
+    win.webContents.send('browser:layout', { open: true });
+    settings.set({ browserWidth: bw });
+    if (!d.open) browserHome = null;
+    await browser.attach();
+  } else if (!d.open && Number(dx) > 60 && d.maxBw < BROWSER_SNAP_W) {
+    // No room on the right to pull it open: open it the usual way (the window moves left).
+    win.setBounds(d.b);
+    await setBrowserPane(true);
+  } else {
+    // Dragged (almost) shut: back to the panel and its strip.
+    win.setBounds({ x: d.b.open ? panelXAfterBrowser(d.b) : d.b.x, y: d.b.y, width: PANEL_OUTER, height: d.b.height });
+    browserHome = null;
+    if (browser.isOpen) browser.detach();
+    win.webContents.send('browser:layout', { open: false });
+  }
+});
 ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBounds(r); });
 ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go', 'home'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
 ipcMain.handle('browser:state', () => browser.state());

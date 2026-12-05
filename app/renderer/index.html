@@ -16,7 +16,10 @@
   </div>
 
   <!-- The browser, collapsed: a tab on the panel's right edge -->
-  <button id="browser-tab" aria-label="Open the browser" title="Browser: sign in to sites and let Aeva fill in forms" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Browser</span></button>
+  <button id="browser-tab" aria-label="Open the browser" title="Open the browser" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span>Browser</span></button>
+
+  <!-- Between the panel and the open browser: drag to resize it -->
+  <div id="browser-divider" role="separator" aria-orientation="vertical" aria-label="Drag to resize the browser" title="Drag to resize the browser"></div>
 
   <!-- The browser pane, right of the panel (the page itself is a separate view placed over #browser-view) -->
   <div id="browser-frame" hidden aria-label="Browser">

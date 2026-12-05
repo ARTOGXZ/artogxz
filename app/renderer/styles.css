@@ -806,17 +806,20 @@ body:not(.motion-off) .w-weather:not(.w-compact) .w-toggle:active { transform: s
 
 /* ---------- browser pane (right of the panel; the page itself is a separate view over #browser-view) ---------- */
 body.browser-open #panel { right: auto; width: 420px; }
-/* Collapsed: a slim, quiet handle on the panel's right edge (14 px). */
-body.mode-panel:not(.browser-open) #panel { right: 14px; }
+/* Collapsed: a thin strip along the panel's right side (the whole 12 px column is the click target). */
+body.mode-panel:not(.browser-open) #panel { right: 12px; }
 #browser-tab {
-  position: fixed; right: 0; top: 64px; width: 14px; height: 52px; display: none; align-items: center; justify-content: center;
-  padding: 0; border: 0; border-radius: 0 8px 8px 0; background: var(--bg); color: var(--text-3); cursor: pointer; opacity: 0.75;
-  transition: opacity var(--t-fast), color var(--t-fast);
+  position: fixed; right: 0; top: 56px; bottom: 44px; width: 12px; display: none;
+  padding: 0; border: 0; background: none; cursor: pointer;
 }
-body.mode-panel:not(.browser-open) #browser-tab { display: flex; }
-#browser-tab:hover, #browser-tab:focus-visible { opacity: 1; color: var(--accent); }
-#browser-tab svg { width: 11px; height: 11px; stroke-width: 2; }
-#browser-tab span { display: none; }
+#browser-tab::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 4px; border-radius: 2px;
+  background: var(--fill); box-shadow: 0 0 0 0.5px var(--hairline);
+  transition: width var(--t-fast) var(--ease-out), left var(--t-fast) var(--ease-out), background-color var(--t-fast);
+}
+#browser-tab:hover::before, #browser-tab:focus-visible::before { left: 3px; width: 6px; background: var(--accent); }
+body.mode-panel:not(.browser-open) #browser-tab { display: block; }
+#browser-tab svg, #browser-tab span { display: none; }
 body.closing #browser-tab { opacity: 0; }
 body.mode-orb #browser-frame { display: none !important; }
 #browser-frame {
@@ -854,3 +857,11 @@ body:not(.motion-off) .bw-pulse { animation: breathe 1.2s ease-in-out infinite; 
 .bw-mark-x { color: var(--text-3); font-size: 14px; line-height: 1; padding: 0 2px; opacity: 0; }
 .bw-mark:hover .bw-mark-x { opacity: 1; }
 .bw-mark-x:hover { color: var(--red); }
+
+/* Dragging the browser open or wider: the strip and the gap show the resize cursor. */
+#browser-tab { cursor: ew-resize; }
+#browser-divider { position: fixed; top: 0; bottom: 0; left: 420px; width: 8px; display: none; cursor: col-resize; z-index: 3; }
+body.mode-panel.browser-open #browser-divider { display: block; }
+#browser-divider::before { content: ""; position: absolute; top: 50%; left: 2px; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--fill); opacity: 0; transition: opacity var(--t-fast); }
+#browser-divider:hover::before, body.browser-dragging #browser-divider::before { opacity: 1; background: var(--accent); }
+body.browser-dragging, body.browser-dragging * { cursor: col-resize !important; user-select: none !important; }

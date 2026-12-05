@@ -6,6 +6,9 @@
 //   DOCX: a .docx file is a zip; word/document.xml holds the text in <w:t> elements.
 //         Paragraphs, tabs, line breaks and table cells are kept. Older .doc files are not read.
 (function (root) {
+  // Where this file was loaded from, so pdf.js's worker is found next to it on the computer
+  // (renderer/) and on the phone (/static/).
+  const HERE = typeof document !== 'undefined' && document.currentScript ? document.currentScript.src : '';
   // ---------- zip (for .docx) ----------
   // inflateRaw(Uint8Array) -> Promise<Uint8Array>: raw DEFLATE, from the browser or Node.
   async function readZipEntry(bytes, name, inflateRaw) {
@@ -84,7 +87,7 @@
   // ---------- PDF (in the page only) ----------
   async function readPdf(bytes) {
     const pdfjs = await import('./vendor/pdfjs/pdf.min.mjs');
-    pdfjs.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.mjs';
+    pdfjs.GlobalWorkerOptions.workerSrc = HERE ? new URL('vendor/pdfjs/pdf.worker.min.mjs', HERE).href : 'vendor/pdfjs/pdf.worker.min.mjs';
     const task = pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, disableFontFace: true, useSystemFonts: false });
     let doc;
     try {

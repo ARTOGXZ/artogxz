@@ -604,6 +604,8 @@ const remote = new RemoteServer({
       model: state.plan ? state.plan.model.name : '',
       mode: state.plan ? state.plan.tier.label : '',
       photos: Boolean(state.features && state.features.vision),
+      files: Boolean(state.features && state.features.files), // documents (PDF, Word, text)
+      maxFileChars: (state.features && state.features.maxFileChars) || 0,
       voice: { ready: Boolean(state.voice.ready), available: state.voice.available !== false },
       voiceName: settings.get().voiceName,
       voiceSpeed: settings.get().voiceSpeed,
@@ -1029,7 +1031,7 @@ async function setBrowserPane(open) {
 
 ipcMain.handle('browser:toggle', (_e, open) => setBrowserPane(open == null ? !browser.isOpen : Boolean(open)));
 ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBounds(r); });
-ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
+ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go', 'home'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
 ipcMain.handle('browser:state', () => browser.state());
 ipcMain.handle('browser:signOut', () => browser.signOutEverywhere());
 

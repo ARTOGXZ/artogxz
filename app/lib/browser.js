@@ -24,7 +24,7 @@ const { agentCode, formatSnapshot } = require('./browser-page');
 
 const PARTITION = 'aeva-browser'; // no "persist:": nothing written to disk by Chromium
 const WORLD = 1077;                // the isolated world the page script runs in
-const HOME = 'https://duckduckgo.com/';
+const HOME = 'https://duckduckgo.com/'; // the start page, and the Home button
 const CONFIRM_WAIT_MS = 15 * 60 * 1000;
 const SAVE_EVERY_MS = 2 * 60 * 1000;
 
@@ -125,7 +125,26 @@ class AevaBrowser extends EventEmitter {
     wc.on('did-start-navigation', (e, url, _inPlace, isMain) => {
       const main = e && e.isMainFrame != null ? e.isMainFrame : isMain;
       const same = e && e.isSameDocument;
-      if (main && !same) { this.snap = null; this.record((e && e.url) || url); }
+      const to = (e && e.url) || url || '';
+      if (main && !same) {
+        this.snap = null;
+        if (!to.startsWith('data:')) { this.failed = null; this.record(to); }
+      }
+    });
+    // A page that can't load: a short explanation instead of a blank page (the address
+    // field keeps the address, so it can be tried again).
+    wc.on('did-fail-load', (_e, code, desc, url, isMain) => {
+      if (!isMain || code === -3 || String(url || '').startsWith('data:')) return; // -3: replaced by another page
+      this.failed = { url, desc };
+      const host = hostOf(url) || url;
+      const why = /NAME_NOT_RESOLVED/.test(desc) ? 'That address doesn\'t exist, or there is no internet connection.'
+        : /INTERNET_DISCONNECTED|NETWORK_CHANGED/.test(desc) ? 'There is no internet connection.'
+          : /CONNECTION_REFUSED|CONNECTION_RESET|CONNECTION_CLOSED|TIMED_OUT/.test(desc) ? 'The site didn\'t answer.'
+            : /CERT/.test(desc) ? 'The site\'s security certificate isn\'t valid, so the page wasn\'t opened.' : 'The page couldn\'t be loaded.';
+      const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const html = `<!doctype html><meta charset="utf-8"><title>${esc(host)}</title><body style="font:15px -apple-system,system-ui,sans-serif;color:#333;display:grid;place-items:center;height:90vh;margin:0"><div style="max-width:420px;text-align:center"><div style="font-size:34px">🧭</div><h2 style="margin:8px 0">Can't open ${esc(host)}</h2><p>${esc(why)}</p><p style="color:#888;font-size:12px">${esc(desc)}</p></div>`;
+      wc.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
+      this.emitState();
     });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, () => this.emitState());
     wc.on('render-process-gone', () => { this.log('[browser] the page stopped'); this.emitState(); });
@@ -174,7 +193,7 @@ class AevaBrowser extends EventEmitter {
 
   state() {
     const wc = this.view && this.view.webContents;
-    const url = wc ? wc.getURL() : '';
+    const url = this.failed ? this.failed.url : wc ? wc.getURL() : '';
     const nav = wc && wc.navigationHistory;
     return {
       open: this.attached,
@@ -207,7 +226,8 @@ class AevaBrowser extends EventEmitter {
     else if (cmd === 'forward' && h.canGoForward()) h.goForward();
     else if (cmd === 'reload') wc.reload();
     else if (cmd === 'stop') wc.stop();
-    else if (cmd === 'go') wc.loadURL(addressOrSearch(arg));
+    else if (cmd === 'go') wc.loadURL(addressOrSearch(arg)).catch(() => {});
+    else if (cmd === 'home') wc.loadURL(HOME).catch(() => {});
   }
 
   // ---------- staying signed in ----------

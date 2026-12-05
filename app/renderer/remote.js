@@ -21,6 +21,7 @@ let info = null;          // what the computer reports (/api/state)
 let history = [];         // [{role, parts, sources?}]
 let current = null;       // the answer being written
 let pending = [];         // photos waiting to be sent: data URLs
+let pendingDocs = [];     // documents waiting to be sent: { name, what, text } (their text, read on the phone)
 let speakOn = store.get('aeva-speak', true);
 let thinkOn = store.get('aeva-think', false);
 let templates = [];       // [{id, icon, name, kind?}] from the computer; skills have kind: 'skill'
@@ -100,6 +101,7 @@ function renderHeader(reachable) {
     banner.hidden = false;
   }
   $('#btn-photo').hidden = !info.photos;
+  $('#btn-doc').hidden = !info.files;
   $('#btn-brief').hidden = !info.brief;
   // The voice buttons are always shown: where the microphone can't be used (an http
   // address, or speech-to-text off on the computer), tapping one says why and what to do.
@@ -167,7 +169,9 @@ function renderMessage(m) {
       for (const p of imgs) { const i = el('img'); i.src = p.url; i.alt = 'Photo'; row.append(i); }
       wrap.append(row);
     }
-    const text = m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n').trim();
+    const files = m.parts.filter((p) => p.type === 'text' && (p.file || /^File "[^"]+"/.test(p.text || '')));
+    for (const f of files) wrap.append(el('div', 'doc-chip', `📄 ${f.file || f.text.match(/^File "([^"]+)"/)[1]}`));
+    const text = m.parts.filter((p) => p.type === 'text' && !files.includes(p)).map((p) => p.text).join('\n').trim();
     if (m.template) wrap.append(el('div', 'tpl-tag', m.template));
     if (text) wrap.append(el('div', 'bubble', text));
   } else {
@@ -308,7 +312,7 @@ const input = $('#input');
 function updateSend() {
   const busy = Boolean(current);
   document.body.classList.toggle('busy', busy);
-  $('#btn-send').disabled = !busy && !input.value.trim() && !pending.length;
+  $('#btn-send').disabled = !busy && !input.value.trim() && !pending.length && !pendingDocs.length;
   $('#btn-send').setAttribute('aria-label', busy ? 'Stop' : 'Send');
 }
 
@@ -332,7 +336,8 @@ function takeDirect() { const d = directOnce; directOnce = false; return d; }
 async function send({ byVoice = false } = {}) {
   if (current) return false;
   const text = input.value.trim();
-  if (!text && !pending.length) return false;
+  if (!text && !pending.length && !pendingDocs.length) return false;
+  if (pendingDocs.some((d) => d.busy)) { toast('Still reading the document…'); return false; }
   if (!info || info.phase !== 'ready') {
     toast(info && info.phase === 'cooling' ? 'Aeva is paused while the computer cools down.' : 'Aeva isn\'t ready yet.');
     return false;
@@ -341,6 +346,15 @@ async function send({ byVoice = false } = {}) {
   const parts = [];
   if (text) parts.push({ type: 'text', text });
   for (const url of pending) parts.push({ type: 'image', url });
+  // Documents as on the computer: short ones in the question, long ones read in parts.
+  for (const d of pendingDocs) {
+    const desc = d.what ? ` (${d.what})` : '';
+    if (d.text.length > ((info && info.maxFileChars) || 12000)) {
+      parts.push({ type: 'text', text: `File "${d.name}"${desc}, long, read in parts:`, file: d.name }, { type: 'document', name: d.name, text: d.text.slice(0, 1000000) });
+    } else {
+      parts.push({ type: 'text', text: `File "${d.name}"${desc}:\n\`\`\`\n${d.text}\n\`\`\``, file: d.name });
+    }
+  }
   const userMsg = { role: 'user', parts };
   const usedTpl = tpl;
   if (usedTpl) userMsg.template = `${usedTpl.icon || ''} ${usedTpl.name}`.trim();
@@ -349,7 +363,9 @@ async function send({ byVoice = false } = {}) {
   if (history.length === 1) $('#messages').replaceChildren();
   const userEl = renderMessage(userMsg);
   input.value = '';
+  const sentDocs = pendingDocs;
   pending = [];
+  pendingDocs = [];
   renderAttachments();
   autoSize();
 
@@ -362,7 +378,7 @@ async function send({ byVoice = false } = {}) {
 
   const controller = new AbortController();
   const speak = speakOn || byVoice;
-  current = { text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), tpl: usedTpl } };
+  current = { text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), docs: sentDocs, tpl: usedTpl } };
   updateSend();
   if (speak) speaker.begin();
   saveHistory();
@@ -452,6 +468,7 @@ function finish(ev) {
     c.userEl.remove();
     input.value = c.restore.text;
     pending = c.restore.images;
+    pendingDocs = c.restore.docs || [];
     setTemplate(c.restore.tpl);
     renderAttachments();
     autoSize();
@@ -504,6 +521,45 @@ $('#file').onchange = async (e) => {
   updateSend();
 };
 
+// ---------- documents ----------
+// PDF and Word text is read here on the phone (docs.js, pdf.js), text files as they are; only
+// the text is sent to the computer.
+$('#btn-doc').onclick = () => $('#doc-file').click();
+$('#doc-file').onchange = async (e) => {
+  const files = [...e.target.files].slice(0, Math.max(0, 4 - pendingDocs.length));
+  e.target.value = '';
+  for (const f of files) {
+    const item = { name: f.name || 'document', what: '', text: '', busy: true };
+    pendingDocs.push(item);
+    renderAttachments();
+    try {
+      const kind = PaiDocs.kindOf(item.name, f.type || '');
+      if (kind === 'pdf') {
+        const r = await PaiDocs.readPdf(new Uint8Array(await f.arrayBuffer()));
+        if (!r.pagesWithText) throw new Error('it has no text to read (probably scanned pages)');
+        item.text = r.text;
+        item.what = `PDF, ${r.pages} page${r.pages === 1 ? '' : 's'}`;
+      } else if (kind === 'docx') {
+        item.text = await PaiDocs.readDocx(new Uint8Array(await f.arrayBuffer()), PaiDocs.browserInflateRaw);
+        if (!item.text.trim()) throw new Error('it has no text');
+        item.what = 'Word document';
+      } else if (/\.doc$/i.test(item.name)) {
+        throw new Error('old .doc files can\'t be read; save it as .docx or PDF');
+      } else {
+        const text = await f.text();
+        if (/\u0000/.test(text.slice(0, 2000))) throw new Error('it doesn\'t look like a text file');
+        item.text = text;
+      }
+      item.busy = false;
+    } catch (err) {
+      pendingDocs.splice(pendingDocs.indexOf(item), 1);
+      toast(`Couldn't read ${item.name}: ${err.message}`);
+    }
+    renderAttachments();
+    updateSend();
+  }
+};
+
 // Photos are made smaller on the phone (longest side 1280 px), so they send quickly.
 function shrinkPhoto(file) {
   return new Promise((resolve, reject) => {
@@ -526,7 +582,7 @@ function shrinkPhoto(file) {
 function renderAttachments() {
   const box = $('#attachments');
   box.replaceChildren();
-  box.hidden = !pending.length;
+  box.hidden = !pending.length && !pendingDocs.length;
   pending.forEach((url, i) => {
     const t = el('div', 'thumb');
     const img = el('img');
@@ -536,6 +592,15 @@ function renderAttachments() {
     x.setAttribute('aria-label', 'Remove photo');
     x.onclick = () => { pending.splice(i, 1); renderAttachments(); updateSend(); };
     t.append(img, x);
+    box.append(t);
+  });
+  pendingDocs.forEach((d, i) => {
+    const t = el('div', `doc-thumb${d.busy ? ' busy' : ''}`);
+    t.append(el('span', 'doc-name', `📄 ${d.name}`), el('span', 'doc-what', d.busy ? 'Reading…' : d.what || `${Math.round(d.text.length / 1000) || 1}k characters`));
+    const x = el('button', 'x', '×');
+    x.setAttribute('aria-label', `Remove ${d.name}`);
+    x.onclick = () => { pendingDocs.splice(i, 1); renderAttachments(); updateSend(); };
+    t.append(x);
     box.append(t);
   });
 }

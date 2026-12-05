@@ -58,6 +58,8 @@
         <button class="round" id="btn-tpl" aria-label="Templates" hidden><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M10 16l4-8"/></svg></button>
         <button class="round" id="btn-photo" aria-label="Add a photo" hidden><svg viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="13" rx="2.5"/><circle cx="12" cy="12.5" r="3.3"/><path d="M9 6l1.3-2h3.4L15 6"/></svg></button>
         <input type="file" id="file" accept="image/*" multiple hidden>
+        <button class="round" id="btn-doc" aria-label="Add a document" hidden><svg viewBox="0 0 24 24"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 12.5h6M9 16h6"/></svg></button>
+        <input type="file" id="doc-file" accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.xml,.log,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/*" multiple hidden>
         <textarea id="input" rows="1" placeholder="Ask Aeva" enterkeyhint="send" aria-label="Message"></textarea>
         <button class="round" id="btn-mic" aria-label="Ask by voice" hidden><svg viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="10.5" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></svg></button>
         <button class="round primary" id="btn-send" aria-label="Send" disabled><svg class="i-send" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5L12 6l5.5 5.5"/></svg><svg class="i-stop" viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="9" height="9" rx="2"/></svg></button>
@@ -128,6 +130,7 @@
   <script src="/static/marked.js"></script>
   <script src="/static/purify.js"></script>
   <script src="/static/mathsymbols.js"></script>
+  <script src="/static/docs.js"></script>
   <script src="/static/points.js"></script>
   <script src="/static/memtags.js"></script>
   <script src="/static/searchtags.js"></script>

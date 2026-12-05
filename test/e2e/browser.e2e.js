@@ -92,6 +92,27 @@ async function ask(win, text) {
   assert.ok(panelLeft === 0 && paneLeft > 400, `panel on the left (${panelLeft}), browser on the right (${paneLeft})`);
   ok(`pane opens on the right: window ${before.width} -> ${wide.width} px wide (x ${before.x} -> ${wide.x}, screen ${area.width} px)`);
   await win.screenshot({ path: path.join(root, 'open.png') });
+  // The start page is DuckDuckGo. (This test machine can't reach it, so the pane shows the
+  // "Can't open" page and the address field keeps duckduckgo.com.)
+  for (let i = 0; i < 20 && !/duckduckgo/.test((await win.evaluate(() => pai.browserState())).url); i++) await win.waitForTimeout(250);
+  assert.strictEqual((await win.evaluate(() => pai.browserState())).url, 'https://duckduckgo.com/');
+  ok('the browser starts on DuckDuckGo');
+  // A page that can't load: an explanation, not a blank page; Home goes back to DuckDuckGo.
+  await win.evaluate(() => pai.browserNav('go', 'http://127.0.0.1:59999/'));
+  let failText = '';
+  for (let i = 0; i < 30 && !/Can't open/.test(failText); i++) {
+    await win.waitForTimeout(250);
+    failText = await app.evaluate(({ webContents }) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith('data:'));
+      return wc ? wc.executeJavaScript('document.body.innerText') : '';
+    });
+  }
+  assert.match(failText, /Can't open 127\.0\.0\.1[\s\S]*didn't answer/);
+  assert.strictEqual((await win.evaluate(() => pai.browserState())).url, 'http://127.0.0.1:59999/');
+  await win.click('#bw-home');
+  for (let i = 0; i < 20 && (await win.evaluate(() => pai.browserState())).url !== 'https://duckduckgo.com/'; i++) await win.waitForTimeout(250);
+  assert.strictEqual((await win.evaluate(() => pai.browserState())).url, 'https://duckduckgo.com/');
+  ok('a page that can\'t load says why (address kept); Home goes back to DuckDuckGo');
 
   const r = await ask(win, `fill my profile at ${url}`);
   const steps = r.actions.map((a) => `${a.action}:${a.pending ? 'pending' : a.ok ? 'ok' : `failed (${a.message})`}`);

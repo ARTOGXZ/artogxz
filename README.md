@@ -237,6 +237,7 @@ On the phone you can chat, send photos (in Standard and Full mode), hear answers
 - **Change the model** (⋯ → Model): lists the models on the drive, as Settings → This device does on the computer, with "Runs well" or "Too big". Choosing one loads it on the computer (a minute or two); the header shows the loading. Any answer being written on the computer at that moment is stopped.
 - **Templates** (template button, or type **/**): the same templates as on the computer, for the next question. Templates that take a screenshot of the computer are left out.
 - **Think longer** (⋯): shown when the computer runs in Full mode.
+- **Documents** (document button next to the camera; Standard and Full mode): PDF, Word (.docx) and text files, up to 4 at a time. Their text is read on the phone, with the same code as on the computer (`docs.js`, pdf.js), and only the text is sent. Short ones go in the question; long ones are read in parts by the computer, as on the computer (at most 4 long ones per chat). The question shows the file names, not the whole text. Scanned PDFs (pictures of pages) and old .doc files can't be read. Tested in Chromium at iPhone size against the real phone server (`test/e2e/phone-docs.e2e.js`); not yet in Safari on an iPhone.
 
 #### From anywhere: Tailscale from the drive (recommended)
 
@@ -338,7 +339,7 @@ Aeva controls devices on your own network: "turn on the projector", "switch the 
 
 ### Browser (the compass button; computer only)
 
-A browser pane opens on the right of Aeva's panel (the window grows to the right, or moves left when there's no room; the panel stays 420 px wide). You sign in to sites there yourself; then ask Aeva to fill in a form, edit your profile or change something on the page. It has back, forward, reload, an address field (words search DuckDuckGo) and a lock or ⚠ for pages without https. Collapsing Aeva to the orb closes it. It isn't on the phone page and phone questions can't use it.
+A browser pane opens on the right of Aeva's panel (the window grows to the right, or moves left when there's no room; the panel stays 420 px wide). You sign in to sites there yourself; then ask Aeva to fill in a form, edit your profile or change something on the page. It starts on **DuckDuckGo**, and the **Home** button goes back to it. It has back, forward, reload, an address field (words search DuckDuckGo) and a lock or ⚠ for pages without https. A page that can't load shows why (no connection, the site didn't answer, a bad certificate) instead of a blank page, and the address stays in the field to try again. Collapsing Aeva to the orb closes it. It isn't on the phone page and phone questions can't use it.
 
 **What Aeva can do** (`<do action="browser_…"/>`, carried out one at a time like other computer actions, only with "Let Aeva do things on this computer" on; up to 16 steps per answer while the pane is open): open an address, read the page, click a numbered button or link, type into a numbered field, choose in a list, scroll, go back. Clicks and typing are real input events (`sendInputEvent`, and focus + `insertText` for typing), so they work with modern site editors. While she works, a blue "Aeva is working on this page" bar with **Stop** shows above the page, and the field or button she uses is outlined.
 

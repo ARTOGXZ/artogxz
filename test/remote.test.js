@@ -290,3 +290,22 @@ test('phone: a body that is not JSON is a bad request, not a server error', asyn
     assert.strictEqual((await res.json()).error, 'Bad request.');
   } finally { await srv.stop(); }
 });
+
+test('phone documents: their text is accepted (long ones to read in parts), within limits; pdf.js is served', () => {
+  const { STATIC: S } = require('../app/lib/remote');
+  for (const p of ['/static/docs.js', '/static/vendor/pdfjs/pdf.min.mjs', '/static/vendor/pdfjs/pdf.worker.min.mjs']) {
+    assert.ok(S[p], p);
+    assert.ok(fs.existsSync(path.join(STATIC, S[p][0])), p);
+  }
+  const html = fs.readFileSync(path.join(STATIC, 'remote.html'), 'utf8');
+  assert.match(html, /id="btn-doc"/);
+  assert.ok(html.indexOf('/static/docs.js') < html.indexOf('/static/remote.js'));
+  const doc = { type: 'document', name: 'Notes.txt', text: 'x'.repeat(50000) };
+  const out = cleanHistory([{ role: 'user', parts: [{ type: 'text', text: 'File "Notes.txt", long, read in parts:', file: 'Notes.txt' }, doc] }]);
+  assert.deepStrictEqual(out[0].parts[1], { type: 'document', name: 'Notes.txt', text: 'x'.repeat(50000) });
+  assert.deepStrictEqual(Object.keys(out[0].parts[0]), ['type', 'text']); // nothing else passes through
+  // Only in the user's own messages, and at most 4 in a chat.
+  assert.strictEqual(cleanHistory([{ role: 'assistant', parts: [doc] }, { role: 'user', parts: [{ type: 'text', text: 'hi' }] }])[0].parts[0].text, '');
+  const five = [0, 1, 2, 3, 4].map(() => ({ role: 'user', parts: [doc] }));
+  assert.throws(() => cleanHistory(five), /Too many long documents/);
+});

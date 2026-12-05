@@ -47,6 +47,7 @@ $('#btn-browser').onclick = () => pai.browserToggle();
 $('#bw-close').onclick = () => pai.browserToggle(false);
 $('#bw-back').onclick = () => pai.browserNav('back');
 $('#bw-forward').onclick = () => pai.browserNav('forward');
+$('#bw-home').onclick = () => pai.browserNav('home');
 $('#bw-reload').onclick = () => pai.browserNav(browserState.loading ? 'stop' : 'reload');
 $('#bw-form').onsubmit = (e) => {
   e.preventDefault();

@@ -38,6 +38,10 @@ const STATIC = {
   '/static/memtags.js': ['memtags.js', 'text/javascript; charset=utf-8'],
   '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
   '/static/mathsymbols.js': ['mathsymbols.js', 'text/javascript; charset=utf-8'],
+  // Documents on the phone: PDF and Word text is read on the phone, as on the computer.
+  '/static/docs.js': ['docs.js', 'text/javascript; charset=utf-8'],
+  '/static/vendor/pdfjs/pdf.min.mjs': ['vendor/pdfjs/pdf.min.mjs', 'text/javascript; charset=utf-8'],
+  '/static/vendor/pdfjs/pdf.worker.min.mjs': ['vendor/pdfjs/pdf.worker.min.mjs', 'text/javascript; charset=utf-8'],
   '/static/points.js': ['points.js', 'text/javascript; charset=utf-8'],
   '/static/listen.js': ['listen.js', 'text/javascript; charset=utf-8'],
   '/static/drafttags.js': ['drafttags.js', 'text/javascript; charset=utf-8'],
@@ -138,10 +142,12 @@ function readBody(req, limit = MAX_BODY) {
   });
 }
 
-// What a phone may send as a conversation: text and photos only, within limits.
+// What a phone may send as a conversation: text, photos and documents (their text, read on
+// the phone), within limits.
 function cleanHistory(history) {
   if (!Array.isArray(history) || !history.length || history.length > 200) throw Object.assign(new Error('Bad conversation.'), { status: 400 });
   let images = 0;
+  let documents = 0;
   const out = history.map((m) => {
     if (!m || !['user', 'assistant'].includes(m.role) || !Array.isArray(m.parts)) throw Object.assign(new Error('Bad message.'), { status: 400 });
     const parts = m.parts.slice(0, 12).map((p) => {
@@ -150,12 +156,18 @@ function cleanHistory(history) {
         images++;
         return { type: 'image', url: p.url };
       }
+      // A long document, read in parts by the computer (main.js condenseDocuments).
+      if (p && p.type === 'document' && m.role === 'user' && typeof p.text === 'string') {
+        documents++;
+        return { type: 'document', name: String(p.name || 'document').slice(0, 200), text: p.text.slice(0, 1000000) };
+      }
       return null;
     }).filter(Boolean);
     return { role: m.role, parts: parts.length ? parts : [{ type: 'text', text: '' }] };
   });
   if (out[out.length - 1].role !== 'user') throw Object.assign(new Error('The last message must be a question.'), { status: 400 });
   if (images > 8) throw Object.assign(new Error('Too many photos in this chat. Start a new chat.'), { status: 400 });
+  if (documents > 4) throw Object.assign(new Error('Too many long documents in this chat. Start a new chat.'), { status: 400 });
   return out;
 }
 

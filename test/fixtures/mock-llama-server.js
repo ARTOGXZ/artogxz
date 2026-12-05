@@ -40,8 +40,16 @@ function toneWav(seconds = 0.2, rate = 24000) {
   return b;
 }
 
+// Like llama-server with an API key (LLAMA_API_KEY): everything but /health needs it.
+const apiKey = process.env.LLAMA_API_KEY || '';
 http.createServer((req, res) => {
   const loaded = Date.now() - started > loadMs;
+  if (apiKey && req.url !== '/health' && req.headers.authorization !== `Bearer ${apiKey}`) {
+    console.error(`refused ${req.method} ${req.url}: no API key`);
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } }));
+    return;
+  }
   if (isVoice && req.url === '/props') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ voices: VOICES, modalities: {} }));

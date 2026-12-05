@@ -334,3 +334,32 @@ test('phone voice clips: a WAV clip in the user\'s own message is accepted; anyt
   const four = [0, 1, 2, 3].map(() => ({ role: 'user', parts: [{ type: 'audio', data: wav }] }));
   assert.throws(() => cleanHistory(four), /Too many voice recordings/);
 });
+
+test('Tailscale serving: the server moves to 127.0.0.1 on the same port, so the local network can\'t reach it; paired phones and the code stay', async () => {
+  const { srv, base } = await setup();
+  const nonLocal = Object.values(os.networkInterfaces()).flat().find((a) => a && !a.internal && (a.family === 'IPv4' || a.family === 4));
+  const reach = async (host) => {
+    try { return (await fetch(`http://${host}:${srv.port}/api/state`, { signal: AbortSignal.timeout(3000) })).status; } catch { return 'refused'; }
+  };
+  try {
+    assert.strictEqual(srv.host, '0.0.0.0');
+    const cookie = await paired(base, srv);
+    const code = srv.currentCode().value;
+    if (nonLocal) assert.strictEqual(await reach(nonLocal.address), 401, 'reachable on the network address while Wi-Fi access is on');
+    const port = srv.port;
+    assert.strictEqual(await srv.bindTo('127.0.0.1'), true);
+    assert.strictEqual(srv.port, port, 'same port: Tailscale keeps sending to it');
+    assert.strictEqual(srv.host, '127.0.0.1');
+    assert.strictEqual(srv.currentCode().value, code, 'the pairing code is kept');
+    assert.strictEqual(srv.server.address().address, '127.0.0.1');
+    if (nonLocal) assert.strictEqual(await reach(nonLocal.address), 'refused', 'not reachable from the network');
+    assert.strictEqual((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 200, 'Tailscale (on 127.0.0.1) still reaches it');
+    const info = srv.info();
+    assert.deepStrictEqual(info.urls, [], 'no Wi-Fi addresses are offered');
+    assert.strictEqual(info.local, 'tailscale-only');
+    assert.strictEqual(await srv.bindTo('127.0.0.1'), false, 'already there');
+    await srv.bindTo('0.0.0.0'); // Tailscale stopped: Wi-Fi again
+    assert.strictEqual(srv.server.address().address, '0.0.0.0');
+    await assert.rejects(srv.start(0, '192.168.1.5'), /not an address/);
+  } finally { await srv.stop(); }
+});

@@ -6,8 +6,9 @@
 //   open_app      Mac: open -a NAME. Windows: Start-Process, else a Start menu shortcut,
 //                 else a Store app with that name. Linux: gtk-launch.
 //   open_url      http and https only, in the default browser
-//   open_file     a file or folder inside the user's home folder; programs and scripts
-//                 are refused
+//   open_file     a file or folder in the user's own folders (Desktop, Documents, Downloads,
+//                 Pictures, Music, Movies/Videos, OneDrive, iCloud Drive), not hidden ones;
+//                 programs and scripts are refused
 //   find_file     files whose name contains the words, inside the home folder (Mac:
 //                 Spotlight; Windows and Linux: a search of the usual folders). The model
 //                 gets the paths and can then open one.
@@ -29,6 +30,12 @@
 //   lock_screen   Windows and Linux lock. A Mac turns the screen off, which locks it when
 //                 the Mac asks for the password straight away (the usual setting).
 //
+// Asking first: open_app, open_url, open_file and shortcut are never carried out straight
+// from the model's tag. preview() checks the request and says what would happen; main.js
+// shows that with Confirm and Cancel, and perform() runs only after Confirm. A web page,
+// search result, document or mail that slips an instruction to the model therefore can't
+// open a link (which could carry data out in its address), a file or a program by itself.
+//
 // Commands are run with execFile (no shell); values are passed as arguments or, for
 // PowerShell, in an environment variable, so a name can't become a command.
 
@@ -46,6 +53,7 @@ const BLOCKED = new Set(['app', 'exe', 'bat', 'cmd', 'com', 'command', 'sh', 'ba
   'ps1xml', 'psc1', 'psd1', 'vhd', 'vhdx', 'img', 'mobileconfig', 'prefpane', 'kext', 'plugin', 'saver', 'xpc', 'csh', 'ksh', 'fish', 'apk']);
 
 const APP_NAME = /^[\p{L}\p{N} .&'+()-]{1,60}$/u;
+const ASK_FIRST = ['open_app', 'open_url', 'open_file', 'shortcut'];
 const MAX_TIMER_MS = 24 * 3600 * 1000;
 const MAX_REMIND_MS = 7 * 24 * 3600 * 1000;
 
@@ -145,6 +153,33 @@ class Actions extends EventEmitter {
       { env: { ...process.env, AEVA_ARG: String(arg) }, timeout });
   }
 
+  // The folders files may be opened from (the allow list): the user's own document folders.
+  // Not the rest of the home folder, where settings, keys and app data live (~/.ssh,
+  // ~/Library, AppData...). -> [{ name, dir }] of the ones that exist, symbolic links resolved.
+  places() {
+    const names = ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Movies', 'Videos', 'Public'];
+    if (this.platform === 'win32') names.push('OneDrive');
+    const list = names.map((n) => ({ name: n, dir: path.join(this.home, n) }));
+    if (this.platform === 'darwin') list.push({ name: 'iCloud Drive', dir: path.join(this.home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs') });
+    return list.map((d) => {
+      try { return { ...d, dir: fs.realpathSync(d.dir) }; } catch { return null; }
+    }).filter(Boolean);
+  }
+
+  // The allowed place a (resolved) path is inside, or null.
+  allowedPlace(real) {
+    for (const d of this.places()) {
+      const rel = path.relative(d.dir, real);
+      if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) return d;
+    }
+    return null;
+  }
+
+  // A hidden file or folder (".something") on the way from the place to the file.
+  hiddenPart(real, place) {
+    return path.relative(place.dir, real).split(/[\\/]/).some((seg) => seg.startsWith('.') && seg !== '.' && seg !== '..');
+  }
+
   // Inside the home folder, after resolving . and .. (and symbolic links where they exist).
   insideHome(p) {
     let real = path.resolve(p);
@@ -153,6 +188,36 @@ class Actions extends EventEmitter {
     try { home = fs.realpathSync(home); } catch { /* keep */ }
     const rel = path.relative(home, real);
     return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? real : null;
+  }
+
+  // For the actions in ASK_FIRST: what the user is asked to confirm, after the same checks
+  // perform() makes (so nothing that would be refused is offered). -> { ok, text } or { ok: false, message }
+  async preview(a) {
+    const no = (message) => ({ ok: false, message });
+    try {
+      if (a.action === 'open_app') {
+        const n = String(a.name || '').trim();
+        return APP_NAME.test(n) ? { ok: true, text: `Open the app “${n}”` } : no('not a valid app name');
+      }
+      if (a.action === 'open_url') {
+        const u = this.webUrl(a.url);
+        if (typeof u === 'string') return no(u);
+        // The whole address, so anything carried in it is visible before it is sent.
+        return { ok: true, text: `Open ${u.toString().slice(0, 500)} in your web browser` };
+      }
+      if (a.action === 'open_file') {
+        const f = this.checkFile(a.path);
+        if (typeof f === 'string') return no(f);
+        return { ok: true, text: `Open “${path.basename(f.real)}” (in ${f.where})` };
+      }
+      if (a.action === 'shortcut') {
+        const m = await this.findShortcut(a.name);
+        return typeof m === 'string' ? no(m) : { ok: true, text: `Run your shortcut “${m.name}”` };
+      }
+    } catch (err) {
+      return no(err.message);
+    }
+    return no('this action is not confirmed this way');
   }
 
   // Carries out one action. Returns { action, label, ok, message }.
@@ -196,11 +261,15 @@ class Actions extends EventEmitter {
     } catch (err) {
       error = err.message;
     }
-    files = files.map((f) => this.insideHome(f)).filter(Boolean).slice(0, 10);
+    // Only files that may be opened: inside the allowed folders, not hidden.
+    files = files.map((f) => this.insideHome(f)).filter((f) => {
+      const where = f && this.allowedPlace(f);
+      return where && !this.hiddenPart(f, where);
+    }).slice(0, 10);
     const lines = [`[File search added by the app, for names containing "${query}"]`];
     if (error) lines.push(`The search did not work (${error}). Tell the user.`);
-    else if (!files.length) lines.push('No files found in the home folder. Tell the user, and suggest other words if it makes sense.');
-    else lines.push(...files.map((f, i) => `${i + 1}. ${f}`), 'To open one, write <do action="open_file" path="the full path"/>. Mention which file you opened.');
+    else if (!files.length) lines.push(`No files found in ${this.places().map((d) => d.name).join(', ')}. Tell the user, and suggest other words if it makes sense.`);
+    else lines.push(...files.map((f, i) => `${i + 1}. ${f}`), 'To open one, write <do action="open_file" path="the full path"/>. The user is asked to confirm before it opens.');
     return { ok: !error, files, note: lines.join('\n') };
   }
 
@@ -227,25 +296,43 @@ class Actions extends EventEmitter {
     return r.code === 0 ? [true, `opened ${n}`] : [false, `couldn't find an app called ${n}`];
   }
 
-  async openUrl(url) {
+  // A URL object for an http(s) address, or the reason it can't be opened.
+  webUrl(url) {
     let u;
-    try { u = new URL(String(url || '')); } catch { return [false, 'not a valid web address']; }
-    if (!['http:', 'https:'].includes(u.protocol)) return [false, 'only web pages (http and https) can be opened'];
+    try { u = new URL(String(url || '')); } catch { return 'not a valid web address'; }
+    if (!['http:', 'https:'].includes(u.protocol)) return 'only web pages (http and https) can be opened';
+    if (u.username || u.password) return 'addresses with a user name or password in them are not opened';
+    return u;
+  }
+
+  async openUrl(url) {
+    const u = this.webUrl(url);
+    if (typeof u === 'string') return [false, u];
     await this.openExternal(u.toString());
     return [true, `opened ${u.host}`];
   }
 
-  async openFile(p) {
+  // The file the model asked for, if it may be opened: { real, where }, or the reason not.
+  checkFile(p) {
     const raw = String(p || '').replace(/^~(?=$|[\\/])/, this.home);
-    if (!raw || !path.isAbsolute(raw)) return [false, 'needs the full path of a file'];
+    if (!raw || !path.isAbsolute(raw)) return 'needs the full path of a file';
     const real = this.insideHome(raw);
-    if (!real) return [false, 'only files in your home folder can be opened'];
-    if (!fs.existsSync(real)) return [false, 'that file does not exist'];
+    if (!real) return 'only files in your home folder can be opened';
+    if (!fs.existsSync(real)) return 'that file does not exist';
+    const where = this.allowedPlace(real);
+    if (!where) return `only files in ${this.places().map((d) => d.name).join(', ')} can be opened`;
+    if (this.hiddenPart(real, where)) return 'hidden files and folders are not opened';
     const ext = path.extname(real).slice(1).toLowerCase();
-    if (BLOCKED.has(ext)) return [false, 'programs and scripts are not opened, for safety'];
-    if (/\.app$/i.test(real) || fs.existsSync(path.join(real, 'Contents', 'Info.plist'))) return [false, 'programs are not opened, for safety'];
-    const err = await this.openPath(real);
-    return err ? [false, err] : [true, `opened ${path.basename(real)}`];
+    if (BLOCKED.has(ext)) return 'programs and scripts are not opened, for safety';
+    if (/\.app$/i.test(real) || fs.existsSync(path.join(real, 'Contents', 'Info.plist'))) return 'programs are not opened, for safety';
+    return { real, where: where.name };
+  }
+
+  async openFile(p) {
+    const f = this.checkFile(p);
+    if (typeof f === 'string') return [false, f];
+    const err = await this.openPath(f.real);
+    return err ? [false, err] : [true, `opened ${path.basename(f.real)}`];
   }
 
   async media(command) {
@@ -307,16 +394,23 @@ class Actions extends EventEmitter {
     return this.shortcuts;
   }
 
-  async runShortcut(name) {
-    if (this.platform !== 'darwin') return [false, 'Shortcuts are only on a Mac'];
+  // The user's shortcut with this name ({ name }), or the reason there is none.
+  async findShortcut(name) {
+    if (this.platform !== 'darwin') return 'Shortcuts are only on a Mac';
     const want = String(name || '').trim().toLowerCase();
-    if (!want) return [false, 'no shortcut name'];
+    if (!want) return 'no shortcut name';
     let match = this.shortcuts.find((s) => s.toLowerCase() === want);
     if (!match) {
       await this.loadShortcuts(); // made since Aeva started?
       match = this.shortcuts.find((s) => s.toLowerCase() === want);
     }
-    if (!match) return [false, `there is no shortcut called ${String(name).trim()} in the Shortcuts app`];
+    return match ? { name: match } : `there is no shortcut called ${String(name).trim()} in the Shortcuts app`;
+  }
+
+  async runShortcut(name) {
+    const m = await this.findShortcut(name);
+    if (typeof m === 'string') return [false, m];
+    const match = m.name;
     const r = await this.run('shortcuts', ['run', match], { timeout: 120000 });
     return r.code === 0 ? [true, `ran ${match}`] : [false, (r.stderr || 'the shortcut stopped with an error').trim().split('\n').pop()];
   }
@@ -517,4 +611,4 @@ function fromJson(text) {
   return DoTags.malformed(`<do ${attrs}/>`).length ? null : a;
 }
 
-module.exports = { ACTION_SCHEMA, repairPrompt, fromJson, Actions, parseWhen, BLOCKED, APP_NAME, macMediaScript, WIN_OPEN_APP, WIN_KEYS_SCRIPT, WIN_FIND, encodePs };
+module.exports = { ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson, Actions, parseWhen, BLOCKED, APP_NAME, macMediaScript, WIN_OPEN_APP, WIN_KEYS_SCRIPT, WIN_FIND, encodePs };

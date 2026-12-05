@@ -8,7 +8,7 @@ const {
   app, BrowserWindow, ipcMain, globalShortcut, screen, desktopCapturer,
   Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage, clipboard, WebContentsView,
 } = require('electron');
-const { AevaBrowser, ACTIONS: BROWSER_ACTIONS } = require('./lib/browser');
+const { AevaBrowser, ACTIONS: BROWSER_ACTIONS, normalizeUrl: normalizeBrowserUrl } = require('./lib/browser');
 const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
 const { Devices } = require('./lib/devices');
@@ -26,7 +26,7 @@ const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
-const { Actions, ACTION_SCHEMA, repairPrompt, fromJson } = require('./lib/actions');
+const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson } = require('./lib/actions');
 const { WebSearch } = require('./lib/websearch');
 const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
@@ -558,8 +558,41 @@ async function prepareCalendar(a) {
   return { action: a.action, label, ok: false, pending: true, confirmId, confirmText: text, message: 'waiting for you to confirm' };
 }
 
+// Opening an app, a web page or a file, running a shortcut, and (after the answer has read a
+// page or the calendar) opening another site in the browser pane: prepared here, carried out
+// only after the user presses Confirm (30 minutes, like calendar changes).
+const pendingActions = new Map();
+function askFirst(a, label, text) {
+  const confirmId = require('crypto').randomBytes(9).toString('hex');
+  dropExpired(pendingActions, CALENDAR_WAIT_MS);
+  pendingActions.set(confirmId, { a, at: Date.now() });
+  return { action: a.action, label, ok: false, pending: true, confirmId, confirmText: text, message: 'waiting for you to confirm' };
+}
+// Whether a browser_open goes to another site than the page shown (or to any site when none is).
+function browserLeavesSite(url) {
+  const to = normalizeBrowserUrl(url);
+  let shown = '';
+  try { shown = browser.isOpen && browser.view ? new URL(browser.view.webContents.getURL()).hostname : ''; } catch { /* no page */ }
+  try { return !to || !shown || new URL(to).hostname !== shown; } catch { return true; }
+}
+async function prepareAction(a) {
+  const label = DoTags.describe(a);
+  const p = await actions.preview(a);
+  if (!p.ok) return { action: a.action, label, ok: false, message: p.message };
+  return askFirst(a, label, p.text);
+}
+
 ipcMain.handle('calendar:confirm', async (_e, confirmId, yes) => {
   if (browser.pending.has(String(confirmId))) return browser.confirm(confirmId, yes); // a click in the browser pane
+  if (pendingActions.has(String(confirmId))) {
+    const p = pendingActions.get(String(confirmId));
+    pendingActions.delete(String(confirmId));
+    if (Date.now() - p.at > CALENDAR_WAIT_MS) return { ok: false, message: 'This request has expired. Ask again.' };
+    if (!yes) return { ok: false, cancelled: true, message: 'Cancelled' };
+    const r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a)) : await actions.perform(p.a);
+    console.log(`[actions] confirmed ${p.a.action}: ${r.ok ? 'done' : 'failed'}`);
+    return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.message}` : `Didn't work: ${r.message}` };
+  }
   const p = pendingCalendar.get(String(confirmId));
   pendingCalendar.delete(String(confirmId));
   if (!p || Date.now() - p.at > CALENDAR_WAIT_MS) return { ok: false, message: 'This request has expired. Ask again.' };
@@ -707,6 +740,13 @@ function updateRemoteTailnet() {
   if (d.ready) remote.tailnet = { name: d.secure ? d.name : d.ip, url: d.url };
   else if (tailscaleStatus.serving) remote.tailnet = { name: tailscaleStatus.name, url: tailscaleStatus.url };
   else remote.tailnet = null;
+  // Served through Tailscale: listen on 127.0.0.1 only, so the Wi-Fi can't reach the server.
+  const host = remote.tailnet ? '127.0.0.1' : '0.0.0.0';
+  if (remote.running && remote.host !== host) {
+    remote.bindTo(host)
+      .then((moved) => { if (moved) publish({ remote: remote.info() }); })
+      .catch((err) => console.error(`[remote] could not listen on ${host}: ${err.message}`));
+  }
 }
 tailnet.on('status', (st) => {
   updateRemoteTailnet();
@@ -1545,11 +1585,19 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           return { label: DoTags.describe(a), ok: r.ok !== false, message: r.ok === false ? 'the search did not work' : `${n} found`, note: r.note };
         }
         if (BROWSER_ACTIONS.includes(a.action)) {
+          // After the answer has read a page or the calendar, going to another site could carry
+          // what it read out in the address: the user confirms that (same site: no question).
+          if (a.action === 'browser_open' && privateData && browserLeavesSite(a.url)) {
+            const to = normalizeBrowserUrl(a.url);
+            if (!to) return { action: a.action, label: DoTags.describe(a), ok: false, message: 'only web addresses (http or https) can be opened' };
+            return askFirst(a, DoTags.describe(a), `Open ${to.slice(0, 500)} in the browser`);
+          }
           // Page content is in the answer from here on: no web searches (they could carry it out).
           privateData = true;
           return browser.perform(a, DoTags.describe(a));
         }
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
+        if (ASK_FIRST.includes(a.action)) return prepareAction(a); // opening apps, pages, files; shortcuts
         if (a.action === 'device') {
           return devices.command(a, { onNeedsApproval: (dev) => notify(`Allow Aeva on ${dev.name}: it is asking on its screen.`) });
         }

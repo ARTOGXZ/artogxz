@@ -326,7 +326,11 @@ function calendarCards(wrap, msg) {
   const results = (msg.actions || []).filter((r) => r.pending && r.confirmId);
   for (const r of results) {
     const card = el('div', 'confirm-card');
-    card.append(el('div', 'confirm-title', String(r.action || '').startsWith('browser_') ? '🧭 Confirm this step in the browser' : '📅 Confirm this calendar change'), el('div', 'confirm-text', r.confirmText));
+    const act = String(r.action || '');
+    const title = act.startsWith('browser_') ? '🧭 Confirm this step in the browser'
+      : act.startsWith('calendar_') ? '📅 Confirm this calendar change'
+        : act === 'shortcut' ? '⚡ Confirm running this shortcut' : '🖥️ Confirm this on your computer';
+    card.append(el('div', 'confirm-title', title), el('div', 'confirm-text', r.confirmText));
     const row = el('div', 'confirm-actions');
     const yes = el('button', 'btn', 'Confirm');
     const no = el('button', 'btn ghost', 'Cancel');

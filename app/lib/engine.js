@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const net = require('net');
+const crypto = require('crypto');
 const path = require('path');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
@@ -41,9 +42,13 @@ const COOL = { batch: 256, ubatch: 128 };
 // (speculative decoding). llama.cpp b12822 needs --spec-type draft-simple for a plain model;
 // if the two vocabularies don't match it carries on without it.
 function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null }) {
+  // --cors-origins localhost: llama-server answers any web page by default (CORS "*"), so a
+  //   site open in any browser on this computer could use the model or read the prompt it is
+  //   working on (GET /slots). With "localhost" it refuses requests from other origins. The
+  //   API key (LLAMA_API_KEY, set in start()) also keeps out other programs on this computer.
   const args = ['-m', modelPath, '--host', '127.0.0.1', '--port', String(port),
     '-c', String(contextTokens), '-np', '1', '--no-webui', '--alias', 'local',
-    '--cache-ram', '0', '--ctx-checkpoints', '4'];
+    '--cache-ram', '0', '--ctx-checkpoints', '4', '--cors-origins', 'localhost'];
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
@@ -64,6 +69,12 @@ class Engine extends EventEmitter {
     this.port = null;
     this.logTail = [];
     this.inputs = ['text'];
+    this.apiKey = '';
+  }
+
+  // Every request but /health needs the key this engine was started with.
+  headers(extra = {}) {
+    return { ...extra, ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}) };
   }
 
   get running() {
@@ -75,16 +86,20 @@ class Engine extends EventEmitter {
     await this.stop();
     const port = await freePort();
     const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath });
+    // A new random key each start. It goes in the environment (llama.cpp reads LLAMA_API_KEY),
+    // not on the command line, so it isn't in engine.log or the process list.
+    const apiKey = crypto.randomBytes(24).toString('base64url');
 
     fs.mkdirSync(this.logDir, { recursive: true });
     const log = fs.createWriteStream(path.join(this.logDir, this.logName));
     log.write(`$ ${engineBinary(engineDir)} ${args.join(' ')}\n`);
     this.logTail = [];
     const proc = spawn(engineBinary(engineDir), args, {
-      cwd: engineDir, env: engineEnv(engineDir), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      cwd: engineDir, env: { ...engineEnv(engineDir), LLAMA_API_KEY: apiKey }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
     });
     this.proc = proc;
     this.port = port;
+    this.apiKey = apiKey;
     const onData = (buf) => {
       log.write(buf);
       for (const line of String(buf).split(/\r?\n/)) if (line.trim()) this.logTail.push(line);
@@ -125,7 +140,7 @@ class Engine extends EventEmitter {
   // Whether the helper model is really in use (llama-server's /slots says so per slot).
   async readSpeculative() {
     try {
-      const res = await fetch(`http://127.0.0.1:${this.port}/slots`);
+      const res = await fetch(`http://127.0.0.1:${this.port}/slots`, { headers: this.headers() });
       const slots = await res.json();
       return Array.isArray(slots) && slots.length > 0 && slots.every((s) => s.speculative === true);
     } catch {
@@ -135,13 +150,13 @@ class Engine extends EventEmitter {
 
   async readInputs() {
     try {
-      const res = await fetch(`http://127.0.0.1:${this.port}/v1/models`);
+      const res = await fetch(`http://127.0.0.1:${this.port}/v1/models`, { headers: this.headers() });
       const body = await res.json();
       const arch = body.data && body.data[0] && body.data[0].architecture;
       if (arch && Array.isArray(arch.input_modalities)) return arch.input_modalities;
     } catch { /* older engine */ }
     try {
-      const res = await fetch(`http://127.0.0.1:${this.port}/props`);
+      const res = await fetch(`http://127.0.0.1:${this.port}/props`, { headers: this.headers() });
       const m = (await res.json()).modalities || {};
       return ['text', ...(m.vision ? ['image'] : []), ...(m.audio ? ['audio'] : [])];
     } catch {
@@ -152,7 +167,7 @@ class Engine extends EventEmitter {
   // For a text-to-speech model: the voices it offers (GET /props).
   async voices() {
     try {
-      const props = await (await fetch(`http://127.0.0.1:${this.port}/props`)).json();
+      const props = await (await fetch(`http://127.0.0.1:${this.port}/props`, { headers: this.headers() })).json();
       return Array.isArray(props.voices) ? props.voices : [];
     } catch {
       return [];
@@ -163,7 +178,7 @@ class Engine extends EventEmitter {
   async tts({ text, voice, speed = 1, signal }) {
     const res = await fetch(`http://127.0.0.1:${this.port}/tts`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ input: text, voice, speed, response_format: 'wav' }),
       signal,
     });
@@ -191,7 +206,7 @@ class Engine extends EventEmitter {
   async embed(texts, signal) {
     const res = await fetch(`http://127.0.0.1:${this.port}/v1/embeddings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ model: 'local', input: texts }),
       signal,
     });
@@ -205,7 +220,7 @@ class Engine extends EventEmitter {
   async *chat({ messages, maxTokens, thinking, signal, responseFormat = null, temperature = null }) {
     const res = await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.headers({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         model: 'local',
         messages,

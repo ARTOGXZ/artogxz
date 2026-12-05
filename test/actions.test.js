@@ -99,23 +99,76 @@ test('refused: odd app names, non-web addresses, files outside home, programs', 
   for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'ssh://x', 'not a url']) {
     assert.strictEqual((await a.perform({ action: 'open_url', url })).ok, false, url);
   }
-  fs.writeFileSync(path.join(home, 'notes.txt'), 'x');
-  fs.writeFileSync(path.join(home, 'run.command'), 'x');
-  fs.mkdirSync(path.join(home, 'Thing.app', 'Contents'), { recursive: true });
-  fs.writeFileSync(path.join(home, 'Thing.app', 'Contents', 'Info.plist'), 'x');
+  const docs = path.join(home, 'Documents');
+  fs.mkdirSync(docs);
+  fs.writeFileSync(path.join(docs, 'notes.txt'), 'x');
+  fs.writeFileSync(path.join(docs, 'run.command'), 'x');
+  fs.mkdirSync(path.join(docs, 'Thing.app', 'Contents'), { recursive: true });
+  fs.writeFileSync(path.join(docs, 'Thing.app', 'Contents', 'Info.plist'), 'x');
   assert.strictEqual((await a.perform({ action: 'open_file', path: '/etc/hosts' })).ok, false);
   assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(home, '..', '..', 'etc', 'hosts') })).ok, false);
-  assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(home, 'run.command') })).ok, false);
-  assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(home, 'Thing.app') })).ok, false);
-  assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(home, 'missing.txt') })).ok, false);
+  assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(docs, 'run.command') })).ok, false);
+  assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(docs, 'Thing.app') })).ok, false);
+  assert.strictEqual((await a.perform({ action: 'open_file', path: path.join(docs, 'missing.txt') })).ok, false);
   assert.strictEqual((await a.perform({ action: 'open_file', path: 'notes.txt' })).ok, false); // relative
   assert.deepStrictEqual(opened, []);
-  const ok = await a.perform({ action: 'open_file', path: path.join(home, 'notes.txt') });
+  const ok = await a.perform({ action: 'open_file', path: path.join(docs, 'notes.txt') });
   assert.strictEqual(ok.ok, true);
   assert.strictEqual(opened.length, 1);
   assert.strictEqual((await a.perform({ action: 'open_url', url: 'https://example.com/a?b=1' })).ok, true);
   assert.strictEqual(opened[1], 'https://example.com/a?b=1');
+  assert.strictEqual((await a.perform({ action: 'open_url', url: 'https://user:pw@example.com/' })).ok, false, 'no credentials in addresses');
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('allow list: only files in the user\'s own folders open; not the rest of the home folder, hidden files or links out', async () => {
+  const { a, home, opened } = setup('darwin');
+  const docs = path.join(home, 'Documents');
+  fs.mkdirSync(path.join(docs, '.secret'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.ssh'));
+  fs.mkdirSync(path.join(home, 'Library', 'Preferences'), { recursive: true });
+  fs.mkdirSync(path.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.ssh', 'id_ed25519'), 'key');
+  fs.writeFileSync(path.join(home, 'Library', 'Preferences', 'x.plist'), 'x');
+  fs.writeFileSync(path.join(home, 'loose.txt'), 'x');
+  fs.writeFileSync(path.join(docs, '.secret', 'a.txt'), 'x');
+  fs.writeFileSync(path.join(docs, '.env'), 'x');
+  fs.writeFileSync(path.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs', 'plan.pdf'), 'x');
+  fs.symlinkSync(path.join(home, '.ssh'), path.join(docs, 'keys')); // a link from Documents to ~/.ssh
+  const refused = async (p, why) => {
+    const r = await a.perform({ action: 'open_file', path: p });
+    assert.strictEqual(r.ok, false, p);
+    if (why) assert.match(r.message, why);
+  };
+  await refused(path.join(home, '.ssh', 'id_ed25519'), /only files in Documents/);
+  await refused(path.join(home, 'Library', 'Preferences', 'x.plist'));
+  await refused(path.join(home, 'loose.txt'));
+  await refused(path.join(docs, '.secret', 'a.txt'), /hidden/);
+  await refused(path.join(docs, '.env'), /hidden/);
+  await refused(path.join(docs, 'keys', 'id_ed25519'));
+  await refused('~/.ssh/id_ed25519');
+  assert.deepStrictEqual(opened, []);
+  const icloud = await a.perform({ action: 'open_file', path: path.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs', 'plan.pdf') });
+  assert.strictEqual(icloud.ok, true, 'iCloud Drive is one of the places');
+  // preview() makes the same checks, and names the file and folder for the Confirm card.
+  assert.deepStrictEqual(await a.preview({ action: 'open_file', path: path.join(home, '.ssh', 'id_ed25519') }), { ok: false, message: 'only files in Documents, iCloud Drive can be opened' });
+  const p = await a.preview({ action: 'open_file', path: path.join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs', 'plan.pdf') });
+  assert.deepStrictEqual(p, { ok: true, text: 'Open “plan.pdf” (in iCloud Drive)' });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('preview: what the user confirms for apps, web pages and shortcuts; nothing runs', async () => {
+  const { a, calls, opened } = setup('darwin', { shortcuts: { code: 0, stdout: 'Focus On\nSend Report\n', stderr: '' } });
+  assert.deepStrictEqual(await a.preview({ action: 'open_app', name: 'Safari' }), { ok: true, text: 'Open the app “Safari”' });
+  assert.strictEqual((await a.preview({ action: 'open_app', name: 'x; rm -rf ~' })).ok, false);
+  const u = await a.preview({ action: 'open_url', url: 'https://evil.example/?q=my%20calendar' });
+  assert.deepStrictEqual(u, { ok: true, text: 'Open https://evil.example/?q=my%20calendar in your web browser' }, 'the whole address is shown');
+  assert.strictEqual((await a.preview({ action: 'open_url', url: 'file:///etc/passwd' })).ok, false);
+  assert.deepStrictEqual(await a.preview({ action: 'shortcut', name: 'send report' }), { ok: true, text: 'Run your shortcut “Send Report”' });
+  assert.strictEqual((await a.preview({ action: 'shortcut', name: 'Erase Disk' })).ok, false);
+  assert.strictEqual((await a.preview({ action: 'timer', minutes: 5 })).ok, false, 'only the ask-first actions');
+  assert.ok(calls.every((c) => c.cmd === 'shortcuts' && c.args[0] === 'list'), 'only the list of shortcuts was read');
+  assert.deepStrictEqual(opened, []);
 });
 
 test('find_file: Spotlight on a Mac, only files in the home folder go back to the model', async () => {

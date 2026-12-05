@@ -1214,6 +1214,7 @@ pai.onChat((ev) => {
     else if (c.speak) speaker.stop();
     // Say it when an action didn't work, since the answer may have said "Opening…".
     if (c.speak && !ev.stopped && notDone.length) speaker.enqueue(`That didn't work: ${notDone[0].message}.`);
+    else if (c.speak && !ev.stopped && msg.actions.some((x) => x.pending)) speaker.enqueue('Press Confirm on the screen to go ahead.');
     // "Take a note": once Aeva has said "Go ahead", write down what is said next.
     const dictate = !ev.stopped && msg.actions.some((x) => x.action === 'dictate' && x.ok);
     if (dictate) afterSpeech(startDictation);
@@ -1881,7 +1882,7 @@ async function renderRemoteSetting() {
     body.replaceChildren(...parts);
     return;
   }
-  if (!info.urls.length) {
+  if (!info.urls.length && !info.anywhere) {
     parts.push(el('p', 'footnote remote-error', 'This computer isn\'t connected to a network. Connect it to the same Wi-Fi as your phone.'));
   } else {
     parts.push(el('p', 'group-title', 'Pair a phone or iPad'));
@@ -1904,7 +1905,8 @@ async function renderRemoteSetting() {
     g.append(again);
     parts.push(g);
     const mins = Math.max(1, Math.round((info.codeExpires - Date.now()) / 60000));
-    const other = info.urls.slice(1).join(', ');
+    const other = info.urls.slice(info.anywhere ? 0 : 1).join(', ');
+    if (info.local === 'tailscale-only') parts.push(el('p', 'footnote', 'While Tailscale serves Aeva, the Wi-Fi addresses are off: the phone server only listens on this computer, and Tailscale passes your devices\' requests to it.'));
     parts.push(el('p', 'footnote', `No camera? Open the address in Safari or Chrome on the phone and type the code. Each code pairs one device and expires in ${mins} minute${mins === 1 ? '' : 's'}.${other ? ` Other addresses of this computer: ${other.replace(/http:\/\//g, '')}.` : ''} If the computer asks whether Aeva may accept incoming connections, choose Allow${/Win/i.test(navigator.platform) ? ' (Windows calls it "Electron"; allow it on private networks)' : ''}.`));
   }
   const drive = await tailnetDriveSection();

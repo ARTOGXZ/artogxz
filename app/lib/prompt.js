@@ -72,6 +72,7 @@ function actionRules(platform, shortcuts = [], devices = []) {
     '<do action="media" command="play"/>  music: play, pause, toggle, next or previous',
     '<do action="volume" level="40"/>  sound volume 0-100; or change="up" / change="down"; or mute="true" / mute="false"',
     ...extra,
+    'Opening an app, a web page or a file, and running a shortcut, wait for the user to press Confirm in the chat: say "Here it is to confirm", not that it is open.',
     'Use an action only when the user asks you to do that thing. Say briefly what you are doing, for example "Opening Safari." Never claim something worked before the app reports it done. If a step failed, say so; don\'t pretend it worked or try something the user didn\'t ask for. You cannot run any other commands, delete or change files, send messages or buy anything; say so if asked. Brightness, Bluetooth and Do Not Disturb can only be changed through one of the user\'s Shortcuts, if they have one for it.',
   ].join('\n');
 }

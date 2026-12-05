@@ -11,6 +11,9 @@
 // such as a home Wi-Fi. From anywhere else, Tailscale Serve (lib/tailscale.js) passes
 // HTTPS requests for this computer's tailnet name (https://<name>.ts.net) on to this
 // server; that works only for the user's own devices on their tailnet.
+// While Tailscale (from the drive, or installed on the computer) serves the page, the server
+// listens on 127.0.0.1 only: Tailscale passes requests on to that address, and nothing on the
+// local network (Wi-Fi) can reach the server. Otherwise it listens on every interface.
 // Requests whose Host is not an IP address, localhost, a .local name or this computer's
 // own tailnet name are refused (protects against DNS rebinding), and POSTs from another
 // origin are refused.
@@ -190,6 +193,7 @@ class RemoteServer {
     this.now = now;
     this.server = null;
     this.port = null;
+    this.host = null; // the address it listens on: '0.0.0.0' (Wi-Fi) or '127.0.0.1' (Tailscale only)
     this.error = '';
     this.code = null;
     this.devices = readJson(this.file, []).filter((d) => d && d.hash);
@@ -212,7 +216,8 @@ class RemoteServer {
   }
 
   info({ withCode = false } = {}) {
-    const addrs = this.running ? lanAddresses() : [];
+    // Listening on 127.0.0.1 only: no Wi-Fi addresses work.
+    const addrs = this.running && this.host !== '127.0.0.1' ? lanAddresses() : [];
     // Tailscale addresses (100.x) are reached through the HTTPS address instead.
     const urls = addrs.filter((a) => !/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a.address)).map((a) => `http://${a.address}:${this.port}`);
     const anywhere = this.running && this.tailnet ? this.tailnet.url : '';
@@ -222,7 +227,8 @@ class RemoteServer {
       error: this.error,
       urls,
       anywhere, // https://<name>.ts.net when Tailscale Serve is on
-      localName: this.running ? `http://${os.hostname().replace(/\.local$/i, '')}.local:${this.port}` : '',
+      local: this.host === '127.0.0.1' ? 'tailscale-only' : 'wifi',
+      localName: this.running && this.host !== '127.0.0.1' ? `http://${os.hostname().replace(/\.local$/i, '')}.local:${this.port}` : '',
       devices: this.devices.map(({ id, name, added, lastSeen }) => ({ id, name, added, lastSeen })),
     };
     if (withCode && this.running) {
@@ -253,7 +259,9 @@ class RemoteServer {
     return this.devices.find((d) => d.hash === hash) || null;
   }
 
-  async start(port) {
+  // host: '0.0.0.0' (reachable on the local network) or '127.0.0.1' (only through Tailscale).
+  async start(port, host = '0.0.0.0', { keepCode = false } = {}) {
+    if (!['0.0.0.0', '127.0.0.1'].includes(host)) throw new Error(`not an address to listen on: ${host}`);
     await this.stop();
     this.error = '';
     const server = http.createServer((req, res) => {
@@ -268,16 +276,29 @@ class RemoteServer {
     server.headersTimeout = 30000;
     await new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, '0.0.0.0', () => { server.off('error', reject); resolve(); });
+      server.listen(port, host, () => { server.off('error', reject); resolve(); });
     }).catch((err) => {
       this.error = err.code === 'EADDRINUSE' ? `Port ${port} is used by another program.` : err.message;
       throw err;
     });
     this.server = server;
     this.port = server.address().port;
-    this.newCode();
-    this.log(`[remote] listening on port ${this.port}`);
+    this.host = host;
+    if (!keepCode || !this.code) this.newCode();
+    this.log(`[remote] listening on ${host === '127.0.0.1' ? '127.0.0.1 (Tailscale only)' : 'the local network'}, port ${this.port}`);
     return this.port;
+  }
+
+  // Listens on another address, on the same port (Tailscale keeps sending to it). Paired
+  // devices and the current pairing code stay; an answer being sent at that moment is cut off.
+  bindTo(host) {
+    // One at a time: Tailscale's status can change twice in quick succession.
+    this.binding = (this.binding || Promise.resolve()).catch(() => {}).then(async () => {
+      if (!this.running || this.host === host) return false;
+      await this.start(this.port, host, { keepCode: true });
+      return true;
+    });
+    return this.binding;
   }
 
   async stop() {

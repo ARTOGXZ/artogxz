@@ -67,6 +67,38 @@ test('starts, waits for the model to load, streams a reply, and stops', { skip }
   assert.strictEqual(engine.running, false);
 });
 
+test('the engine needs a random API key: other programs are refused, and the key is not on the command line or in the log', { skip }, async () => {
+  const dir = mockEngineDir();
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'pai-logs-'));
+  const engine = new Engine(logs);
+  await engine.start({ engineDir: dir, modelPath: '/drive/models/m.gguf', mmprojPath: '/drive/models/mm.gguf', contextTokens: 8192 });
+  try {
+    assert.ok(engine.apiKey.length >= 30, 'a long random key');
+    const base = `http://127.0.0.1:${engine.port}`;
+    // Another program (or a web page) without the key:
+    for (const [method, url] of [['GET', '/slots'], ['GET', '/v1/models'], ['GET', '/props'], ['POST', '/v1/chat/completions']]) {
+      const r = await fetch(`${base}${url}`, { method, headers: { 'Content-Type': 'application/json' }, ...(method === 'POST' ? { body: '{"messages":[{"role":"user","content":"hi"}]}' } : {}) });
+      assert.strictEqual(r.status, 401, `${method} ${url} without the key`);
+    }
+    assert.strictEqual((await fetch(`${base}/v1/models`, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+    assert.strictEqual((await fetch(`${base}/health`)).status, 200, '/health stays open, as in llama-server');
+    // The app's own requests carry it.
+    let text = '';
+    for await (const d of engine.chat({ messages: [{ role: 'user', content: 'hello' }], maxTokens: 20 })) text += d.content;
+    assert.match(text, /You said/);
+    const log = fs.readFileSync(path.join(logs, 'engine.log'), 'utf8');
+    assert.ok(!log.includes(engine.apiKey), 'not in engine.log');
+    assert.match(log, /--cors-origins localhost/, 'other web origins are refused too');
+    assert.ok(!engine.proc.spawnargs.join(' ').includes(engine.apiKey), 'not on the command line');
+  } finally {
+    await engine.stop();
+  }
+  const key1 = engine.apiKey;
+  await engine.start({ engineDir: dir, modelPath: '/drive/models/m.gguf', contextTokens: 4096 });
+  assert.notStrictEqual(engine.apiKey, key1, 'a new key each start');
+  await engine.stop();
+});
+
 test('reports the engine log when it fails to start', { skip }, async () => {
   const dir = mockEngineDir();
   const engine = new Engine(fs.mkdtempSync(path.join(os.tmpdir(), 'pai-logs-')));

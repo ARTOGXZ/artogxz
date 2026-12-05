@@ -632,6 +632,29 @@ const remote = new RemoteServer({
       return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false });
     },
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
+    // The phone's start screen: what the computer's widgets show (weather, today's events,
+    // reminders, the morning summary), plus adding and removing reminders.
+    home: async () => {
+      const l = state.live || {};
+      const b = briefStatus();
+      return {
+        timeZone: l.timeZone || '',
+        internet: Boolean(l.internet),
+        location: l.location ? l.location.short : '',
+        weather: l.weather ? { card: l.weather.card || null, short: l.weather.short, stale: Boolean(l.weather.stale) } : null,
+        calendar: await calendarToday(false),
+        reminders: actions.list().map(({ id, kind, label, text, due }) => ({ id, kind, label, text, due })),
+        brief: { connected: Boolean(accounts.get('gmail') || gcal.connected), running: b.running, at: b.at, counts: b.counts, time: settings.get().briefTime || '07:00' },
+      };
+    },
+    reminders: (cmd, a) => {
+      if (cmd === 'add') {
+        const [ok, detail] = actions.addReminder({ at: String(a.at || '').slice(0, 40), text: String(a.text || '').slice(0, 200) });
+        return ok ? { ok: true, detail } : { error: detail };
+      }
+      if (cmd === 'cancel') return { ok: actions.cancelId(a.id) };
+      return { error: 'unknown' };
+    },
     skills: () => skills.list().map(({ id, icon, name }) => ({ id, icon, name })),
     decideDraft: (id, save) => decideDraft(id, save),
     useModel: (id) => {
@@ -1198,7 +1221,9 @@ ipcMain.handle('reminders:add', (_e, at, text) => {
 });
 ipcMain.handle('reminders:cancel', (_e, id) => ({ ok: actions.cancelId(id) }));
 let todayCache = null; // { day, at, events } kept for 5 minutes
-ipcMain.handle('calendar:today', async (_e, force) => {
+ipcMain.handle('calendar:today', (_e, force) => calendarToday(force));
+// Today's events for the start screens (computer and phone).
+async function calendarToday(force) {
   if (!gcal.connected) return { connected: false };
   const day = new Date().toDateString();
   if (!force && todayCache && todayCache.day === day && Date.now() - todayCache.at < 5 * 60 * 1000) return { connected: true, events: todayCache.events };
@@ -1209,7 +1234,7 @@ ipcMain.handle('calendar:today', async (_e, force) => {
   } catch (err) {
     return { connected: true, error: err.message, events: todayCache && todayCache.day === day ? todayCache.events : null };
   }
-});
+}
 wake.on('wake', (m) => {
   console.log("[wake] heard the name");
   if (win && !win.isDestroyed()) win.webContents.send('wake', m);

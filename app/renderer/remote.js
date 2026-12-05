@@ -256,33 +256,219 @@ function searchCard(m) {
   return card;
 }
 
+// ---------- start screen: the computer's widgets, for the phone ----------
+// Date and greeting, today's events, reminders, a one-line weather tile and the morning
+// summary. Data comes from /api/home (refreshed every minute while it is shown).
+let home = null;
+let homeFormOpen = false;
+
+const homeTz = () => (home && home.timeZone) || undefined;
+const hfmt = (opts, d = new Date()) => { try { return new Intl.DateTimeFormat(undefined, { timeZone: homeTz(), ...opts }).format(d); } catch { return new Intl.DateTimeFormat(undefined, opts).format(d); } };
+const dayKeyOf = (d) => hfmt({ year: 'numeric', month: '2-digit', day: '2-digit' }, d);
+function greeting() {
+  const h = Number(hfmt({ hour: 'numeric', hourCycle: 'h23' }));
+  return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+function skyOf(code, isDay) {
+  if (code >= 95) return { icon: '⛈️', sky: 'storm' };
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { icon: '❄️', sky: 'snow' };
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { icon: '🌧️', sky: 'rain' };
+  if (code === 45 || code === 48) return { icon: '🌫️', sky: 'fog' };
+  if (code === 3) return { icon: '☁️', sky: 'cloud' };
+  if (code === 2) return { icon: isDay ? '⛅' : '☁️', sky: isDay ? 'partly' : 'night' };
+  return { icon: isDay ? '☀️' : '🌙', sky: isDay ? 'clear' : 'night' };
+}
+
+async function loadHome() {
+  try {
+    const res = await api('/api/home');
+    if (!res.ok) return;
+    home = await res.json();
+    if (!history.length && !homeFormOpen) renderAll();
+  } catch { /* the computer isn't reachable: keep what is shown */ }
+}
+setInterval(() => { if (!history.length && !document.hidden && !$('#chat').hidden) loadHome(); }, 60 * 1000);
+
+function homeCalendar() {
+  const t = el('button', 'h-tile h-cal');
+  t.append(el('div', 'h-dow', hfmt({ weekday: 'long' }).toUpperCase()), el('div', 'h-date', hfmt({ day: 'numeric' })));
+  const list = el('div', 'h-events');
+  const c = home && home.calendar;
+  if (!c || !c.connected) {
+    list.append(el('div', 'h-note', 'Connect Google Calendar on the computer to see your day here.'));
+    t.disabled = true;
+  } else {
+    t.onclick = () => ask('What\'s on my calendar today?');
+    const now = Date.now();
+    const ms = (e) => new Date(e.allDay ? `${e.start}T00:00` : e.start).getTime();
+    const left = (c.events || []).filter((e) => e.allDay || new Date(e.end || e.start).getTime() > now).sort((x, y) => ms(x) - ms(y));
+    if (!c.events) list.append(el('div', 'h-note', c.error ? 'Couldn\'t read the calendar.' : 'Loading…'));
+    else if (!left.length) list.append(el('div', 'h-note', c.events.length ? 'No more events today' : 'No events today'));
+    for (const e of left.slice(0, 2)) {
+      const row = el('div', 'h-event');
+      row.append(el('div', 'h-ev-title', e.title), el('div', 'h-ev-time', e.allDay ? 'All day' : hfmt({ hour: 'numeric', minute: '2-digit' }, new Date(e.start))));
+      list.append(row);
+    }
+    if (left.length > 2) list.append(el('div', 'h-note', `${left.length - 2} more`));
+  }
+  t.append(list);
+  return t;
+}
+
+function whenText(r) {
+  if (r.kind === 'timer') {
+    const m = Math.max(0, Math.round((r.due - Date.now()) / 60000));
+    return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`;
+  }
+  const d = new Date(r.due);
+  const t = hfmt({ hour: 'numeric', minute: '2-digit' }, d);
+  const tomorrow = new Date(Date.now() + 86400000);
+  if (dayKeyOf(d) === dayKeyOf(new Date())) return `Today, ${t}`;
+  if (dayKeyOf(d) === dayKeyOf(tomorrow)) return `Tomorrow, ${t}`;
+  return `${hfmt({ weekday: 'short' }, d)}, ${t}`;
+}
+
+function homeReminders() {
+  const items = (home && home.reminders) || [];
+  const t = el('div', 'h-tile h-rem');
+  const head = el('div', 'h-rem-head');
+  const add = el('button', `h-add${homeFormOpen ? ' open' : ''}`, '+');
+  add.setAttribute('aria-label', homeFormOpen ? 'Cancel' : 'New reminder');
+  add.onclick = () => { homeFormOpen = !homeFormOpen; renderAll(); };
+  head.append(el('span', 'h-rem-ico', '≡'), el('span', 'h-rem-title', 'Reminders'), el('span', 'h-count', String(items.length)), add);
+  t.append(head);
+  if (homeFormOpen) t.append(reminderForm());
+  if (!items.length && !homeFormOpen) t.append(el('div', 'h-note', 'Nothing due. Tap + to add one. It goes off on your computer.'));
+  for (const r of items.slice(0, 3)) {
+    const row = el('div', 'h-rem-row');
+    const done = el('button', 'h-check');
+    done.setAttribute('aria-label', r.kind === 'timer' ? 'Cancel this timer' : 'Done: remove this reminder');
+    done.onclick = async () => {
+      row.classList.add('done');
+      await api('/api/reminders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cancel: r.id }) }).catch(() => {});
+      loadHome();
+    };
+    const txt = el('div', 'h-rem-txt');
+    txt.append(el('div', 'h-rem-name', r.kind === 'timer' ? (r.label || 'Timer') : (r.text || 'Reminder')), el('div', 'h-rem-when', whenText(r)));
+    row.append(done, txt);
+    t.append(row);
+  }
+  if (items.length > 3) t.append(el('div', 'h-note', `${items.length - 3} more`));
+  return t;
+}
+
+function reminderForm() {
+  const f = el('form', 'h-form');
+  const text = el('input');
+  text.type = 'text'; text.placeholder = 'Remind me to…'; text.maxLength = 200; text.required = true;
+  const day = el('select');
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(Date.now() + i * 86400000);
+    const o = el('option', null, i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : hfmt({ weekday: 'long' }, d));
+    o.value = String(i);
+    day.append(o);
+  }
+  const time = el('input');
+  time.type = 'time'; time.required = true;
+  const soon = new Date(Date.now() + 3600000);
+  time.value = `${String(soon.getHours()).padStart(2, '0')}:00`;
+  const go = el('button', 'h-go', 'Add');
+  go.type = 'submit';
+  const row = el('div', 'h-form-row');
+  row.append(day, time, go);
+  f.append(text, row, el('div', 'h-note', 'The alert sounds on your computer, not on this phone.'));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    // The day and time as the computer reads them ("YYYY-MM-DD HH:MM"), in the computer's time zone.
+    const d = new Date(Date.now() + Number(day.value) * 86400000);
+    const [y, m, dd] = [hfmt({ year: 'numeric' }, d), hfmt({ month: '2-digit' }, d), hfmt({ day: '2-digit' }, d)];
+    const res = await api('/api/reminders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: `${y}-${m}-${dd} ${time.value}`, text: text.value.trim() }) }).catch((err) => err);
+    const r = res && res.json ? await res.json().catch(() => ({})) : { error: 'the computer isn\'t reachable' };
+    if (r.error) { toast(`Reminder not set: ${r.error}`); return; }
+    homeFormOpen = false;
+    toast('Reminder set');
+    loadHome();
+  };
+  setTimeout(() => text.focus(), 50);
+  return f;
+}
+
+function homeWeather() {
+  const w = home && home.weather;
+  const card = w && w.card;
+  if (!card) {
+    const t = el('div', 'h-weather h-empty');
+    t.append(el('span', null, home && !home.internet ? 'Weather is off on the computer (Settings → Location & weather).' : home && !home.location ? 'Set your city on the computer to see the weather.' : 'Getting the weather…'));
+    return t;
+  }
+  const first = (card.hours || []).find((h) => !h.sun);
+  const isDay = first ? first.isDay : card.isDay;
+  const { icon, sky } = skyOf(card.code, isDay);
+  const today = card.days[0] || {};
+  const t = el('button', `h-weather sky-${sky}${w.stale ? ' stale' : ''}`);
+  t.onclick = () => ask('What\'s the weather like tomorrow?');
+  const now = el('div', 'h-w-now');
+  now.append(el('span', 'h-w-ico', icon), el('span', 'h-w-temp', `${card.temp}°`));
+  const info2 = el('div', 'h-w-info');
+  info2.append(el('div', 'h-w-place', `${home.location || 'Here'} · ${card.cond.charAt(0).toUpperCase() + card.cond.slice(1)}`), el('div', 'h-w-hl', `H:${today.hi}°  L:${today.lo}°`));
+  const days = el('div', 'h-w-days');
+  card.days.slice(1, 4).forEach((d, i) => {
+    const c = el('div', 'h-w-day');
+    const name = i === 0 ? 'Tmrw' : new Intl.DateTimeFormat(undefined, { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${d.date}T12:00:00Z`));
+    c.append(el('div', 'n', name), el('div', 'i', skyOf(d.code, 1).icon), el('div', 't', `${d.hi}°`));
+    days.append(c);
+  });
+  t.append(now, info2, days);
+  return t;
+}
+
+function homeBrief() {
+  const b = home && home.brief;
+  if (!b || !b.connected) return null;
+  const t = el('div', 'h-brief');
+  t.append(el('span', 'h-brief-ico', '🌅'));
+  const txt = el('div', 'h-brief-txt');
+  const fresh = b.at && dayKeyOf(new Date(b.at)) === dayKeyOf(new Date());
+  const c = b.counts || {};
+  const parts = [[c.important, 'important'], [c.jobs, 'job', 'jobs'], [c.orders, 'delivery', 'deliveries'], [c.events, 'event', 'events'], [c.careful, 'suspicious']]
+    .filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 || !many ? one : many}`);
+  txt.append(el('strong', null, b.running ? 'Making your morning summary…' : 'Morning summary'),
+    el('span', null, b.running ? '' : fresh ? (parts.join(' · ') || 'Nothing new today.') : `Ready at ${b.time} each day.`));
+  t.append(txt);
+  if (b.at && !b.running) {
+    const open = el('button', 'h-open', 'Open');
+    open.onclick = () => openBrief();
+    t.append(open);
+  }
+  return t;
+}
+
+function ask(text) {
+  input.value = text;
+  autoSize();
+  send();
+}
+
 function renderAll() {
   $('#messages').replaceChildren();
   if (!history.length) {
-    const w = el('div', 'welcome');
-    w.append(el('h2', null, 'Hi, I\'m Aeva.'), el('p', null, 'I run on your computer, privately. Ask me anything.'));
-    // A few ways to start, matched to what is switched on.
-    const ideas = [['☀️', 'What\'s the weather today?']];
-    if (info && info.webSearch) ideas.push(['🔎', 'What\'s in the news today?']);
-    if (info && info.photos) ideas.push(['📷', 'Take a photo and ask about it', 'photo']);
-    ideas.push(['✍️', 'Help me write a short message']);
-    const list = el('div', 'ideas');
-    for (const [icon, text, kind] of ideas) {
-      const b = el('button', 'idea');
-      b.append(el('span', 'idea-icon', icon), el('span', null, text));
-      b.onclick = () => {
-        if (kind === 'photo') { $('#file').click(); return; }
-        input.value = text;
-        autoSize();
-        send();
-      };
-      list.append(b);
+    const w = el('div', 'home');
+    const hello = el('div', 'h-hello');
+    hello.append(el('div', 'h-today', hfmt({ weekday: 'long', day: 'numeric', month: 'long' }).toUpperCase()), el('h2', null, greeting()),
+      el('div', 'h-sub', info && info.computer ? `Running privately on your ${info.computer}` : 'Running privately on your computer'));
+    w.append(hello);
+    if (home) {
+      const row = el('div', 'h-row');
+      row.append(homeCalendar(), homeReminders());
+      w.append(row, homeWeather());
+      const b = homeBrief();
+      if (b) w.append(b);
     }
-    w.append(list);
     $('#messages').append(w);
+    if (!home) loadHome();
   }
   history.forEach(renderMessage);
-  scrollDown(true);
+  scrollDown(!history.length ? false : true);
 }
 
 function scrollDown(force) {

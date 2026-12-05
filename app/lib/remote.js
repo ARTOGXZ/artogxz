@@ -369,6 +369,18 @@ class RemoteServer {
     }
 
     // Templates the phone can pick (the ones that need a screenshot of the computer are left out).
+    // The start screen's tiles (weather, today's events, reminders, the morning summary).
+    if (p === '/api/home' && req.method === 'GET') {
+      this.json(res, 200, this.handlers.home ? await this.handlers.home() : {});
+      return;
+    }
+    if (p === '/api/reminders' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      const cmd = body.cancel != null ? 'cancel' : 'add';
+      const r = this.handlers.reminders ? this.handlers.reminders(cmd, cmd === 'cancel' ? { id: Number(body.cancel) } : { at: String(body.at || ''), text: String(body.text || '') }) : { error: 'not available' };
+      this.json(res, r.error ? 400 : 200, r);
+      return;
+    }
     if (p === '/api/templates' && req.method === 'GET') {
       this.json(res, 200, {
         templates: this.handlers.templates ? this.handlers.templates() : [],

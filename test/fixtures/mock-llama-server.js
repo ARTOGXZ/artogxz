@@ -266,6 +266,20 @@ http.createServer((req, res) => {
         const users = r.messages.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join(' ')));
         const current = [...users].reverse().find((u) => !/^\[Step \d+ result/.test(u.trim())) || '';
         // Typing into the page shown (the app asks first when Aeva chose the site herself).
+        // Working with the browser pane (lib/browserintent.js, main.js browserContextNote).
+        const page = said.match(/\[Browser page, read by the app[\s\S]*?Title: ([^\n]*)[\s\S]*?Things you can use \(by number\):\n([\s\S]*?)<\/page>/);
+        const cq = current.trim().split(/\n\n|\]\s+/).pop(); // the question: the app's notes come before it
+        if (/^play (.+) on youtube/i.test(cq)) {
+          const first = page && page[2].match(/\[(\d+)\] link "[^"]*Video[^"]*"/);
+          if (page && step && /Playing/.test(page[1])) text = `Now playing: ${page[1]}.`;
+          else if (first) text = `Playing it. <do action="browser_click" n="${first[1]}"/>`;
+          else text = `No page to play from (step: ${step ? step[1] : 'none'}).`;
+        }
+        if (/^what site am i on/i.test(cq)) {
+          const shown = all.match(/\[Browser: the pane next to the chat shows "([^"]*)"/);
+          text = shown ? `You are on: ${shown[1]}.` : 'The browser is closed.'; // no [Browser] note: closed
+        }
+        if (/^summari[sz]e this page/i.test(cq)) text = page ? `This page is "${page[1]}" (read by the app first).` : 'I cannot see the page.';
         if (/put jane in the name field/i.test(current)) {
           const n = step ? Number(step[1]) : 0;
           const hits = [...all.matchAll(/\[(\d+)\] [\w ]+ "Full name/g)];

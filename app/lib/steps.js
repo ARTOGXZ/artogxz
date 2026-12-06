@@ -104,4 +104,16 @@ class StepRunner {
   }
 }
 
-module.exports = { StepRunner, signature, MAX_STEPS, MAX_FAILURES };
+// Whether a user message carries outside content: an attached file, document, image or audio
+// clip (any of them could hide an instruction for Aeva).
+function hasOutsideContent(parts) {
+  return (parts || []).some((p) => p && (p.type !== 'text' || /^File "/.test(p.text || '')));
+}
+
+// A smart-home command runs at once for a plain request. When the answer holds outside content
+// (a web search, a page, the calendar, an attached file) it waits for the user's Confirm.
+function deviceAsksFirst({ privateData, searches, outsideInQuestion }) {
+  return Boolean(privateData || searches > 0 || outsideInQuestion);
+}
+
+module.exports = { StepRunner, signature, hasOutsideContent, deviceAsksFirst, MAX_STEPS, MAX_FAILURES };

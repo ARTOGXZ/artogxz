@@ -230,6 +230,19 @@ http.createServer((req, res) => {
         // The question being answered now: the last user message that isn't a step result.
         const users = r.messages.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join(' ')));
         const current = [...users].reverse().find((u) => !/^\[Step \d+ result/.test(u.trim())) || '';
+        // Typing into the page shown (the app asks first when Aeva chose the site herself).
+        if (/put jane in the name field/i.test(current)) {
+          const n = step ? Number(step[1]) : 0;
+          const hits = [...all.matchAll(/\[(\d+)\] [\w ]+ "Full name/g)];
+          if (n === 0) text = 'Looking at the page. <do action="browser_read"/>';
+          else if (n === 1) text = `Typing. <do action="browser_type" n="${hits.length ? hits[hits.length - 1][1] : '?'}" text="Jane"/>`;
+          else text = 'Done.';
+        }
+        // The profile page under another name for the same machine (a site the user didn't name).
+        if (/open my profile page/i.test(current) && !step) {
+          const port = (all.match(/127\.0\.0\.1:(\d+)/) || [])[1];
+          text = `Opening it. <do action="browser_open" url="http://localhost:${port}/profile"/>`;
+        }
         // Opens a site the user didn't name (the app should ask first).
         if (/show me the news/i.test(current) && !step) text = 'Opening a news site. <do action="browser_open" url="https://news.example.org/"/>';
         const fill = /fill my profile at/i.test(current) ? all.match(/fill my profile at (\S+)/i) : null;

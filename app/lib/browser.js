@@ -150,6 +150,15 @@ class AevaBrowser extends EventEmitter {
       if (main && !same) {
         this.snap = null;
         if (!to.startsWith('data:')) { this.failed = null; this.record(to); }
+        // A page the user reached (address field, bookmark, a click of their own): theirs.
+        // One reached while Aeva works on the page (her click, open or back) on another site:
+        // chosen by Aeva, until the user goes somewhere themselves.
+        if (!to.startsWith('data:')) {
+          const host = hostOf(to);
+          if (!this.working) this.aevaHost = null;
+          else if (host && host !== this.lastHost) this.aevaHost = host;
+          this.lastHost = host;
+        }
       }
     });
     // A page that can't load: a short explanation instead of a blank page (the address
@@ -339,6 +348,7 @@ class AevaBrowser extends EventEmitter {
   }
 
   openBookmark(url) {
+    this.aevaHost = null; // the user chose it
     const u = normalizeUrl(url);
     if (u && this.view) this.view.webContents.loadURL(u).catch(() => {});
   }
@@ -360,7 +370,7 @@ class AevaBrowser extends EventEmitter {
     else if (cmd === 'forward' && h.canGoForward()) h.goForward();
     else if (cmd === 'reload') wc.reload();
     else if (cmd === 'stop') wc.stop();
-    else if (cmd === 'go') wc.loadURL(addressOrSearch(arg)).catch(() => {});
+    else if (cmd === 'go') { this.aevaHost = null; wc.loadURL(addressOrSearch(arg)).catch(() => {}); }
     else if (cmd === 'home') wc.loadURL(HOME).catch(() => {});
   }
 
@@ -425,6 +435,13 @@ class AevaBrowser extends EventEmitter {
   stop() {
     clearInterval(this.timer);
     this.save(true);
+  }
+
+  // The page shown, when Aeva went to its site by herself (not the user): its address, or ''.
+  siteChosenByAeva() {
+    const wc = this.view && this.view.webContents;
+    const url = wc ? wc.getURL() : '';
+    return this.aevaHost && hostOf(url) === this.aevaHost ? url : '';
   }
 
   // ---------- Aeva's commands ----------

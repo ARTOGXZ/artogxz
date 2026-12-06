@@ -176,6 +176,35 @@ async function ask(win, text) {
   assert.strictEqual((await win.evaluate(() => pai.browserState())).url, before2);
   ok('a site the user didn\'t name opens only after Confirm (Cancel: the page stays)');
 
+  // Typing on a site the user went to: no Confirm. On one Aeva went to by herself: Confirm,
+  // since the page sees each letter as it is typed.
+  await win.evaluate((u) => pai.browserNav('go', u), url);
+  for (let i = 0; i < 20 && (await inPane(app, 'document.title')) !== 'Profile – Test site'; i++) await win.waitForTimeout(250);
+  const r3 = await ask(win, 'put Jane in the name field');
+  assert.strictEqual(r3.actions[1].action, 'browser_type');
+  assert.ok(r3.actions[1].ok && !r3.actions[1].pending, `typed at once (${r3.actions[1].message})`);
+  assert.strictEqual(await inPane(app, `document.getElementById('name').value`), 'Jane');
+  ok('on a page the user opened, Aeva types without asking');
+  const r4 = await ask(win, 'open my profile page');
+  assert.ok(r4.actions[0].pending, 'localhost is not a site the user named');
+  await win.click('.msg:last-of-type .confirm-card .btn:not(.ghost)');
+  for (let i = 0; i < 40 && !/localhost/.test((await win.evaluate(() => pai.browserState())).url); i++) await win.waitForTimeout(250);
+  assert.match((await win.evaluate(() => pai.browserState())).url, /^http:\/\/localhost:\d+\/profile/);
+  await win.waitForTimeout(500);
+  const r5 = await ask(win, 'put Jane in the name field');
+  assert.strictEqual(r5.actions[1].action, 'browser_type');
+  assert.ok(r5.actions[1].pending, 'waits for Confirm');
+  assert.match(r5.actions[1].confirmText, /Type “Jane” into “Full name[^”]*” on localhost/);
+  const nameNow = await app.evaluate(({ webContents }) => {
+    const wc = webContents.getAllWebContents().find((w) => /localhost/.test(w.getURL()));
+    return wc ? wc.executeJavaScript(`document.getElementById('name').value`) : null;
+  });
+  assert.strictEqual(nameNow, '', 'nothing typed before Confirm');
+  await win.click('.msg:last-of-type .confirm-card .btn.ghost');
+  ok(`on a site Aeva went to by herself, typing waits for Confirm: "${r5.actions[1].confirmText}"`);
+  await win.evaluate((u) => pai.browserNav('go', u), url);
+  await win.waitForTimeout(800);
+
   // Bookmark the page with the star: a chip appears in the bar, and the page view moves down for it.
   const viewTop = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').contentView.children.find((c) => c.webContents).getBounds().y);
   const topBefore = await viewTop();

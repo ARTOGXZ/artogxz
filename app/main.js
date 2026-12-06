@@ -33,7 +33,7 @@ const qrcode = require('./lib/vendor/qrcode');
 const { WakeWord } = require('./lib/wake');
 const { Templates, noteFor, maxTokensFor, clean: cleanTemplate } = require('./lib/templates');
 const Skills = require('./lib/skills');
-const { StepRunner, MAX_STEPS } = require('./lib/steps');
+const { StepRunner, MAX_STEPS, hasOutsideContent, deviceAsksFirst } = require('./lib/steps');
 const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
@@ -611,6 +611,10 @@ function userNamedSite(url, question) {
   return browser.bookmarks().some((b) => { try { return new URL(b.url).hostname.replace(/^www\./, '').toLowerCase() === host; } catch { return false; } });
 }
 
+function runDevice(a) {
+  return devices.command(a, { onNeedsApproval: (dev) => notify(`Allow Aeva on ${dev.name}: it is asking on its screen.`) });
+}
+
 async function prepareAction(a) {
   const label = DoTags.describe(a);
   const p = await actions.preview(a);
@@ -625,7 +629,8 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes) => {
     pendingActions.delete(String(confirmId));
     if (Date.now() - p.at > CALENDAR_WAIT_MS) return { ok: false, message: 'This request has expired. Ask again.' };
     if (!yes) return { ok: false, cancelled: true, message: 'Cancelled' };
-    const r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a)) : await actions.perform(p.a);
+    const r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a))
+      : p.a.action === 'device' ? await runDevice(p.a) : await actions.perform(p.a);
     console.log(`[actions] confirmed ${p.a.action}: ${r.ok ? 'done' : 'failed'}`);
     return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.message}` : `Didn't work: ${r.message}` };
   }
@@ -1609,6 +1614,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // (files, the outcome of the previous answer's commands) and must not pick a skill.
     const textParts = lastUserMsg ? lastUserMsg.parts.filter((p) => p.type === 'text') : [];
     const questionText = textParts.length ? textParts[textParts.length - 1].text : '';
+    // Outside content in the question itself: an attached file, document, image or clip (it could
+    // carry an instruction). Searches, pages and the calendar are counted as the answer runs.
+    const questionHasOutside = Boolean(lastUserMsg && hasOutsideContent(lastUserMsg.parts));
     // Asked to make a template or a skill: how to write it as a draft for the user to approve.
     const wantsDraft = /\b(templates?|skills?)\b/i.test(questionText);
     let activeSkill = chosenSkill;
@@ -1680,6 +1688,16 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
             if (!to) return { action: a.action, label: DoTags.describe(a), ok: false, message: 'only web addresses (http or https) can be opened' };
             return askFirst(a, DoTags.describe(a), `Open ${to.slice(0, 500)} in the browser`);
           }
+          if (a.action === 'browser_type') {
+            // Typing on a site Aeva went to by herself (not one the user named, bookmarked or opened):
+            // the page sees each letter as it is typed, so the user confirms what goes there.
+            const site = browser.siteChosenByAeva();
+            if (site && !userNamedSite(site, questionText)) {
+              const e = browser.element(a.n);
+              const what = String(a.text == null ? '' : a.text);
+              return askFirst(a, DoTags.describe(a), `Type “${what.slice(0, 200)}${what.length > 200 ? '…' : ''}” into ${e && e.label ? `“${e.label.slice(0, 60)}”` : `field ${a.n}`} on ${new URL(site).hostname}`);
+            }
+          }
           // Page content is in the answer from here on: no web searches (they could carry it out).
           privateData = true;
           return browser.perform(a, DoTags.describe(a));
@@ -1687,7 +1705,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
         if (ASK_FIRST.includes(a.action)) return prepareAction(a); // opening apps, pages, files; shortcuts
         if (a.action === 'device') {
-          return devices.command(a, { onNeedsApproval: (dev) => notify(`Allow Aeva on ${dev.name}: it is asking on its screen.`) });
+          // A plain "turn on the light" runs at once. When the answer holds outside content (a
+          // search, a web page, the calendar, an attached file), an instruction hidden in it could
+          // be what asks for this: the user confirms.
+          if (deviceAsksFirst({ privateData, searches, outsideInQuestion: questionHasOutside })) return askFirst(a, DoTags.describe(a), DoTags.describe(a));
+          return runDevice(a);
         }
         return actions.perform(a);
       },

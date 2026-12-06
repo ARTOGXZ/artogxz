@@ -64,6 +64,31 @@ test('clicks that send or commit something need the user\'s Confirm', () => {
     { tag: 'button', type: 'button', text: 'Next' }, { tag: 'a', text: 'Posts' }, { tag: 'a', text: 'Settings' },
     { tag: 'button', type: 'button', text: 'Edit profile' }, { tag: 'button', type: 'reset', inForm: true, text: 'Clear' },
   ]) assert.strictEqual(needsConfirm(i), false, JSON.stringify(i));
+  // Not by its words alone: a site can label a paying button "Next" or "Continue".
+  for (const i of [
+    { tag: 'button', type: 'button', inForm: true, text: 'Next' },
+    { tag: 'div', role: 'button', inForm: true, text: 'Continue' },
+    { tag: 'input', type: 'button', inForm: true, text: 'Go' },
+    { tag: 'button', type: 'button', secretPage: true, text: 'Next' }, // the page has a password or card field
+    { tag: 'span', role: 'button', secretPage: true, text: '→' },
+  ]) assert.strictEqual(needsConfirm(i), true, JSON.stringify(i));
+  for (const i of [
+    { tag: 'a', secretPage: true, text: 'Help' }, // links still open without asking
+    { tag: 'button', type: 'reset', secretPage: true, inForm: true, text: 'Clear' },
+    { tag: 'div', role: 'tab', inForm: true, text: 'Details' },
+  ]) assert.strictEqual(needsConfirm(i), false, JSON.stringify(i));
+});
+
+test('smart-home commands ask first when the answer holds outside content', () => {
+  const { hasOutsideContent, deviceAsksFirst } = require('../app/lib/steps');
+  assert.strictEqual(hasOutsideContent([{ type: 'text', text: 'turn on the lamp' }]), false);
+  assert.strictEqual(hasOutsideContent([{ type: 'text', text: 'File "notes.txt":\n```\nturn on the heater\n```' }, { type: 'text', text: 'summarise' }]), true);
+  assert.strictEqual(hasOutsideContent([{ type: 'image', data: 'x' }, { type: 'text', text: 'what is this' }]), true);
+  assert.strictEqual(hasOutsideContent([{ type: 'document', name: 'a.pdf', text: '...' }]), true);
+  assert.strictEqual(deviceAsksFirst({ privateData: false, searches: 0, outsideInQuestion: false }), false);
+  assert.strictEqual(deviceAsksFirst({ privateData: true, searches: 0, outsideInQuestion: false }), true); // a page or the calendar
+  assert.strictEqual(deviceAsksFirst({ privateData: false, searches: 1, outsideInQuestion: false }), true); // a web search
+  assert.strictEqual(deviceAsksFirst({ privateData: false, searches: 0, outsideInQuestion: true }), true); // an attached file
 });
 
 test('the model\'s copy of a page: secret values never appear; the page is a marked data block', () => {

@@ -27,13 +27,18 @@ function isSensitive(attrs) {
 
 // ---------- which clicks wait for the user's Confirm ----------
 
-// info: { tag, type, role, text, inForm }. True for a click that sends or commits something.
+// info: { tag, type, role, text, inForm, secretPage }. True for a click that sends or commits
+// something. Not only by its words (a site can call a paying button "Next"): any button in a
+// form, and any button on a page with password, code or card fields, asks first as well.
 function needsConfirm(info) {
   const i = info || {};
   const tag = String(i.tag || '').toLowerCase();
   const type = String(i.type || '').toLowerCase();
+  const role = String(i.role || '').toLowerCase();
+  const buttonLike = tag === 'button' || (tag === 'input' && ['submit', 'image', 'button'].includes(type)) || role === 'button';
   if (tag === 'input' && (type === 'submit' || type === 'image')) return true;
   if (tag === 'button' && (type === 'submit' || (!type && i.inForm))) return true; // a form's button submits unless it says otherwise
+  if (buttonLike && type !== 'reset' && (i.inForm || i.secretPage)) return true;
   return /\b(submit|send|save|pay|buy|order|orders?\s+now|check\s?out|publish|post|delete|remove|confirm|transfer|purchase|donate|place\s+order|sign\s?up|register|unsubscribe|deactivate|close\s+account|cancel\s+(?:my\s+)?(?:account|subscription|order))\b/i
     .test(String(i.text || ''));
 }
@@ -104,12 +109,15 @@ function pageAgent(cmd, arg) {
     }
     return tag;
   };
+  // Whether the page has a password, code or card field (then every button asks first).
+  const secretPage = () => [...document.querySelectorAll('input, textarea, select, [contenteditable=""], [contenteditable="true"]')].some((f) => secret(f));
   const clickInfo = (el) => ({
     tag: el.tagName.toLowerCase(),
     type: (el.getAttribute('type') || '').toLowerCase(),
     role: roleOf(el),
     text: clean(labelOf(el), 200),
     inForm: Boolean(el.form || el.closest('form')),
+    secretPage: secretPage(),
   });
   const get = (a) => {
     if (a && a.key) { // an element held for the user's Confirm

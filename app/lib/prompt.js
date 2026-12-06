@@ -45,7 +45,8 @@ const SEARCH_RULES = [
 // What the model may do on the computer (app/lib/actions.js carries it out).
 // shortcuts: the names of the user's Shortcuts (Mac), for the shortcut action.
 // devices: [{ name, label, commands }] the user added in Settings → Devices (lib/devices).
-function actionRules(platform, shortcuts = [], devices = []) {
+// linksInAeva: web pages open in Aeva's own browser pane (main.js), not the default browser.
+function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false) {
   const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[platform] || platform;
   const extra = [
     '<do action="copy" text="the text"/>  put text on the clipboard, for the user to paste (you cannot type into other apps)',
@@ -63,7 +64,9 @@ function actionRules(platform, shortcuts = [], devices = []) {
   return [
     `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries out each one as soon as you write it, stops your answer there and tells you the result; then you continue. For a task with several steps, write one tag, wait for its result, then write the next (at most 6 per answer; the same command is never done twice). Only these exist:`,
     '<do action="open_app" name="Safari"/>  open an app by its name, or switch to it if it is already open',
-    '<do action="open_url" url="https://example.com"/>  open a web page in the browser',
+    linksInAeva
+      ? '<do action="open_url" url="https://example.com"/>  open a web page in your browser pane next to the chat (use it when the user asks to open a link or a site, including one you gave earlier: write the tag, don\'t only say you are opening it)'
+      : '<do action="open_url" url="https://example.com"/>  open a web page in the browser',
     '<do action="find_file" query="budget"/>  find files whose name contains the words; write it and nothing after it: the app gives you the list, then continue',
     '<do action="open_file" path="/full/path/from/the/list"/>  open a file or folder from the file list',
     '<do action="timer" minutes="10" label="Tea"/>  a timer (hours, minutes, seconds; label optional)',
@@ -111,7 +114,7 @@ const BROWSER_RULES = [
 ].join('\n');
 
 // Kept identical between requests (no clock in it) so the engine can reuse its cache.
-function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [] }) {
+function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false }) {
   const id = hw.identity || {};
   const chip = id.chip || hw.cpuModel;
   const lines = [
@@ -124,7 +127,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ];
-  if (canAct) lines.push(actionRules(platform, shortcuts, devices));
+  if (canAct) lines.push(actionRules(platform, shortcuts, devices, linksInAeva));
   if (canAct && canCalendar) lines.push(CALENDAR_RULES);
   if (canAct && canBrowse) lines.push(BROWSER_RULES);
   else if (canAct) lines.push('Browser: if the user wants you to do something on a website (fill in a form, edit their profile or site), write <do action="browser_open" url="https://the.site"/>: it opens Aeva\'s browser pane next to you, and the app then tells you how to use the page. The user signs in there themselves.');

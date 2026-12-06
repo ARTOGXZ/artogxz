@@ -1697,6 +1697,7 @@ function renderPage(name) {
     $('#set-websearch').checked = settings.webSearch !== false;
     renderTorSetting();
     $('#set-actions').checked = settings.computerActions !== false;
+    $('#set-links-aeva').checked = settings.linksInAeva !== false;
     if (document.activeElement !== $('#set-prefs')) $('#set-prefs').value = settings.preferences || '';
   }
   if (name === 'shortcuts') {
@@ -2391,6 +2392,7 @@ $('#set-remote').onchange = async (e) => { await saveSetting({ remoteAccess: e.t
 $('#set-websearch').onchange = (e) => saveSetting({ webSearch: e.target.checked });
 $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
+$('#set-links-aeva').onchange = (e) => saveSetting({ linksInAeva: e.target.checked });
 $('#set-prefs').onchange = (e) => saveSetting({ preferences: e.target.value });
 $('#btn-prefs-reset').onclick = async () => {
   await saveSetting({ preferences: null });

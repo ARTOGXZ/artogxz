@@ -27,6 +27,7 @@ const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
+const { pickLink } = require('./lib/openintent');
 const { WebSearch } = require('./lib/websearch');
 const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
@@ -128,6 +129,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   sttModel: 'accurate', // 'accurate' (Parakeet) or 'fast' (Moonshine tiny), when both are on the drive
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
+  linksInAeva: true,    // web links (from the chat and from the model's open_url) open in Aeva's browser pane, not the default browser
   browserStaySignedIn: true, // the browser pane keeps sign-ins, encrypted with this computer's key store (lib/browser.js)
   briefTime: '07:00',   // when the morning summary is made (lib/brief.js)
   jobInterests: '',     // what jobs the summary lists, e.g. "product designer, Bengaluru or remote"
@@ -1083,7 +1085,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { win.showInactive(); setClickThrough(true); });
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/i.test(url)) shell.openExternal(url);
+    if (/^https?:/i.test(url)) openLinkClicked(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -1196,6 +1198,20 @@ async function setBrowserPane(open) {
     win.webContents.send('browser:layout', { open: false });
   }
   return true;
+}
+
+// A link the user clicked in the chat: in Aeva's browser pane (Settings → Answers), else, or
+// when the screen has no room for the pane, in the default browser. The user chose it, so it
+// opens straight away, like typing it in the address bar.
+async function openLinkClicked(url) {
+  if (settings.get().linksInAeva !== false) {
+    try {
+      if (await setBrowserPane(true) && browser.isOpen) { browser.nav('go', url); return; }
+    } catch (err) {
+      console.error(`[browser] link: ${err.message}`);
+    }
+  }
+  shell.openExternal(url);
 }
 
 ipcMain.handle('browser:toggle', (_e, open) => setBrowserPane(open == null ? !browser.isOpen : Boolean(open)));
@@ -1641,7 +1657,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       reply({ type: 'skill', skill: { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } });
     }
     const canCalendar = canAct && gcal.connected;
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && browser.isOpen, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [] });
+    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && browser.isOpen, memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -1681,6 +1697,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       describe: (a) => DoTags.describe(a),
       allows: (a) => (Skills.allows(limitTo, a.action) ? '' : `not allowed in the skill “${limitTo.name}”`),
       perform: async (a) => {
+        // Web pages open in Aeva's browser pane (it opens if closed), unless the user chose the
+        // default browser in Settings. The same rules as browser_open apply below.
+        if (a.action === 'open_url' && settings.get().linksInAeva !== false) a = { action: 'browser_open', url: a.url };
         if (a.action === 'calendar_list') {
           const r = await calendarLookup(a);
           privateData = true; // the answer now holds calendar details: no web searches after this
@@ -1833,6 +1852,18 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const memoryResults = memActions.length
       ? (vault.exists() ? holdMemory(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
       : [];
+    // "Open it" answered with words but no command (small models do this): offer the link the
+    // user means, from this answer or the conversation. It goes through the same checks as a
+    // command the model wrote, so a site the user didn't name waits for Confirm.
+    if (canAct && !runner.results.length && !doTag().test(full)) {
+      const earlier = [...history].reverse().map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'));
+      const url = pickLink(questionText, [full, ...earlier]);
+      if (url) {
+        const { result } = await runner.step({ action: 'open_url', url }, { signal: controller.signal });
+        console.log(`[actions] the answer wrote no command for "open"; offered the link: ${result.pending ? 'waiting for Confirm' : result.ok ? 'opened' : 'failed'}`);
+        reply({ type: 'step', index: runner.results.length - 1, result });
+      }
+    }
     // Each command was carried out as it was written. Any written after the task stopped
     // (step limit, failures) is listed as not done, so every tag in the answer has a result.
     let actionResults = [];
@@ -1923,12 +1954,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;

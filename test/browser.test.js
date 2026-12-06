@@ -283,3 +283,25 @@ test('downloads: a free name in the folder, never replacing a file; odd characte
   assert.strictEqual(freePath('/d', '../../x/y', () => false), '/d/_.._x_y');
   assert.strictEqual(freePath('/d', '', () => false), '/d/download');
 });
+
+test('downloads: programs and scripts are never opened; a burst of downloads is stopped', async () => {
+  const b = new AevaBrowser({ electron: { shell: { openPath: async () => '', showItemInFolder: () => {} } }, getWindow: () => null, store: null, guard: null, getSettings: () => ({}), downloadsDir: () => require('os').tmpdir() });
+  b.downloads = [{ id: 1, name: 'setup.command', path: '/tmp/setup.command', state: 'completed' }, { id: 2, name: 'Installer.dmg', path: '/tmp/Installer.dmg', state: 'completed' }, { id: 3, name: 'report.pdf', path: '/tmp/report.pdf', state: 'completed' }];
+  assert.match((await b.downloadCommand('open', 1)).error, /doesn't open programs, scripts or installers \(\.command\)/);
+  assert.match((await b.downloadCommand('open', 2)).error, /\.dmg/);
+  assert.deepStrictEqual(await b.downloadCommand('open', 3), { ok: true });
+  assert.deepStrictEqual(b.downloadCommand('show', 1), { ok: true }); // still shown in its folder
+  // A page starting downloads by itself: after 5 in a minute, the rest are cancelled.
+  const EventEmitter = require('events');
+  let cancelled = 0;
+  let blocked = 0;
+  b.on('download-blocked', () => blocked++);
+  b.emitState = () => {};
+  for (let i = 0; i < 7; i++) {
+    const item = new EventEmitter();
+    Object.assign(item, { getFilename: () => `f${i}.txt`, getTotalBytes: () => 1, getReceivedBytes: () => 0, setSavePath: () => {}, cancel: () => { cancelled++; } });
+    b.startDownload(item);
+  }
+  assert.strictEqual(cancelled, 2);
+  assert.strictEqual(blocked, 2);
+});

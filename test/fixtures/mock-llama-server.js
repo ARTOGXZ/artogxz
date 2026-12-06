@@ -227,7 +227,12 @@ http.createServer((req, res) => {
         // field (refused), choose a country, then press Save (waits for Confirm). Element
         // numbers come from the page snapshot the app gave it.
         const all = r.messages.map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join(' '))).join('\n');
-        const fill = all.match(/fill my profile at (\S+)/i);
+        // The question being answered now: the last user message that isn't a step result.
+        const users = r.messages.filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join(' ')));
+        const current = [...users].reverse().find((u) => !/^\[Step \d+ result/.test(u.trim())) || '';
+        // Opens a site the user didn't name (the app should ask first).
+        if (/show me the news/i.test(current) && !step) text = 'Opening a news site. <do action="browser_open" url="https://news.example.org/"/>';
+        const fill = /fill my profile at/i.test(current) ? all.match(/fill my profile at (\S+)/i) : null;
         if (fill) {
           const num = (label) => {
             const hits = [...all.matchAll(new RegExp(`\\[(\\d+)\\] [\\w ]+ "${label}`, 'g'))];

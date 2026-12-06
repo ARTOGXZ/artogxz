@@ -600,6 +600,17 @@ function browserLeavesSite(url) {
   try { shown = browser.isOpen && browser.view ? new URL(browser.view.webContents.getURL()).hostname : ''; } catch { /* no page */ }
   try { return !to || !shown || new URL(to).hostname !== shown; } catch { return true; }
 }
+// Whether the user named this site themselves: its host (without "www.") is in their question,
+// or it is one of their bookmarks.
+function userNamedSite(url, question) {
+  let host = '';
+  try { host = new URL(normalizeBrowserUrl(url) || '').hostname.replace(/^www\./, '').toLowerCase(); } catch { return false; }
+  if (!host) return false;
+  const q = String(question || '').toLowerCase();
+  if (q.includes(host)) return true;
+  return browser.bookmarks().some((b) => { try { return new URL(b.url).hostname.replace(/^www\./, '').toLowerCase() === host; } catch { return false; } });
+}
+
 async function prepareAction(a) {
   const label = DoTags.describe(a);
   const p = await actions.preview(a);
@@ -1027,6 +1038,13 @@ function onScreen(p) {
   });
 }
 
+// Any window or view: no <webview> tags, and no new windows unless code below allows one
+// (the main window and the browser pane set their own handlers after this).
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (ev) => ev.preventDefault());
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+});
+
 function createWindow() {
   const wa = screen.getPrimaryDisplay().workArea;
   const saved = settings.get().orb;
@@ -1174,7 +1192,10 @@ let browserDrag = null;
 function dragWidth(d, dx) {
   return Math.max(0, Math.min(d.maxBw, Math.round(d.bw + dx)));
 }
-ipcMain.on('browser:drag', async (_e, phase, dx, from) => {
+ipcMain.on('browser:drag', (e, phase, dx, from) => {
+  browserDragStep(phase, dx, from).catch((err) => console.error(`[browser] drag: ${err.message}`));
+});
+async function browserDragStep(phase, dx, from) {
   if (!win || mode !== 'panel') return;
   if (phase === 'start') {
     const b = win.getBounds();
@@ -1218,13 +1239,14 @@ ipcMain.on('browser:drag', async (_e, phase, dx, from) => {
     if (browser.isOpen) browser.detach();
     win.webContents.send('browser:layout', { open: false });
   }
-});
+}
 ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBounds(r); });
 ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go', 'home'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
 ipcMain.handle('browser:state', () => browser.state());
 ipcMain.handle('browser:signOut', () => browser.signOutEverywhere());
 ipcMain.handle('browser:download', (_e, cmd, id) => (['open', 'show', 'cancel', 'clear'].includes(cmd) ? browser.downloadCommand(cmd, id) : { error: 'unknown' }));
 browser.on('download-started', (d) => { if (win && !win.isDestroyed()) win.webContents.send('browser:download', { started: d.name }); });
+browser.on('download-blocked', () => notify('A page tried to start many downloads at once. Aeva stopped the extra ones.'));
 ipcMain.handle('browser:bookmark', (_e, cmd, url) => {
   if (cmd === 'toggle') return browser.toggleBookmark();
   if (cmd === 'remove') return browser.removeBookmark(String(url || ''));
@@ -1646,13 +1668,14 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         if (a.action === 'find_file') {
           const r = await actions.lookup(a);
           const n = r.files ? r.files.length : 0;
-          console.log(`[actions] find_file "${a.query}": ${n} found`);
+          console.log(`[actions] find_file: ${n} found`); // not the words searched for: the log is plain text on the drive
           return { label: DoTags.describe(a), ok: r.ok !== false, message: r.ok === false ? 'the search did not work' : `${n} found`, note: r.note };
         }
         if (BROWSER_ACTIONS.includes(a.action)) {
-          // After the answer has read a page or the calendar, going to another site could carry
-          // what it read out in the address: the user confirms that (same site: no question).
-          if (a.action === 'browser_open' && privateData && browserLeavesSite(a.url)) {
+          // Going to another site could carry what the model has seen (a page, the calendar,
+          // memories, search results) out in the address. So a site other than the one shown asks
+          // first, unless the user named it in their question or bookmarked it.
+          if (a.action === 'browser_open' && browserLeavesSite(a.url) && !userNamedSite(a.url, questionText)) {
             const to = normalizeBrowserUrl(a.url);
             if (!to) return { action: a.action, label: DoTags.describe(a), ok: false, message: 'only web addresses (http or https) can be opened' };
             return askFirst(a, DoTags.describe(a), `Open ${to.slice(0, 500)} in the browser`);
@@ -1727,10 +1750,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         if (!a || DoTags.malformed(found.tag).length) {
           const context = full.slice(Math.max(0, full.length - text.length + found.at - 300));
           a = await repairAction(found.tag, context, controller.signal);
-          console.log(`[actions] repaired ${found.tag} -> ${a ? JSON.stringify(a) : 'nothing usable'}`);
+          console.log(`[actions] repaired a broken tag -> ${a ? a.action : 'nothing usable'}`);
         }
         const { result, note } = await runner.step(a, { signal: controller.signal });
-        console.log(`[steps] ${runner.results.length}: ${result.label}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'} (${result.message})`);
+        // The action's name, not its label: labels carry what was typed, titles, addresses.
+        console.log(`[steps] ${runner.results.length}: ${result.action || 'action'}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
         if (controller.signal.aborted) throw new Error('stopped'); // reported as stopped below
         searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: note });
@@ -1753,7 +1777,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         if (controller.signal.aborted) throw err;
         result = { sources: [], error: err.message, note: `[Web search for "${found.query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
       }
-      console.log(`[search] "${found.query}": ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
+      console.log(`[search] ${found.query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
       if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
       sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
       reply({ type: 'sources', sources });
@@ -1832,7 +1856,7 @@ async function condenseDocuments(history, { plan, reply, signal }) {
           return text;
         },
       });
-      console.log(`[workflow] read "${p.name}" (${p.text.length} characters) in ${Math.round((Date.now() - started) / 1000)} s`);
+      console.log(`[workflow] read a document (${p.text.length} characters) in ${Math.round((Date.now() - started) / 1000)} s`);
       parts.push({ type: 'text', text: notes });
     }
     reply({ type: 'condensed', index: i, parts });
@@ -1851,7 +1875,7 @@ async function repairAction(raw, context, signal) {
       responseFormat: { type: 'json_schema', json_schema: { name: 'action', schema: ACTION_SCHEMA } },
     })) text += d.content || '';
   } catch (err) {
-    console.log(`[actions] could not restate ${raw}: ${err.message}`);
+    console.log(`[actions] could not restate a broken tag: ${err.message}`);
     return null;
   }
   return fromJson(text);

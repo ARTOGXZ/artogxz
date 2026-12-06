@@ -21,6 +21,7 @@
 const EventEmitter = require('events');
 const crypto = require('crypto');
 const { agentCode, formatSnapshot } = require('./browser-page');
+const { BLOCKED } = require('./actions');
 
 const PARTITION = 'aeva-browser'; // no "persist:": nothing written to disk by Chromium
 const WORLD = 1077;                // the isolated world the page script runs in
@@ -30,6 +31,7 @@ const SAVE_EVERY_MS = 2 * 60 * 1000;
 const MAX_BOOKMARKS = 40;
 
 const MAX_DOWNLOADS = 20; // shown in the list (finished ones drop off first)
+const BURST = { count: 5, ms: 60 * 1000 }; // more downloads than this in a minute: a page spamming them
 
 // A free name in the folder: "report.pdf", then "report (2).pdf", "report (3).pdf"...
 function freePath(dir, name, exists) {
@@ -236,6 +238,16 @@ class AevaBrowser extends EventEmitter {
 
   startDownload(item) {
     const fs = require('fs');
+    // A page can start downloads without a click: more than a few in a minute are stopped.
+    const now = Date.now();
+    this.recentDownloads = (this.recentDownloads || []).filter((t) => now - t < BURST.ms);
+    if (this.recentDownloads.length >= BURST.count) {
+      item.cancel();
+      this.log('[browser] a download was stopped: too many in a minute');
+      this.emit('download-blocked');
+      return;
+    }
+    this.recentDownloads.push(now);
     let dir = this.downloadsDir();
     try { fs.mkdirSync(dir, { recursive: true }); } catch { dir = require('os').homedir(); }
     const file = freePath(dir, item.getFilename(), (p) => fs.existsSync(p) || this.downloads.some((d) => d.path === p && d.state === 'progressing'));
@@ -259,11 +271,11 @@ class AevaBrowser extends EventEmitter {
       d.received = item.getReceivedBytes();
       d.state = state; // completed | cancelled | interrupted
       d.item = null;
-      this.log(`[browser] download ${state}: ${d.name}`);
+      this.log(`[browser] download ${state} (${require('path').extname(d.name) || 'no extension'})`); // not the name: the log is plain text
       this.emitState();
       this.emit('download-done', { name: d.name, state });
     });
-    this.log(`[browser] downloading ${d.name}`);
+    this.log('[browser] downloading a file');
     this.emitState();
     this.emit('download-started', { name: d.name });
   }
@@ -278,6 +290,10 @@ class AevaBrowser extends EventEmitter {
     if (cmd === 'show') { if (shell) shell.showItemInFolder(d.path); return { ok: true }; }
     if (cmd === 'open') {
       if (d.state !== 'completed') return { error: 'It hasn\'t finished downloading.' };
+      // Programs, scripts and installers from a web page are never started from here (a site
+      // could drop a .command or .app); the user can find them in the folder.
+      const ext = require('path').extname(d.name).slice(1).toLowerCase();
+      if (BLOCKED.has(ext)) return { error: `Aeva doesn't open programs, scripts or installers (.${ext}) from the web. Use "Show in Finder" if you trust it.` };
       if (shell) return shell.openPath(d.path).then((err) => (err ? { error: err } : { ok: true }));
       return { ok: true };
     }
@@ -549,7 +565,7 @@ class AevaBrowser extends EventEmitter {
     const loc = await this.run('locate', at);
     if (!loc || loc.error) return { ok: false, message: 'The page has changed since then, so nothing was clicked. Ask again.' };
     await this.click(at, loc);
-    this.log(`[browser] clicked “${p.label}” after the user confirmed`);
+    this.log('[browser] clicked after the user confirmed');
     return { ok: true, message: `Clicked “${p.label}”` };
   }
 }

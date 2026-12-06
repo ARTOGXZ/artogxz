@@ -145,6 +145,12 @@ async function ask(win, text) {
   assert.deepStrictEqual(form, { name: 'Jane Doe', country: 'in', pw: 'hunter-secret-123', bio: '', title: 'Profile – Test site' });
   ok('the profile was filled in (name, country), the password untouched, nothing saved yet');
 
+  // Nothing the user or Aeva typed into the page is in the plain-text log on the drive.
+  const aevaLog = fs.readFileSync(path.join(dataDir, 'logs', 'aeva.log'), 'utf8');
+  assert.doesNotMatch(aevaLog, /Jane Doe|guessed-password|India/);
+  assert.match(aevaLog, /\[steps\] 2: browser_type: ok/);
+  ok('aeva.log records the steps (browser_type: ok) but not the text typed into the page');
+
   await win.waitForSelector('.confirm-card .btn:not(.ghost)');
   const cardTitle = await win.textContent('.confirm-card .confirm-title');
   assert.match(cardTitle, /browser/);
@@ -157,6 +163,18 @@ async function ask(win, text) {
   console.log('   confirm card:', await win.textContent('.confirm-card'));
   assert.strictEqual(await inPane(app, 'document.title'), 'Saved');
   ok('Confirm clicked "Save profile" (the page saved)');
+
+  // A site the user didn't name: opening it waits for Confirm (it could carry what Aeva has
+  // seen out in its address). Cancel: nothing is opened.
+  const before2 = (await win.evaluate(() => pai.browserState())).url;
+  const r2 = await ask(win, 'show me the news');
+  assert.strictEqual(r2.actions[0].action, 'browser_open');
+  assert.ok(r2.actions[0].pending, 'waits for Confirm');
+  assert.match(r2.actions[0].confirmText, /news\.example\.org/);
+  await win.click('.msg:last-of-type .confirm-card .btn.ghost');
+  await win.waitForTimeout(400);
+  assert.strictEqual((await win.evaluate(() => pai.browserState())).url, before2);
+  ok('a site the user didn\'t name opens only after Confirm (Cancel: the page stays)');
 
   // Bookmark the page with the star: a chip appears in the bar, and the page view moves down for it.
   const viewTop = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').contentView.children.find((c) => c.webContents).getBounds().y);

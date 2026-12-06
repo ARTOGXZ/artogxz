@@ -436,7 +436,30 @@ function settingsTab() {
   const g1 = el('div', 'group');
   g1.append(switchCell('Let the AI remember things and save notes', settings.memoryEnabled, (v) => saveSetting({ memoryEnabled: v })));
   g1.append(switchCell('Keep each chat when I start a new one', settings.saveChats, (v) => saveSetting({ saveChats: v })));
+  g1.append(switchCell('Learn from how I use Aeva', settings.learnHabits !== false, (v) => saveSetting({ learnHabits: v })));
   box.append(g1);
+
+  // What Aeva has noticed (lib/habits.js): the apps, sites, timers and music commands the user
+  // asks for, and when. Kept in the vault; never in Incognito mode.
+  box.append(el('p', 'group-title', 'What Aeva has noticed'));
+  const habitsBox = el('div', 'group');
+  const habitsList = el('div', 'cell stack');
+  habitsList.append(el('span', 'muted small', 'Loading…'));
+  habitsBox.append(habitsList);
+  box.append(habitsBox);
+  pai.habitsList().then((list) => {
+    habitsList.replaceChildren();
+    if (!list) { habitsList.append(el('span', 'muted small', 'Unlock the vault to see it.')); return; }
+    if (!list.length) { habitsList.append(el('span', 'muted small', 'Nothing yet. After you ask for the same thing three times in a month (an app, a site, a timer, music), it shows here.')); return; }
+    for (const t of list) habitsList.append(el('div', 'small', `• You ${t}`));
+    const forget = el('button', 'btn ghost', 'Forget what Aeva noticed');
+    forget.onclick = async () => {
+      await pai.habitsForget();
+      habitsList.replaceChildren(el('span', 'muted small', 'Forgotten.'));
+    };
+    habitsList.append(forget);
+  }).catch(() => { habitsList.replaceChildren(el('span', 'muted small', 'Couldn\'t read it.')); });
+  box.append(el('p', 'footnote', 'Aeva keeps what you ask her to do on this computer (which app, which site, how long a timer, music and volume, devices) and when, encrypted in this vault, to understand "the usual" and pick sensible defaults. Never file names, searches, calendar events, pages or what you type. Say "Aeva, incognito mode" for a chat where nothing is saved, remembered or learned.'));
 
   // Lock automatically: on by default. Off, the vault stays open until "Lock now" or quitting.
   const autoOn = settings.vaultAutoLockOn !== false;

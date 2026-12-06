@@ -64,6 +64,8 @@ const IgnoreTag = /^<\s*ignore\b/i;
 const VOICE_NOTE = '[Spoken question: your answer will be read aloud. Answer in one to three short spoken sentences, like a capable assistant talking, with no lists, tables, headings or links. '
   + 'For an action, say in a few words what you are doing. Give a longer answer only if the user asks for detail or steps.]';
 const VOICE_MAX_TOKENS = 400;
+// Incognito mode: the model is told, so it doesn't offer to remember or save anything.
+const INCOGNITO_NOTE = '[Incognito mode is on: nothing from this chat is saved, remembered or learned. Do not write remember, forget or save tags; if the user asks you to remember something, say Incognito mode is on and they can say "exit incognito mode" first.]';
 // Added when the question mentions templates or skills: how to draft one for the user to
 // approve (renderer/drafttags.js). Nothing is saved until they press Save.
 function draftNote(canAct) {
@@ -138,6 +140,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   tailnetDrive: false,  // Tailscale from the drive (lib/tailnet.js)
   tailnetName: 'aeva',  // its device name in the tailnet
   webSearch: true,      // the assistant may search the web when a question needs it
+  learnHabits: true,    // learn from what the user asks Aeva to do (lib/habits.js), in the vault
   factCheck: true,      // before answering a question that states facts, check the web first (lib/factcheck.js)
   preferences: DEFAULT_PREFERENCES, // how the user wants answers, added to every prompt
   remoteAccess: false,  // Phone & iPad: serve a chat page on the local network for paired devices
@@ -152,6 +155,14 @@ if (!settings.get().voiceIntroduced) settings.set({ speakAnswers: true, voiceInt
 Vault.cleanStaleTemp(); // decrypted copies left behind if the app was closed abruptly
 const vault = new Vault({ dir: paths.vault });
 const memory = new Memory({ vault });
+// Incognito mode ("Aeva, incognito mode"): nothing from the chat is saved or remembered, no
+// habits are learned, and browser visits and searches aren't written to network.log. Not kept
+// across a restart.
+let incognito = false;
+// What the user asks Aeva to do, to learn their habits (lib/habits.js); in the vault only.
+const { Habits } = require('./lib/habits');
+const habits = new Habits({ vault, enabled: () => settings.get().learnHabits !== false && !incognito });
+const learn = (a) => habits.record(a).catch((err) => console.log(`[habits] not kept: ${err.message}`));
 const CURRENT_CHAT = '.app/current-chat.json';
 let lastActivity = Date.now();
 const engine = new Engine(paths.logs);
@@ -270,6 +281,7 @@ const guard = new NetGuard({
     mail: process.env.PORTABLE_AI_IMAP_HOST ? [process.env.PORTABLE_AI_IMAP_HOST] : [],
   },
 });
+guard.quiet = () => incognito;
 const transport = electronTransport(net);
 
 // Hide my IP address (Settings → Answers): searches, the pages Aeva reads and the weather go
@@ -664,6 +676,7 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
     // The answer has ended, so nothing else will clear "Aeva is working on this page".
     if (p.a.action.startsWith('browser_') && !active.size) browser.setWorking(false);
     console.log(`[actions] confirmed ${p.a.action}: ${r.ok ? 'done' : 'failed'}`);
+    if (r.ok) learn(p.a);
     return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.message}` : `Didn't work: ${r.message}` };
   }
   const p = pendingCalendar.get(String(confirmId));
@@ -1225,7 +1238,7 @@ async function setBrowserPane(open) {
 async function openLinkClicked(url) {
   if (settings.get().linksInAeva !== false) {
     try {
-      if (await setBrowserPane(true) && browser.isOpen) { browser.nav('go', url); return; }
+      if (await setBrowserPane(true) && browser.isOpen) { browser.nav('go', url); learn({ action: 'browser_open', url }); return; }
     } catch (err) {
       console.error(`[browser] link: ${err.message}`);
     }
@@ -1572,6 +1585,7 @@ ipcMain.handle('chat:load', async () => {
   try { return JSON.parse((await vault.readText(CURRENT_CHAT)) || '[]'); } catch { return []; }
 });
 ipcMain.handle('chat:save', async (_e, history) => {
+  if (incognito) return true; // nothing from an incognito chat is written anywhere
   if (!vault.exists()) { writeJson(plainChat, history); return true; }
   if (!vault.unlocked) return false;
   await vault.writeText(CURRENT_CHAT, JSON.stringify(history), 'application/json');
@@ -1637,7 +1651,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     history = await condenseDocuments(history, { plan, reply, signal: controller.signal });
     // The weather is refreshed in the background (every 10 minutes); answers never wait for it.
     live.refresh().then((s) => publish({ live: s })).catch(() => {});
-    const useMemory = Boolean(settings.get().memoryEnabled);
+    const useMemory = Boolean(settings.get().memoryEnabled) && !(local && incognito);
     let memoryBlock = '';
     let notes = '';
     if (useMemory && !vault.exists()) {
@@ -1650,6 +1664,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         notes = await memory.relevantBlock(question, plan.tierId);
       } catch (err) {
         console.error(`[memory] ${err.message}`);
+      }
+    }
+    // Habits Aeva noticed (lib/habits.js): with the vault open, not in Incognito.
+    if (local && !incognito) {
+      try {
+        const hb = await habits.patternsBlock();
+        if (hb) memoryBlock = [memoryBlock, hb].filter(Boolean).join('\n');
+      } catch (err) {
+        console.error(`[habits] ${err.message}`);
       }
     }
     const canSearch = Boolean(settings.get().webSearch);
@@ -1688,7 +1711,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
     const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
-      byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : ''].filter(Boolean).join('\n\n');
+      byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
       system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote,
@@ -1870,6 +1893,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           console.log(`[actions] repaired a broken tag -> ${a ? a.action : 'nothing usable'}`);
         }
         const { result, note } = await runner.step(a, { signal: controller.signal });
+        if (local && a && result.ok && !result.pending) learn(a);
         // The action's name, not its label: labels carry what was typed, titles, addresses.
         console.log(`[steps] ${runner.results.length}: ${result.action || 'action'}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
@@ -1905,6 +1929,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const a = url ? { action: 'open_url', url } : missed;
       if (a) {
         const { result } = await runner.step(a, { signal: controller.signal });
+        if (local && result.ok && !result.pending) learn(a);
         console.log(`[actions] the answer wrote no command; the app did it from ${url ? 'the link' : 'the answer'}: ${a.action}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
       }
@@ -2036,16 +2061,26 @@ async function missedAction(question, answer, signal) {
 
 ipcMain.on('chat:stop', (_e, id) => { const c = active.get(id); if (c) c.abort(); });
 
+ipcMain.handle('incognito:set', (_e, on) => {
+  incognito = Boolean(on);
+  console.log(`[incognito] ${incognito ? 'on' : 'off'}`);
+  publish({ incognito });
+  return incognito;
+});
+// Settings → Vault: what Aeva has noticed, and forgetting it.
+ipcMain.handle('habits:list', async () => (habits.available ? (await habits.patterns()).map((p) => p.text) : null));
+ipcMain.handle('habits:forget', () => habits.forgetAll());
+
 ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -2713,7 +2748,7 @@ vaultCall('attach', async (rel) => {
   return { name: rel.split('/').pop(), type: item.type, base64: (await vault.readBuffer(rel)).toString('base64') };
 });
 vaultCall('archive', async (history) => {
-  if (!settings.get().saveChats || !Array.isArray(history)) return null;
+  if (incognito || !settings.get().saveChats || !Array.isArray(history)) return null;
   const readable = (t) => Points.extract(MemTags.display(t, { linkable: false }).text, { linkable: false }).text;
   return memory.archiveChat(history, readable);
 });

@@ -1,5 +1,5 @@
 'use strict';
-/* global PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -159,6 +159,7 @@ function renderTorSetting() {
 function applyState(s) {
   const before = app;
   app = s;
+  showIncognito(Boolean(s.incognito));
   if (JSON.stringify(before.tor || null) !== JSON.stringify(s.tor || null) && !$('#sheet-settings').hidden
     && navStack[navStack.length - 1] === 'answers') renderTorSetting();
   if (typeof briefState === 'function') briefState();
@@ -1103,6 +1104,13 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   if (current || app.phase !== 'ready') return null;
   if (pending.some((p) => p.busy)) return null;
   const text = spoken != null ? spoken : input.value.trim();
+  // "Aeva, incognito mode" / "exit incognito mode": done by the app, never sent or saved.
+  const inc = !pending.length && PaiIncognito.command(text);
+  if (inc) {
+    if (spoken == null) { input.value = ''; autoSize(); updateSend(); }
+    setIncognito(inc === 'on', byVoice);
+    return null;
+  }
   if (!text && !pending.length && !extraParts) return null;
 
   const parts = [];
@@ -1481,6 +1489,43 @@ async function endDictation(d, keep = true) {
   }
   listener.refresh().catch(() => {});
 }
+
+// ---------- Incognito mode ----------
+// On: the chat on screen is put aside (not saved, not lost) and a new one starts; nothing in it
+// is saved, remembered or learned (main.js). Off: the incognito chat is dropped and the one put
+// aside comes back. A restart always starts with it off.
+let chatBeforeIncognito = null;
+function showIncognito(on) {
+  document.body.classList.toggle('incognito', on);
+  const bar = document.getElementById('incognito-bar');
+  if (bar) bar.hidden = !on;
+}
+async function setIncognito(on, byVoice = false) {
+  const tell = (t) => { if (byVoice && settings.speakVoiceReplies !== false) speaker.enqueue(t); toast(t, 'info', 3500); };
+  if (on === Boolean(app.incognito)) { tell(on ? 'Incognito mode is already on.' : 'Incognito mode is already off.'); return; }
+  if (current) pai.stop(current.id);
+  speaker.stop();
+  if (on) {
+    await pai.setIncognito(true);
+    chatBeforeIncognito = history;
+    history = [];
+    pending = [];
+    renderPending();
+    renderWelcome();
+    showIncognito(true);
+    tell('Incognito mode on. Nothing from now on is saved, remembered or learned.');
+  } else {
+    history = chatBeforeIncognito || [];
+    chatBeforeIncognito = null;
+    await pai.setIncognito(false);
+    showIncognito(false);
+    renderHistory();
+    pai.saveChat(history);
+    tell('Incognito mode off. The incognito chat is gone.');
+  }
+  if (byVoice && settings.conversation !== false) afterSpeech(() => listenFor('conversation'));
+}
+document.getElementById('incognito-exit').onclick = () => setIncognito(false);
 
 // A spoken "yes" or "no" that answers the Confirm card of the latest answer, or null.
 function voiceDecision(text) {
@@ -2362,7 +2407,7 @@ $('#btn-new').onclick = async () => {
     && !window.confirm('The vault is locked, so this chat can\'t be kept. Start a new chat anyway?')) return;
   if (current) pai.stop(current.id);
   speaker.stop();
-  if (hasAnswer && v.unlocked) {
+  if (hasAnswer && v.unlocked && !app.incognito) {
     await pai.vault('archive', history);
     if (settings.saveChats) toast('Chat saved in your vault', 'ok', 2200);
   }

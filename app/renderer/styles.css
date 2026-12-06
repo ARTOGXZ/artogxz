@@ -859,6 +859,9 @@ body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--eas
 #bw-lock.insecure { color: var(--orange); font-weight: 700; }
 #bw-working { display: flex; align-items: center; gap: 8px; margin: 0 8px 6px; padding: 5px 6px 5px 10px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
 #bw-working .btn { margin-left: auto; padding: 3px 10px; font-size: 12px; }
+#incognito-bar { display: flex; align-items: center; gap: 8px; margin: 0 10px 6px; padding: 5px 6px 5px 10px; border-radius: 10px; background: rgba(120, 120, 140, 0.18); color: var(--text, inherit); font-size: 12px; font-weight: 600; }
+#incognito-bar[hidden] { display: none; }
+#incognito-bar .btn { margin-left: auto; padding: 3px 10px; font-size: 12px; }
 .bw-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
 body:not(.motion-off) .bw-pulse { animation: breathe 1.2s ease-in-out infinite; }
 #browser-view { flex: 1; margin: 0 6px 6px; border-radius: 12px; background: var(--fill-2); } /* behind the page view: a gap never shows white */

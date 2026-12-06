@@ -49,6 +49,9 @@ class NetGuard {
     this.logFile = logDir ? path.join(logDir, 'network.log') : null;
     this.now = now;
     this.recent = []; // the last connections and refusals, for Settings
+    // Incognito mode (main.js): the sites visited in the browser and the searches' hosts are
+    // not written down. Refusals still are: they are about safety, not about the user.
+    this.quiet = () => false;
   }
 
   // Throws if this purpose may not connect there. Returns the URL object.
@@ -81,6 +84,7 @@ class NetGuard {
   }
 
   record(purpose, host, ok, why = '') {
+    if (ok && (purpose === 'browser' || purpose === 'search') && this.quiet()) return;
     const entry = { at: this.now().toISOString(), purpose, host, ok, why };
     this.recent.push(entry);
     if (this.recent.length > 200) this.recent.shift();

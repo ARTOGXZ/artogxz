@@ -51,7 +51,7 @@
   // raw answer only at sentence ends that are outside tags and code blocks, and only
   // before anything still unfinished, then cleans each finished piece on its own.
   // prepare(raw) turns a piece into display text (tags resolved).
-  const TAGS = 'point|remember|forget|save|search|do';
+  const TAGS = 'point|remember|forget|save|search|do|message_draft';
   const WHOLE = new RegExp(`<(${TAGS})\\b[^>]*?(?:/>|>[\\s\\S]*?</\\1\\s*>)|\`\`\`[\\s\\S]*?\`\`\``, 'gi');
   const OPENING = new RegExp(`<(?:${TAGS})\\b|\`\`\``, 'gi');
   const BOUNDARY = /[.!?…]+["'”’)\]]*(?=\s)|\n/g;

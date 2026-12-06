@@ -191,7 +191,20 @@ function mailRow(it, line, extra) {
   c.append(top, el('div', 'brief-subject', it.subject));
   if (line) c.append(el('div', 'brief-line', line));
   if (extra) c.append(extra);
-  if (it.open) { const b = el('div', 'brief-actions'); b.append(openButton(it.open)); c.append(b); }
+  const acts = el('div', 'brief-actions');
+  if (it.open) acts.append(openButton(it.open));
+  // Important mail from a real address: Aeva drafts a reply in the chat (nothing is sent by itself).
+  if (it.category && it.address && /@/.test(it.address)) {
+    const r = el('button', 'pill', 'Draft a reply');
+    r.onclick = () => {
+      if (typeof closeSheets === 'function') closeSheets();
+      const input = document.querySelector('#input');
+      input.value = `Draft a reply to this email from ${it.from} <${it.address}>, subject "${it.subject}". What it says, in short: ${line || it.summary || ''}`;
+      if (typeof send === 'function') send();
+    };
+    acts.append(r);
+  }
+  if (acts.childNodes.length) c.append(acts);
   return c;
 }
 

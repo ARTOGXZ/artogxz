@@ -926,3 +926,5 @@ html.swapping *, html.swapping *::before, html.swapping *::after { transition: n
 .digest-body h2 { font-size: 14px; margin: 10px 0 4px; }
 .digest-body ul { margin: 0 0 6px; padding-left: 18px; }
 .activity-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.message-card .field { margin-top: 6px; }
+.message-card textarea.field { resize: vertical; }

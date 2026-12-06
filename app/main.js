@@ -198,6 +198,22 @@ async function runUndo(u) {
   if (u.kind === 'action') return routineStepInner(u.action);
   return { ok: false, message: 'unknown' };
 }
+// A drafted email sent with its Send button (renderer/messages-ui.js): the user pressed it.
+ipcMain.handle('mail:send', async (_e, to, subject, body) => {
+  const g = accounts.get('gmail');
+  if (!g) return { ok: false, message: 'Gmail is not connected (Settings → Mail & Calendar).' };
+  const list = String(to || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const label = `Send an email to ${list.join(', ') || '(nobody)'}: ${String(subject || '').slice(0, 80)}`;
+  try {
+    await Smtp.sendMail({ ...smtpOptions, user: g.user, password: g.password, to: list, subject: String(subject || '').slice(0, 200) || '(no subject)', text: String(body || '').slice(0, 20000), guard });
+    did({ action: 'email_send' }, { ok: true, label }, 'chat');
+    console.log(`[mail] a drafted email was sent (${list.length} recipient${list.length === 1 ? '' : 's'})`);
+    return { ok: true, message: `Sent to ${list.join(', ')}` };
+  } catch (err) {
+    did({ action: 'email_send' }, { ok: false, label, message: err.message }, 'chat');
+    return { ok: false, message: err.message };
+  }
+});
 ipcMain.handle('activity:list', () => activity.list().slice().reverse());
 ipcMain.handle('activity:undo', (_e, id) => activity.undo(String(id), runUndo));
 ipcMain.handle('activity:clear', () => { activity.clear(); return true; });

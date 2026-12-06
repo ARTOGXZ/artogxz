@@ -84,6 +84,9 @@ function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false
   ].join('\n');
 }
 
+// Writing a message for the user (renderer/messagetags.js): shown as a draft they send themselves.
+const MESSAGE_RULES = 'Drafting messages: when the user asks you to write, draft or reply to an email or a WhatsApp message, write it inside <message_draft kind="email" to="address if the user gave one" subject="a short subject">the email body</message_draft> or <message_draft kind="whatsapp" to="phone number with country code if given">the message</message_draft>, with one short sentence before it. The app shows it as a draft the user can edit: they send an email with the Send button (from their Gmail) or in Gmail, and a WhatsApp message in WhatsApp Web, themselves. Never say it was sent. Use only addresses and numbers the user gave; never invent one.';
+
 // The chat model never gets the user's mail (the morning summary is made separately, in
 // lib/brief.js). Without this, a small model "finds" emails and makes up their details.
 const NO_MAIL_RULE = 'You cannot read the user\'s email, messages, contacts or other accounts in this chat, and nothing here gives you their contents. '
@@ -133,6 +136,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ];
   if (canAct) lines.push(actionRules(platform, shortcuts, devices, linksInAeva));
+  if (canAct) lines.push(MESSAGE_RULES);
   if (canAct && canCalendar) lines.push(CALENDAR_RULES);
   if (canAct && canBrowse) lines.push(BROWSER_RULES);
   else if (canAct) lines.push('Browser: if the user wants you to do something on a website (fill in a form, edit their profile or site), write <do action="browser_open" url="https://the.site"/>: it opens Aeva\'s browser pane next to you, and the app then tells you how to use the page. The user signs in there themselves.');

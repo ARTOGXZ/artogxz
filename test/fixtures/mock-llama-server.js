@@ -378,6 +378,13 @@ http.createServer((req, res) => {
         text = `## ${(said.match(/### Topic: ([^\n]+)/) || [])[1] || 'Topic'}\n- Something new happened [${nums[0] || 1}].${paper[1] ? `\n\n## New research papers\n- **${paper[2].trim()}**: it is faster [${paper[1]}].` : ''}`;
       }
       if (/^You write the body of one email/.test(r.messages[0].content)) text = `Hi team,\n\n${(said.match(/Instruction: (.*)$/m) || [])[1] || ''}\n\nThanks`;
+      // Drafting messages (renderer/messagetags.js).
+      if (/<message_draft kind="email"/.test(r.messages[0].content) && /write an email to (\S+@\S+)/i.test(asked)) {
+        text = `Here is a draft.\n<message_draft kind="email" to="${asked.match(/write an email to (\S+@\S+)/i)[1]}" subject="Friday review">Hi Sam,\n\nSee you at the review on Friday at 3.\n\nArto</message_draft>`;
+      }
+      if (/<message_draft kind="email"/.test(r.messages[0].content) && /whatsapp/i.test(asked) && /draft/i.test(asked)) {
+        text = 'Sure.\n<message_draft kind="whatsapp" to="+91 98765 43210">Running 10 minutes late!</message_draft>';
+      }
       // Setting up a digest from the chat.
       if (/<do action="automation"/.test(r.messages[0].content) && /give me a daily digest on/i.test(asked)) {
         text = 'Here it is to confirm. <do action="automation" kind="digest" topics="AR/VR, spatial design" time="08:00" days="weekdays" papers="true"/>';

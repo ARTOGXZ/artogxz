@@ -1,5 +1,5 @@
 'use strict';
-/* global renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -109,7 +109,7 @@ document.addEventListener('click', (e) => {
 // The model's answer with its tags turned into clickable markers.
 // tor: the answer searched through Tor (shown in purple).
 function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false, memory = null) {
-  const acted = PaiDoTags.display(PaiDraftTags.display(text, { streaming }), { streaming, results: actions });
+  const acted = PaiDoTags.display(PaiDraftTags.display(PaiMessageTags.display(text, { streaming }), { streaming }), { streaming, results: actions });
   const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming, tor }), sources);
   const shown = PaiMemTags.display(searched, { results: memory && memory.length ? memory : null }).text;
   const r = PaiPoints.extract(shown, { imageSize: screen && screen.imageSize, linkable: Boolean(screen) });
@@ -847,6 +847,7 @@ function addMeta(wrap, m) {
   if (typeof calendarCards === 'function') calendarCards(wrap, m); // calendar changes to confirm (mail-ui.js)
   memoryCard(wrap, m);
   if (typeof draftCards === 'function') draftCards(wrap, m); // templates and skills to save (skills-ui.js)
+  if (typeof messageCards === 'function') messageCards(wrap, m); // email and WhatsApp drafts (messages-ui.js)
   searchCard(wrap, m);
 }
 
@@ -1257,7 +1258,7 @@ pai.onChat((ev) => {
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
       tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
-      actions: ev.actions || [], drafts: ev.drafts || [], skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
+      actions: ev.actions || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;

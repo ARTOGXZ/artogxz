@@ -168,8 +168,12 @@ const state = (win) => win.evaluate(() => ({ listening: listener.listening, hear
       return { n: u.length, shown: u[0] && u[0].display && u[0].display.text, answer: a && a.role === 'assistant' ? (a.display ? a.display.text : a.parts[0].text) : '' };
     });
     assert.strictEqual(q.n, 1, 'sent once');
+    // The accurate speech-to-text (Parakeet): only its words are sent. The fast one (Moonshine):
+    // the recording too, and its length shows only the speech was sent (not 30 s).
+    const fast = await win.evaluate(() => (app.stt && app.stt.kind) === 'fast');
     const secs = Number((q.answer.match(/audio: ([\d.]+) s/) || [])[1]);
-    assert.ok(secs > clip.length / 16000 && secs < clip.length / 16000 + 3, `the recording is the question, not 30 s (${secs} s)`);
+    if (fast) assert.ok(secs > clip.length / 16000 && secs < clip.length / 16000 + 3, `the recording is the question, not 30 s (${secs} s)`);
+    else assert.ok(!secs && q.shown && q.shown.split(/\s+/).length >= 2, `the words were sent, without the recording ("${q.shown}")`);
     console.log(`   written down: "${q.shown}"`);
     if (process.env.VOICE_TRACE) fs.writeFileSync(process.env.VOICE_TRACE, JSON.stringify(await win.evaluate(() => window.__trace)));
     if (process.env.VOICE_DEBUG) console.log('   timing:', await win.evaluate(() => JSON.stringify({ vt: voiceTiming, last: window.lastVoiceTiming, hasLog: typeof pai.voiceLog, svr: settings.speakVoiceReplies, sa: settings.speakAnswers, fn: typeof logVoiceTiming, src: String(pai.onChat).length })));
@@ -177,7 +181,7 @@ const state = (win) => win.evaluate(() => ({ listening: listener.listening, hear
     assert.ok(t && t.sent >= 0, 'the timing was measured');
     console.log(`   after the speaker stopped: recording closed ${Math.round(t.closed)} ms, sent ${Math.round(t.sent)} ms, written down ${Math.round(t.written)} ms, first words ${Math.round(t.words)} ms (stand-in model)`);
     assert.ok(t.written != null && t.written <= t.sent + 1, 'written down (and checked) before it was sent');
-    ok(`a spoken question was sent once (${secs} s of audio for a ${(clip.length / 16000).toFixed(1)} s question) and written down`);
+    ok(fast ? `a spoken question was sent once (${secs} s of audio for a ${(clip.length / 16000).toFixed(1)} s question) and written down` : 'a spoken question was sent once, as the written-down words');
 
     // Listening after the answer picks up the same sound again (the file loops); the model is
     // told it was picked up without a button and ignores it here: nothing is added.

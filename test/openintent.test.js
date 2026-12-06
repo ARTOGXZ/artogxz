@@ -36,3 +36,36 @@ test('the prompt says open_url uses the browser pane only when links open in Aev
   assert.match(systemPrompt({ ...base, linksInAeva: true }), /open_url[^\n]*browser pane next to the chat/);
   assert.doesNotMatch(systemPrompt({ ...base, linksInAeva: false }), /browser pane next to the chat/);
 });
+
+const { asksAction, claimsAction, RESTATABLE } = require('../app/lib/openintent');
+const DoTags = require('../app/renderer/dotags');
+const { actionRules } = require('../app/lib/prompt');
+const { Actions, missedPrompt, fromJson } = require('../app/lib/actions');
+
+test('a missed command: asked for, and the answer claims it (the self-test case)', () => {
+  assert.ok(asksAction('Open Safari.') && claimsAction('Opening Safari. Here it is to confirm'));
+  assert.ok(asksAction('Eva open a new chat.') && claimsAction('Starting a new chat.'));
+  assert.ok(asksAction('set a timer for 5 minutes') && claimsAction('Timer set for 5 minutes.'));
+  // Not a command, or the answer doesn't claim one: nothing is restated.
+  assert.ok(!asksAction('What does inflation mean?'));
+  assert.ok(!claimsAction('Safari is a web browser made by Apple.'));
+  assert.ok(!claimsAction('You can change it in the settings app.'));
+});
+
+test('restated commands never include links, files, browser commands or copy', () => {
+  for (const a of ['open_url', 'open_file', 'copy', 'browser_open', 'browser_type', 'browser_click']) assert.ok(!RESTATABLE.includes(a), a);
+  const m = missedPrompt('Open Safari.', 'Opening Safari.');
+  assert.match(m[1].content, /The user asked: Open Safari\./);
+  assert.deepStrictEqual(fromJson('{"action":"open_app","name":"Safari"}'), { action: 'open_app', name: 'Safari' });
+  assert.strictEqual(fromJson('{"action":"none"}'), null);
+});
+
+test('new_chat: a known command, offered to the model, shown as "Start a new chat"', async () => {
+  assert.deepStrictEqual(DoTags.parse('Starting a new chat. <do action="new_chat"/>'), [{ action: 'new_chat' }]);
+  assert.strictEqual(DoTags.malformed('<do action="new_chat"/>').length, 0);
+  assert.strictEqual(DoTags.describe({ action: 'new_chat' }), 'Start a new chat');
+  assert.match(actionRules('darwin'), /action="new_chat"/);
+  assert.deepStrictEqual(fromJson('{"action":"new_chat"}'), { action: 'new_chat' });
+  const r = await new Actions({ platform: 'darwin', home: '/tmp', run: async () => ({ code: 0 }) }).perform({ action: 'new_chat' });
+  assert.strictEqual(r.ok, true);
+});

@@ -27,6 +27,8 @@
 //                 values of the current user. Linux (GNOME): gsettings.
 //   dictate       the window listens and writes the user's next words, exactly, into
 //                 Documents/Aeva Notes/<date>.txt (lib/notes.js), then opens the note
+//   new_chat      the window starts a new, empty chat once the answer has been spoken (the same
+//                 as the new-chat button, including its question when the vault is locked)
 //   lock_screen   Windows and Linux lock. A Mac turns the screen off, which locks it when
 //                 the Mac asks for the password straight away (the usual setting).
 //
@@ -242,6 +244,7 @@ class Actions extends EventEmitter {
         case 'lock_screen': return done(...await this.lockScreen());
         // Carried out by the window: it listens and writes the words down (lib/notes.js).
         case 'dictate': return done(true, 'listening for the note');
+        case 'new_chat': return done(true, 'starting a new chat');
         default: return done(false, 'unknown action');
       }
     } catch (err) {
@@ -593,10 +596,26 @@ function repairPrompt(raw, context) {
       role: 'system',
       content: 'You restate one computer action as JSON. Actions: open_app (name), open_url (url), open_file (path), timer (hours, minutes, seconds, label), '
         + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute), '
-        + 'shortcut (name), copy (text), wifi (on), dark_mode (mode), lock_screen. '
+        + 'shortcut (name), copy (text), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat. '
         + 'Keep the values the assistant meant. If it is not one of these actions, use {"action": "none"}.',
     },
     { role: 'user', content: `The assistant wrote: ${String(context).slice(0, 600)}\n\nThe action tag it meant to write: ${String(raw).slice(0, 300)}` },
+  ];
+}
+
+// The model answered a request for a command with words only ("Opening Safari.") and no tag:
+// it restates the command it meant, as JSON, or "none".
+function missedPrompt(question, answer) {
+  return [
+    {
+      role: 'system',
+      content: 'You restate one computer action as JSON. Actions: open_app (name), open_file (path), timer (hours, minutes, seconds, label), '
+        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute), '
+        + 'shortcut (name), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat, device (device, command, value). '
+        + 'The assistant said it would do something but did not write the command. Give the action the user asked for and the assistant said it was doing. '
+        + 'If it is not clearly one of these actions, use {"action": "none"}.',
+    },
+    { role: 'user', content: `The user asked: ${String(question).slice(0, 400)}\n\nThe assistant answered (and did not write the command): ${String(answer).slice(0, 400)}` },
   ];
 }
 
@@ -611,4 +630,4 @@ function fromJson(text) {
   return DoTags.malformed(`<do ${attrs}/>`).length ? null : a;
 }
 
-module.exports = { ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson, Actions, parseWhen, BLOCKED, APP_NAME, macMediaScript, WIN_OPEN_APP, WIN_KEYS_SCRIPT, WIN_FIND, encodePs };
+module.exports = { ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, Actions, parseWhen, BLOCKED, APP_NAME, macMediaScript, WIN_OPEN_APP, WIN_KEYS_SCRIPT, WIN_FIND, encodePs };

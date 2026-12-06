@@ -175,6 +175,11 @@ http.createServer((req, res) => {
       if (r.response_format) {
         const nm = said.match(/meant to write: [^\n]*name="(\w+)"/);
         text = nm ? JSON.stringify({ action: 'open_app', name: nm[1] }) : '{"action":"none"}';
+        // A command said but not written (main.js missedAction): restate it from the question.
+        if (/did not write the command/.test(r.messages[0].content)) {
+          const app = said.match(/The user asked: (?:please )?open (\w+)/i);
+          text = app ? JSON.stringify({ action: 'open_app', name: app[1] }) : /new chat/i.test(said) ? '{"action":"new_chat"}' : '{"action":"none"}';
+        }
       }
       // Morning summary (lib/brief.js): JSON in the shape the schema asks for.
       if (r.response_format && /You sort and summarize the user's email/.test(r.messages[0].content)) {
@@ -203,6 +208,11 @@ http.createServer((req, res) => {
       if (/<do action="open_app"/.test(r.messages[0].content)) {
         const open = asked.match(/^open (\w+)/i);
         if (open) text = `Opening ${open[1]}. <do action="open_app" name="${open[1]}"/>`;
+        // Like Gemma 4 E4B in the self-test: says it, writes no tag.
+        const said2 = asked.match(/^please open (\w+)/i);
+        if (said2) text = `Opening ${said2[1]}. Here it is to confirm.`;
+        if (/^start a new chat/i.test(asked)) text = 'Starting a new chat. <do action="new_chat"/>';
+        if (/^new chat please/i.test(asked)) text = 'Starting a new chat.';
         const broken = asked.match(/^open broken (\w+)/i);
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
         if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';

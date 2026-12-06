@@ -53,6 +53,7 @@ function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false
     platform !== 'win32' ? '<do action="wifi" on="false"/>  turn Wi-Fi off (on="true": on)' : '',
     '<do action="dark_mode" mode="on"/>  dark mode on, off or toggle',
     '<do action="lock_screen"/>  lock the screen',
+    '<do action="new_chat"/>  start a new, empty chat in this window (when the user asks for a new chat, to start over or to clear the chat). Answer only "Starting a new chat." with the tag.',
     '<do action="dictate"/>  take a note by dictation: after your answer the app writes down everything the user says next, word for word, into a text file (Documents/Aeva Notes) and opens it; they finish by pausing or saying "stop". Use it when they ask you to take a note, take dictation, or type or write down what they say next. Answer only "Go ahead." with the tag.',
     platform === 'darwin' && shortcuts.length
       ? `<do action="shortcut" name="exact name"/>  run one of the user's Shortcuts. Theirs are: ${shortcuts.map((s) => `"${s}"`).join(', ')}. Only these exist; use one when it clearly matches what they ask (for example a Focus or Do Not Disturb shortcut).`

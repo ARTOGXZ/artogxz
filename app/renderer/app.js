@@ -1266,6 +1266,8 @@ pai.onChat((ev) => {
     // "Take a note": once Aeva has said "Go ahead", write down what is said next.
     const dictate = !ev.stopped && msg.actions.some((x) => x.action === 'dictate' && x.ok);
     if (dictate) afterSpeech(startDictation);
+    // "Open a new chat": once the answer has been spoken, the same as the new-chat button.
+    else if (!ev.stopped && msg.actions.some((x) => x.action === 'new_chat' && x.ok)) afterSpeech(() => $('#btn-new').onclick());
     // Conversation mode: after a spoken answer to a spoken question, listen for the reply.
     else if (c.byVoice && !ev.stopped && settings.conversation !== false) afterSpeech(() => listenFor('conversation'));
     if (msg.memory.some((x) => x.ok)) {
@@ -1336,8 +1338,15 @@ const listener = new PaiListen.Listener({
     interruption = null;
     const note = cut ? [{ type: 'text', text: cut.heard ? `[The user interrupted your previous answer while you were speaking. They heard it up to: "${cut.heard}" and not the rest.]` : '[The user interrupted your previous answer as you started speaking; they heard none of it.]' }] : [];
     const recording = () => [{ type: 'audio', data: PaiMedia.encodeWav(samples, PaiListen.RATE) }];
+    // The words speech-to-text wrote down are the question. The model gets the recording only
+    // when there are no words (speech-to-text off or failed), or with the fast speech-to-text
+    // (Moonshine) as well as the words, to correct them. Sent the recording alone, Gemma 4 E4B
+    // misheard "open a new chat" that Parakeet wrote down right, and said it didn't understand
+    // the language.
+    let withAudio = false;
     const sendNow = (text) => {
-      const sent = hears ? send([...note, ...recording()], label, true, mode) : send(note.length ? note : null, label, true, mode, text);
+      withAudio = hears && (!text || (app.stt && app.stt.kind) === 'fast');
+      const sent = withAudio ? send([...note, ...recording()], label, true, mode, text || undefined) : send(note.length ? note : null, label, true, mode, text);
       if (sent) { timing.sent = performance.now(); current.timing = timing; voiceTiming = timing; }
       return sent;
     };
@@ -1378,7 +1387,7 @@ const listener = new PaiListen.Listener({
       whenIdle(() => {
         if (gen !== voiceGen) return;
         const sent = sendNow(text);
-        if (sent && hears) addTranscript(sent, text);
+        if (sent && withAudio) addTranscript(sent, text);
       });
     });
   },
@@ -1870,7 +1879,7 @@ function renderVoiceSetting() {
   $('#set-stt-model').value = settings.sttModel === 'fast' ? 'fast' : 'accurate';
   $('#stt-note').textContent = !st.available
     ? 'Speech-to-text isn\'t on this drive. Run the drive setup again to add it (about 0.8 GB).'
-    : `Writes down what you said, offline, in English (${st.model}). A recording with no words in it isn't sent, and saying “stop” or “never mind” cancels. ${(app.features || {}).voice ? 'The model still hears your recording too, so names and tone come through.' : 'In this mode the model can\'t hear, so it gets the written-down question.'}${kinds.length === 1 && kinds[0] === 'fast' ? ' For better accuracy (especially with accents), run the drive setup again: it adds the accurate model (661 MB).' : ''}`;
+    : `Writes down what you said, offline, in English (${st.model}). A recording with no words in it isn't sent, and saying “stop” or “never mind” cancels. The model gets the written-down question${(app.features || {}).voice ? ' (with the fast model, your recording too, so it can correct the words)' : ''}.${kinds.length === 1 && kinds[0] === 'fast' ? ' For better accuracy (especially with accents), run the drive setup again: it adds the accurate model (661 MB).' : ''}`;
   $('#set-conversation').checked = settings.conversation !== false;
   $('#set-shortvoice').checked = settings.shortVoice !== false;
   $('#set-bargein').checked = settings.bargeIn !== false;

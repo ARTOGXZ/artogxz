@@ -11,7 +11,7 @@
   const OPEN_END = /<do\b[^>]*$/i;               // a tag opened but not finished yet
 
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
-    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'device',
+    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
     'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
   const LOOKUPS = ['find_file', 'calendar_list'];
@@ -106,6 +106,7 @@
       case 'dark_mode': return a.mode === 'toggle' ? 'Switch dark mode' : `Dark mode ${a.mode || ''}`;
       case 'lock_screen': return 'Lock the screen';
       case 'dictate': return 'Take a note';
+      case 'new_chat': return 'Start a new chat';
       case 'browser_open': return `Open ${String(a.url || '').replace(/^https?:\/\//, '').slice(0, 60)} in the browser`;
       case 'browser_read': return 'Read the page';
       case 'browser_click': return `Click number ${a.n || '?'}${a.label ? ` (${String(a.label).slice(0, 40)})` : ''}`;
@@ -121,7 +122,7 @@
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
     browser_open: '🧭', browser_read: '🧭', browser_click: '👆', browser_type: '⌨️', browser_select: '🧭', browser_scroll: '🧭', browser_back: '🧭',
-    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', device: '📺' };
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

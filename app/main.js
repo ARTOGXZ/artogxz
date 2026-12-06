@@ -26,8 +26,8 @@ const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
-const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
-const { pickLink } = require('./lib/openintent');
+const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
+const { pickLink, asksAction, claimsAction, RESTATABLE } = require('./lib/openintent');
 const { WebSearch } = require('./lib/websearch');
 const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
@@ -1860,9 +1860,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (canAct && !runner.results.length && !doTag().test(full)) {
       const earlier = [...history].reverse().map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'));
       const url = pickLink(questionText, [full, ...earlier]);
-      if (url) {
-        const { result } = await runner.step({ action: 'open_url', url }, { signal: controller.signal });
-        console.log(`[actions] the answer wrote no command for "open"; offered the link: ${result.pending ? 'waiting for Confirm' : result.ok ? 'opened' : 'failed'}`);
+      // Not a link: "Opening Safari." with no tag. The model restates the command it meant.
+      const missed = url ? null : await missedAction(questionText, full, controller.signal);
+      const a = url ? { action: 'open_url', url } : missed;
+      if (a) {
+        const { result } = await runner.step(a, { signal: controller.signal });
+        console.log(`[actions] the answer wrote no command; the app did it from ${url ? 'the link' : 'the answer'}: ${a.action}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
       }
     }
@@ -1948,6 +1951,28 @@ async function repairAction(raw, context, signal) {
     return null;
   }
   return fromJson(text);
+}
+
+// A command the answer said it was doing but didn't write (small models do this): only when
+// the user asked for one and the answer claims it. The model restates it in a fixed JSON
+// format; open_url, browser commands and copy are never taken from this (see RESTATABLE).
+async function missedAction(question, answer, signal) {
+  if (!asksAction(question) || !claimsAction(answer)) return null;
+  let text = '';
+  try {
+    for await (const d of engine.chat({
+      messages: missedPrompt(question, answer), maxTokens: 150, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'action', schema: ACTION_SCHEMA } },
+    })) text += d.content || '';
+  } catch (err) {
+    console.log(`[actions] could not restate a missed command: ${err.message}`);
+    return null;
+  }
+  const a = fromJson(text);
+  if (!a || !RESTATABLE.includes(a.action)) return null;
+  // An app only by a name the user said ("open it" must not become an app called "it").
+  if (a.action === 'open_app' && !new RegExp(`\\b${String(a.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(question)) return null;
+  return a;
 }
 
 ipcMain.on('chat:stop', (_e, id) => { const c = active.get(id); if (c) c.abort(); });
@@ -2148,7 +2173,13 @@ function selfTestChecks(fromWindow = {}) {
       const r = await modelSays(`Open ${appName}.`, { act: true });
       const tags = DoTags.parse(r.text);
       const ok = tags.length >= 1 && tags[0].action === 'open_app' && new RegExp(appName, 'i').test(tags[0].name || '');
-      return { ok, detail: ok ? `wrote ${oneLine((r.text.match(/<do\b[^>]*>/) || [''])[0], 120)}` : `expected an open_app tag, got: ${oneLine(r.text)}` };
+      if (ok) return { ok, detail: `wrote ${oneLine((r.text.match(/<do\b[^>]*>/) || [''])[0], 120)}` };
+      // No tag: what the app does in a real answer (missedAction) still opens it, after a step.
+      const a = tags.length ? null : await missedAction(`Open ${appName}.`, r.text);
+      const saved = a && a.action === 'open_app' && new RegExp(appName, 'i').test(a.name || '');
+      return saved
+        ? { ok: true, warn: true, detail: `wrote no tag ("${oneLine(r.text, 60)}"); the app's fallback got open_app ${a.name}, so it still works, a moment slower` }
+        : { ok: false, detail: `expected an open_app tag, got: ${oneLine(r.text)}` };
     }) },
     { id: 'tag-timer', group: 'Commands', name: 'Writes a timer', run: needModel(async () => {
       const r = await modelSays('Set a timer for 10 minutes called Tea.', { act: true });
@@ -2184,15 +2215,20 @@ function selfTestChecks(fromWindow = {}) {
       let right = 0;
       let counted = 0;
       const wrong = [];
+      const scores = [];
       for (const [q, want] of cases) {
         if (want && !has(want)) continue;
         counted++;
         const m = await skills.match(q, { embedder });
         const got = m ? m.skill.id : null;
-        if (got === want) right++; else wrong.push(`"${q}" → ${got || 'none'}`);
+        // The closest skill and its score even when under the threshold, to tune it from.
+        const near = embedder.ready() ? await skills.match(q, { embedder, minSimilarity: -1 }) : null;
+        const score = near && near.how === 'meaning' ? ` (closest: ${near.skill.id} ${near.score.toFixed(3)})` : '';
+        if (got === want) right++; else wrong.push(`"${q}" → ${got || 'none'}${score}`);
+        scores.push(`${q.slice(0, 24)}: ${near && near.how === 'meaning' ? `${near.skill.id} ${near.score.toFixed(3)}` : 'n/a'}`);
       }
       const how = embedder.ready() ? 'by meaning' : 'by words (the note-search model is not running)';
-      return { ok: right === counted, warn: right === counted && !embedder.ready(), detail: `${right} of ${counted} right, ${how}${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}` };
+      return { ok: right === counted, warn: right === counted && !embedder.ready(), detail: `${right} of ${counted} right, ${how}${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}${scores.length && embedder.ready() ? `; scores (threshold ${Skills.MIN_SIMILARITY}): ${scores.join('; ')}` : ''}` };
     } },
     { id: 'tor', group: 'Internet', name: 'Hide my IP (Tor)', timeoutMs: 200000, run: async () => {
       if (!hidingIp()) return { ok: true, warn: true, detail: 'off: searches show this computer\'s IP address' };

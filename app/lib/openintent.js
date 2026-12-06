@@ -52,4 +52,19 @@ function pickLink(question, texts) {
   return POINTER.test(q) ? links[0] : null;
 }
 
-module.exports = { wantsToOpen, linksIn, pickLink };
+// A command asked for in so many words ("open Safari", "set a timer", "new chat")...
+const ASKS = /\b(open|launch|start|run|play|pause|resume|skip|next song|previous song|set|turn|switch|mute|unmute|lock|remind|cancel|volume|louder|quieter|dark mode|light mode|wi-?fi|new chat|clear the chat|start over|take a note|note down)\b/i;
+function asksAction(question) {
+  return ASKS.test(String(question || ''));
+}
+// ...and an answer that says it is being done ("Opening Safari. Here it is to confirm").
+const CLAIMS = /\b(?:opening|launching|starting|playing|pausing|resuming|skipping|setting|turning|switching|muting|unmuting|locking|cancell?ing|here it is to confirm|timer (?:is )?set|reminder (?:is )?set|i(?:'ve| have) (?:opened|set|started|turned|switched|locked|muted|paused))\b|\bgo ahead\.?\s*$/im;
+function claimsAction(answer) {
+  return CLAIMS.test(String(answer || ''));
+}
+// What the app may carry out from a restated answer. Not open_url, open_file, browser commands or copy:
+// an address or a text the model restates could be made up (links come from pickLink, which
+// only takes addresses already in the conversation).
+const RESTATABLE = ['open_app', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device'];
+
+module.exports = { wantsToOpen, linksIn, pickLink, asksAction, claimsAction, RESTATABLE };

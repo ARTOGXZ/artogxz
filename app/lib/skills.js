@@ -25,7 +25,7 @@ const LIMITS = { name: 40, when: 200, instructions: 2000, example: 1000 };
 const MAX_SKILLS = 30;
 // The computer commands a skill may be allowed (lib/actions.js and dotags.js).
 const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
-  'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'device', 'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
+  'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
   'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
 // Not measured with the real embedding model; notes use 0.6. Set a little higher, since a
 // wrongly picked skill changes the answer more than an extra note does.

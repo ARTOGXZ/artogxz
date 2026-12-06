@@ -30,6 +30,7 @@ const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson,
 const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
 const FactCheck = require('./lib/factcheck');
 const Decide = require('./lib/decide');
+const Benchmark = require('./lib/benchmark');
 const BrowserIntent = require('./lib/browserintent');
 const VoiceConfirm = require('./renderer/voiceconfirm');
 const { WebSearch } = require('./lib/websearch');
@@ -2420,7 +2421,7 @@ const SelfTest = require('./lib/selftest');
 let selfTestRunning = null;
 
 async function modelSays(question, { act = false, search = false, note = '' } = {}) {
-  const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts, linksInAeva: settings.get().linksInAeva !== false });
+  const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, canBrowse: act && settings.get().linksInAeva !== false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts, linksInAeva: settings.get().linksInAeva !== false });
   const messages = buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: question }] }], contextTokens: state.plan.tier.contextTokens, maxAnswerTokens: 300, liveNote: note });
   let text = '';
   let tps = 0;
@@ -2501,6 +2502,33 @@ function selfTestChecks(fromWindow = {}) {
         if (got !== want) wrong.push(`"${words}" → ${got ? 'answered' : 'ignored'}`);
       }
       return { ok: !wrong.length, detail: `${cases.length - wrong.length} of ${cases.length} right${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}` };
+    }) },
+    { id: 'benchmark', group: 'Benchmark', name: `Task benchmark (${Benchmark.CASES.length} tasks)`, timeoutMs: 15 * 60 * 1000, run: needModel(async () => {
+      // The same fixed tasks every run (lib/benchmark.js), scored and kept, so a change shows as a
+      // better or worse score for this model.
+      const started = Date.now();
+      const results = [];
+      for (const c of Benchmark.CASES) {
+        const t = Date.now();
+        let ok = false;
+        try {
+          if (c.kind === 'decide') ok = c.ok(await decideFirst(c.q, [{ role: 'user', parts: [{ type: 'text', text: c.q }] }], { canAct: true, canSearch: true }, undefined));
+          else if (c.kind === 'judge') ok = (await decideFollowUp(c.last, c.words, undefined, c.mode)) === c.want;
+          else if (c.kind === 'tags') ok = c.ok(DoTags.parse((await modelSays(c.q, { act: true })).text));
+          else if (c.kind === 'browser') ok = c.ok(DoTags.parse((await modelSays(c.q, { act: true, note: Benchmark.pageNote(c) })).text));
+        } catch (err) {
+          console.log(`[benchmark] ${c.id}: ${err.message}`);
+        }
+        results.push({ id: c.id, kind: c.kind, ok, ms: Date.now() - t });
+      }
+      const s = Benchmark.score(results);
+      const runs = Benchmark.load(paths.data);
+      const model = state.plan.model.name;
+      const prev = [...runs].reverse().find((r) => r.model === model);
+      runs.push({ at: new Date().toISOString(), model, version: app.getVersion(), passed: s.passed, total: s.total, by: s.by, failed: s.failed, ms: Date.now() - started });
+      Benchmark.save(paths.data, runs);
+      const share = s.passed / s.total;
+      return { ok: share >= 0.7, warn: share < 0.9, detail: Benchmark.describe(s, prev, Date.now() - started), data: { passed: s.passed, total: s.total, by: s.by } };
     }) },
     { id: 'decide-commands', group: 'Commands', name: 'Picks the command before answering', run: needModel(async () => {
       if (!settings.get().computerActions) return { skip: true, ok: true, detail: 'computer actions are off' };
@@ -2650,7 +2678,10 @@ ipcMain.handle('selftest:run', async (e, fromWindow) => {
   const send = (m) => { if (!e.sender.isDestroyed()) e.sender.send('selftest:progress', m); };
   selfTestRunning = (async () => {
     console.log('[selftest] started');
-    const results = await SelfTest.runChecks(selfTestChecks(fromWindow || {}), {
+    // Tests only: run just these checks (PORTABLE_AI_SELFTEST_ONLY=id,id).
+    const only = (process.env.PORTABLE_AI_SELFTEST_ONLY || '').split(',').filter(Boolean);
+    const checks = selfTestChecks(fromWindow || {}).filter((c) => !only.length || only.includes(c.id));
+    const results = await SelfTest.runChecks(checks, {
       onProgress: (p) => send({ index: p.index, total: p.total, name: p.name, running: p.running, results: p.results }),
     });
     const hw = state.hw || {};

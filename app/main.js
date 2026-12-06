@@ -1704,6 +1704,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         const lastUser = [...history].reverse().find((m) => m.role === 'user');
         const question = lastUser ? lastUser.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
         notes = await memory.relevantBlock(question, plan.tierId);
+        // Earlier chats (memory across chats): the exchanges most related to this question.
+        const past = await memory.pastChatsBlock(question, plan.tierId);
+        if (past) { notes = [notes, past].filter(Boolean).join('\n\n'); console.log(`[memory] ${past.split('\n### ').length - 1} earlier exchange(s) added`); }
       } catch (err) {
         console.error(`[memory] ${err.message}`);
       }

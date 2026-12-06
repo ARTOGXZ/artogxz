@@ -371,6 +371,8 @@ http.createServer((req, res) => {
       if (/\[The app carried out this command for the user before your answer/.test(said)) {
         text = `Done as decided (${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting for Confirm'}).`;
       }
+      // Earlier chats added to the question (lib/memory.js pastChatsBlock).
+      if (/\[From earlier chats saved in the vault/.test(said)) text += ` (earlier chats: ${(said.match(/^### \d{4}-\d{2}-\d{2} [^\n]*/gm) || []).join(' | ')})`;
       // A "where is ..." question about a screenshot gets an answer that points.
       if (kinds.includes('image_url') && /where/i.test(said) && /<point/.test(r.messages[0].content)) {
         text = '1. Select your frame in the layers panel <point x="120" y="260">Frame 1</point>\n'

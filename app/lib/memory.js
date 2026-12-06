@@ -106,16 +106,19 @@ class Memory {
   async loadVectors() {
     if (this.vectors) return this.vectors;
     this.vectors = new Map();
+    this.chatVectors = new Map();
     try {
       const saved = JSON.parse((await this.vault.readText(VECTORS)) || '{}');
       if (saved.model === this.embedder.model) for (const [rel, x] of Object.entries(saved.notes || {})) this.vectors.set(rel, x);
+      this.chatVectors = new Map(saved.model === this.embedder.model ? Object.entries(saved.chats || {}) : []);
     } catch { /* none yet */ }
     return this.vectors;
   }
 
   async saveVectors() {
     const notes = Object.fromEntries(this.vectors);
-    await this.vault.writeText(VECTORS, JSON.stringify({ model: this.embedder.model, notes }), 'application/json');
+    const chats = Object.fromEntries(this.chatVectors || new Map());
+    await this.vault.writeText(VECTORS, JSON.stringify({ model: this.embedder.model, notes, chats }), 'application/json');
   }
 
   // Adds vectors for new or changed notes (at most `limit` now) and drops deleted ones.
@@ -313,6 +316,91 @@ class Memory {
       parts.push(`### ${n.folder} › ${n.title}\n${body}`);
     }
     return parts.length ? `[Saved notes from the vault that may be relevant]\n${parts.join('\n\n')}` : '';
+  }
+
+  // ---------- earlier chats (memory across chats) ----------
+  // Saved chats (Chats/…, written when a new chat starts) are split into exchanges (a question
+  // and its answer). The ones closest to the new question in meaning, or sharing its words, are
+  // added to it, with their dates, so "what did we decide about the booking?" works. Vectors
+  // are kept with the note vectors, encrypted in the vault.
+
+  listChats() {
+    return this.vault.list(`${CHATS}/`).filter((it) => /\.md$/i.test(it.rel)).map((it) => ({ rel: it.rel, mtime: it.mtime }));
+  }
+
+  // [{ q, a }] from a saved chat's Markdown.
+  static exchanges(text) {
+    const out = [];
+    let cur = null;
+    for (const block of String(text || '').split(/\n(?=\*\*(?:You|Aeva):\*\* )/)) {
+      const m = block.match(/^\*\*(You|Aeva):\*\* ([\s\S]*)$/);
+      if (!m) continue;
+      const body = m[2].trim();
+      if (m[1] === 'You') { cur = { q: body, a: '' }; out.push(cur); } else if (cur && !cur.a) cur.a = body;
+    }
+    return out.filter((x) => x.q && x.a);
+  }
+
+  async chatExchanges(limit = 60) {
+    const list = this.listChats().sort((a, b) => b.mtime - a.mtime).slice(0, limit);
+    const out = [];
+    for (const c of list) {
+      let text = '';
+      try { text = (await this.vault.readText(c.rel)) || ''; } catch { continue; }
+      const title = (text.match(/^#\s+(.*)$/m) || [])[1] || '';
+      const when = (c.rel.match(/(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})/) || []);
+      Memory.exchanges(text).forEach((x, i) => out.push({ key: `${c.rel}#${i}`, rel: c.rel, mtime: c.mtime, title, when: when[1] ? `${when[1]} ${when[2]}:${when[3]}` : '', ...x }));
+    }
+    return out;
+  }
+
+  // The earlier exchanges most related to the question, as a block for the model, or ''.
+  // asksAboutPast: the question says "last time", "earlier", "we talked about" (a lower bar).
+  async pastChatsBlock(question, tierId, { asksAboutPast = /\b(last time|earlier|before|previous(ly)?|yesterday|the other day|we (talked|spoke|discussed|decided|said)|you (said|told me|suggested)|remember when|again)\b/i.test(String(question || '')) } = {}) {
+    if (!this.available || !String(question || '').trim()) return '';
+    const lim = LIMITS[tierId] || LIMITS.standard;
+    const all = await this.chatExchanges();
+    if (!all.length) return '';
+    const q = new Set(words(question));
+    let sims = null;
+    if (this.embedder && this.embedder.ready()) {
+      try {
+        await this.loadVectors();
+        const todo = all.filter((x) => !this.chatVectors.has(x.key) || this.chatVectors.get(x.key).mtime !== x.mtime).slice(0, 48);
+        for (let i = 0; i < todo.length; i += 8) {
+          const batch = todo.slice(i, i + 8);
+          const vs = await this.embedder.embed(batch.map((x) => `${this.embedder.documentPrefix}${x.title}\n${x.q}\n${x.a.slice(0, 1500)}`));
+          batch.forEach((x, k) => this.chatVectors.set(x.key, { mtime: x.mtime, v: normalise(vs[k]) }));
+        }
+        const live = new Set(all.map((x) => x.key));
+        for (const k of [...this.chatVectors.keys()]) if (!live.has(k)) this.chatVectors.delete(k);
+        if (todo.length) await this.saveVectors();
+        const [qv] = await this.embedder.embed([`${this.embedder.queryPrefix}${String(question).slice(0, 2000)}`]);
+        const nq = normalise(qv);
+        sims = new Map(all.map((x) => [x.key, this.chatVectors.has(x.key) ? dot(nq, this.chatVectors.get(x.key).v) : 0]));
+      } catch { sims = null; }
+    }
+    const minSim = ((this.embedder && this.embedder.minSimilarity) || 0.6) + (asksAboutPast ? 0 : 0.08);
+    const scored = [];
+    for (const x of all) {
+      const xs = new Set(words(`${x.title} ${x.q} ${x.a}`)); // the chat's title names what it was about
+      let shared = 0;
+      for (const w of q) if (xs.has(w)) shared++;
+      const sim = sims ? sims.get(x.key) || 0 : 0;
+      const need = asksAboutPast ? 2 : 3;
+      const rank = (sim >= minSim ? 10 * sim : 0) + (shared >= need ? shared : 0);
+      if (rank > 0) scored.push({ ...x, rank });
+    }
+    scored.sort((a, b) => b.rank - a.rank || b.mtime - a.mtime);
+    let budget = Math.round(lim.relevantChars * 0.6);
+    const parts = [];
+    for (const x of scored.slice(0, 3)) {
+      const qa = `You: ${x.q.slice(0, 300)}\nAeva: ${x.a.slice(0, Math.max(200, Math.min(900, budget - 300)))}`;
+      if (budget < 250) break;
+      budget -= qa.length;
+      parts.push(`### ${x.when || 'Earlier'}${x.title ? ` · ${x.title}` : ''}\n${qa}`);
+    }
+    return parts.length ? `[From earlier chats saved in the vault, with their dates; they may be relevant. Use them if they help, and say when something was said in an earlier chat.]\n${parts.join('\n\n')}` : '';
   }
 
   // ---------- carrying out the model's actions ----------

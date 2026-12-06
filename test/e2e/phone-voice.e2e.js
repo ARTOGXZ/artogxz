@@ -56,7 +56,7 @@ async function serve(state) {
     const rate = 48000;
     const chunk = new Float32Array(rate);
     for (let i = 0; i < rate; i++) chunk[i] = 0.3 * Math.sin((2 * Math.PI * 440 * i) / rate);
-    const wav = wavFromPcm(toPcm16k([chunk], rate));
+    const wav = wavFromPcm(await toPcm16k([chunk], rate));
     return send({ byVoice: true, audio: wav });
   });
   assert.strictEqual(await sendClip(), true);

@@ -64,3 +64,23 @@ test('the voice does not read out what was remembered or forgotten', () => {
   // The chat itself still shows them.
   assert.ok(MemTags.display(answer).text.includes('Remembered: Name is Arto'));
 });
+
+test('recordings with no words in them are not sent as questions', () => {
+  const { isNoiseTranscript } = require('../app/renderer/speech');
+  for (const t of ['', '  ', 'you', ' You.', 'Hmm.', 'Uh', '[BLANK_AUDIO]', '(music)', '♪♪', '...', 'the the the the', 'Thanks for watching!', 'So.'])
+    assert.strictEqual(isNoiseTranscript(t), true, JSON.stringify(t));
+  for (const t of ['What time is it?', 'You know what, open Safari', 'Thank you.', 'Yes', 'Open Safari', 'no no no no wait'])
+    assert.strictEqual(isNoiseTranscript(t), false, JSON.stringify(t));
+});
+
+test('"stop", "never mind" end it; "thanks, that\'s all" only after an answer', () => {
+  const { stopPhrase } = require('../app/renderer/speech');
+  for (const t of ['Stop.', 'stop listening', 'Never mind.', 'Cancel!', 'Aeva, stop.', 'Forget it'])
+    assert.strictEqual(stopPhrase(t, false), true, t);
+  for (const t of ['Thank you.', 'Okay, thanks Aeva.', "That's all.", 'Bye!', 'No thanks', "Great, that's it"]) {
+    assert.strictEqual(stopPhrase(t, true), true, t);
+    assert.strictEqual(stopPhrase(t, false), false, `${t} (a fresh question is answered)`);
+  }
+  for (const t of ['Stop the music', 'Cancel my 3 pm meeting', 'Thanks, and what about tomorrow?', 'Open Safari'])
+    assert.strictEqual(stopPhrase(t, true), false, t);
+});

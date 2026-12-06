@@ -270,10 +270,14 @@ test('phone page: the pause detector is served, and it loads without the compute
   const { Vad, rmsOf } = sandbox.self.PaiListen;
   const vad = new Vad();
   const loud = new Float32Array(960).fill(0.2);
+  const soft = new Float32Array(960).fill(0.02);
   const quiet = new Float32Array(960);
   let ev = null;
-  for (let i = 0; i < 20 && ev !== 'start'; i++) ev = vad.push(rmsOf(loud));
+  // The room first (it learns the noise), then speech: words with short gaps.
+  for (let i = 0; i < 15; i++) vad.push(rmsOf(quiet));
+  for (let i = 0; i < 40 && ev !== 'start'; i++) ev = vad.push(rmsOf(i % 6 === 5 ? soft : loud));
   assert.strictEqual(ev, 'start');
+  for (let i = 0; i < 20; i++) vad.push(rmsOf(i % 6 === 5 ? soft : loud));
   for (let i = 0; i < 100 && ev !== 'end'; i++) ev = vad.push(rmsOf(quiet));
   assert.strictEqual(ev, 'end'); // a pause after speech ends the question
 });

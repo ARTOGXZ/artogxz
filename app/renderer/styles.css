@@ -452,6 +452,13 @@ button.round svg { width: 17px; height: 17px; stroke-width: 2.1; }
 body:not(.motion-off) #composer.has-text #btn-send, body:not(.motion-off) #composer.generating #btn-send { animation: pop-in var(--t-med) var(--spring); }
 #btn-mic.recording { background: var(--red); color: #fff; }
 body:not(.motion-off) #btn-mic.recording { animation: pulse-ring 1.3s ease-out infinite; }
+/* While listening the ring follows your voice (--mic-level, 0-1, set as Aeva hears you), so you
+   can see she hears you; it stops pulsing once she has heard speech. */
+#btn-mic.recording { box-shadow: 0 0 0 calc(2px + var(--mic-level, 0) * 9px) color-mix(in srgb, var(--red) 35%, transparent); transition: box-shadow 80ms linear; }
+body.heard-speech #btn-mic.recording { animation: none; }
+/* Writing down what was said: the button dims and breathes until the question is sent. */
+#btn-mic.hearing { opacity: 0.6; pointer-events: none; }
+body:not(.motion-off) #btn-mic.hearing { animation: pulse 1s ease-in-out infinite; }
 #btn-hush {
   align-self: center; border: 0; background: var(--fill-2); color: var(--text); border-radius: 999px; padding: 5px 12px 5px 10px;
   font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
@@ -698,7 +705,9 @@ body.motion-off #btn-speak svg { animation: none; }
 /* Listening: the orb glows with a ring that pulses; standby (wake word on) shows a small dot. */
 body.listening .orb-ring { border-color: rgba(255, 255, 255, 0.95); }
 body.listening:not(.motion-off) .orb-ring { animation: listen-ring 1.2s ease-out infinite; }
-body.listening .orb-core { filter: saturate(1.4) brightness(1.1); }
+body.listening .orb-core { filter: saturate(1.4) brightness(calc(1.05 + var(--mic-level, 0) * 0.35)); }
+body.transcribing .orb-ring { border-top-color: rgba(255, 255, 255, 0.9); }
+body.transcribing:not(.motion-off) .orb-ring { animation: spin 0.9s linear infinite; }
 body.mic-standby #orb::after { content: ''; position: absolute; right: 2px; top: 2px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--green, #30d158); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.25); }
 @keyframes listen-ring { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }

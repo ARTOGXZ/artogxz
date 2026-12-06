@@ -23,6 +23,35 @@ function systemVoiceFor(text) {
   return { voice: pool[0] || null, lang: script ? script[1] : undefined };
 }
 
+// Aeva's voice level at the output (Kokoro's audio, before the speakers). Hands-free
+// interrupting compares the microphone with it, so her own voice leaking back from the
+// speakers isn't taken for someone talking over her (listen.js, BargeIn).
+const outMeter = { ctx: null, analyser: null, buf: null, recent: [], timer: null };
+function meterAudio(audio) {
+  try {
+    if (!outMeter.ctx) {
+      outMeter.ctx = new AudioContext();
+      outMeter.analyser = outMeter.ctx.createAnalyser();
+      outMeter.analyser.fftSize = 512;
+      outMeter.buf = new Float32Array(512);
+      outMeter.analyser.connect(outMeter.ctx.destination);
+    }
+    // Routed through a stopped audio context the voice would be silent: play it directly then.
+    if (outMeter.ctx.state !== 'running') { outMeter.ctx.resume().catch(() => {}); return false; }
+    outMeter.ctx.createMediaElementSource(audio).connect(outMeter.analyser);
+    if (!outMeter.timer) {
+      outMeter.timer = setInterval(() => {
+        outMeter.analyser.getFloatTimeDomainData(outMeter.buf);
+        let e = 0;
+        for (let i = 0; i < outMeter.buf.length; i++) e += outMeter.buf[i] * outMeter.buf[i];
+        outMeter.recent.push(Math.sqrt(e / outMeter.buf.length));
+        if (outMeter.recent.length > 20) outMeter.recent.shift(); // 400 ms (speakers and Bluetooth lag behind)
+      }, 20);
+    }
+    return true;
+  } catch { return false; }
+}
+
 class Speaker {
   constructor() {
     this.gen = 0;
@@ -90,13 +119,14 @@ class Speaker {
       const url = URL.createObjectURL(new Blob([item.wav], { type: 'audio/wav' }));
       const a = new Audio(url);
       this.audio = a;
+      this.metered = meterAudio(a);
       try {
         const done = new Promise((resolve) => { a.onended = resolve; a.onerror = resolve; a.onpause = resolve; });
         await a.play();
         await done;
       } catch { /* no audio output */ } finally {
         URL.revokeObjectURL(url);
-        if (this.audio === a) this.audio = null;
+        if (this.audio === a) { this.audio = null; outMeter.recent = []; }
       }
       return;
     }
@@ -111,6 +141,13 @@ class Speaker {
       u.onerror = resolve;
       speechSynthesis.speak(u);
     });
+  }
+
+  // How loud her voice is at the output now (the loudest of the last 400 ms), or null when it
+  // can't be measured (the computer's own voice).
+  outputLevel() {
+    if (!this.audio || !this.metered || !outMeter.recent.length) return null;
+    return Math.max(...outMeter.recent);
   }
 
   stop() {

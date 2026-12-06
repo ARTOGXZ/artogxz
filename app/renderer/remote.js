@@ -366,7 +366,7 @@ function takeDirect() { const d = directOnce; directOnce = false; return d; }
 // aloud" off) and kept short when the computer's "Short spoken answers" is on.
 // audio: a spoken question as a WAV clip (base64), sent to a model that hears audio when
 // speech-to-text is off on the computer.
-async function send({ byVoice = false, audio = null } = {}) {
+async function send({ byVoice = false, audio = null, follow = false } = {}) {
   if (current) return false;
   const text = input.value.trim();
   if (!text && !pending.length && !pendingDocs.length && !audio) return false;
@@ -428,6 +428,7 @@ async function send({ byVoice = false, audio = null } = {}) {
         history: history.map(({ role, parts: p }, i) => ({ role, parts: i === history.length - 1 ? p : p.map((x) => (x.type === 'audio' ? { type: 'text', text: '[A spoken question, already answered]' } : x)) })),
         thinking: Boolean(thinkOn && info.thinking),
         voice: byVoice,
+        follow: Boolean(follow),
         template: usedTpl && usedTpl.kind !== 'skill' ? usedTpl.id : null,
         skill: usedTpl && usedTpl.kind === 'skill' ? usedTpl.id : null,
         direct: takeDirect(),
@@ -496,6 +497,18 @@ function finish(ev) {
   current = null;
   cancelAnimationFrame(paintFrame);
   paintFrame = 0;
+  if (ev.ignored) {
+    // Voice chat picked up something not meant for Aeva (noise, a TV, another conversation):
+    // no trace, and it counts as a miss.
+    speaker.stop();
+    history.pop();
+    c.wrap.remove();
+    c.userEl.remove();
+    if (!history.length) renderAll();
+    if (talk.on) talkMiss();
+    updateSend();
+    return;
+  }
   if (ev.type === 'error' || (ev.stopped && !c.text.trim())) {
     // Take the question back so it can be retried.
     speaker.stop();
@@ -525,7 +538,8 @@ function finish(ev) {
     saveHistory();
     // Voice chat: listen again once the answer has been read out.
     if (talk.on && c.byVoice && !ev.stopped) {
-      speaker.idle().then(() => { if (talk.on && !current) listen(); });
+      talk.misses = 0;
+      speaker.idle().then(() => { if (talk.on && !current) { mic.follow = true; listen(); } });
     }
   }
   updateSend();
@@ -821,8 +835,17 @@ $('#brief').onclick = (e) => { if (e.target.id === 'brief') $('#brief').hidden =
 // listens again, until End is tapped or nothing is said for 8 s.
 // The recording is turned into 16 kHz 16-bit sound here and written down by the computer;
 // the text is then sent as a question.
-const mic = { stream: null, ctx: null, node: null, chunks: [], rate: 48000, vad: null, frameLen: 960, cancel: false, starting: false };
-const talk = { on: false };
+const mic = { stream: null, ctx: null, node: null, chunks: [], rate: 48000, vad: null, frameLen: 960, cancel: false, starting: false, follow: false };
+// misses: recordings in a row with no question in them (voice chat ends at 2, so it can't
+// go on listening and sending by itself).
+const talk = { on: false, misses: 0 };
+
+// Voice chat heard nothing meant for Aeva: listen once more, then end.
+function talkMiss(message = 'Voice chat ended: nothing was said.') {
+  talk.misses += 1;
+  if (talk.misses >= 2) endTalk(message);
+  else listen();
+}
 
 // Phone browsers allow the microphone only on https pages (the Tailscale address with
 // HTTPS certificates), not on http addresses such as http://192.168.1.20:8765.
@@ -877,7 +900,10 @@ async function startRecording() {
     mic.chunks.push(data);
     // Listen for the end of the question: a pause after speech, or nothing said at all.
     for (let i = 0; i < data.length && mic.vad; i += mic.frameLen) {
-      const ev = mic.vad.push(PaiListen.rmsOf(data.subarray(i, i + mic.frameLen)));
+      const rms = PaiListen.rmsOf(data.subarray(i, i + mic.frameLen));
+      const ev = mic.vad.push(rms);
+      // The ring on the mic button follows your voice.
+      $('#btn-mic').style.setProperty('--mic-level', Math.max(0, Math.min(1, (rms / mic.vad.threshold() - 0.5) / 3)).toFixed(3));
       if (ev === 'end') { stopRecording(); break; }
       if (ev === 'timeout') { mic.cancel = true; stopRecording(); break; }
     }
@@ -892,6 +918,7 @@ async function startRecording() {
 // and sent as a question.
 async function stopRecording({ discard = false } = {}) {
   $('#btn-mic').classList.remove('rec');
+  $('#btn-mic').style.removeProperty('--mic-level');
   if (!mic.ctx) return;
   const heard = mic.vad ? mic.vad.heard : true;
   const cancel = discard || mic.cancel || !heard;
@@ -911,11 +938,12 @@ async function stopRecording({ discard = false } = {}) {
     return;
   }
   PaiListen.chime('end');
-  const pcm = toPcm16k(chunks, rate);
+  const follow = talk.on && mic.follow;
+  const pcm = await toPcm16k(chunks, rate);
   // No speech-to-text on the computer: the model listens to the recording itself.
   if (!info.stt && info.hearsAudio) {
     talkState('thinking');
-    const sent = await send({ byVoice: true, audio: wavFromPcm(pcm) });
+    const sent = await send({ byVoice: true, audio: wavFromPcm(pcm), follow });
     if (!sent && talk.on) endTalk();
     return;
   }
@@ -924,15 +952,23 @@ async function stopRecording({ discard = false } = {}) {
   try {
     const res = await api('/api/transcribe', { method: 'POST', body: JSON.stringify({ pcm }) });
     const r = await res.json();
-    if (r.error || !r.text || !r.text.trim()) {
-      toast(r.error || 'Didn\'t catch that.');
-      if (talk.on) { if (r.error) endTalk(); else listen(); }
+    if (r.error) { toast(r.error); if (talk.on) endTalk(); return; }
+    // No words in it (noise, a cough): not sent. In voice chat, a second one in a row ends it.
+    if (PaiSpeech.isNoiseTranscript(r.text)) {
+      if (talk.on) talkMiss();
+      else toast('Didn\'t catch that.');
+      return;
+    }
+    // "Stop", "never mind" (and "thanks, that's all" in voice chat): ends instead of asking.
+    if (PaiSpeech.stopPhrase(r.text, talk.on && mic.follow)) {
+      if (talk.on) endTalk('Voice chat ended.');
+      else toast('OK, cancelled.');
       return;
     }
     input.value = r.text;
     autoSize();
     updateSend();
-    const sent = await send({ byVoice: true });
+    const sent = await send({ byVoice: true, follow });
     if (!sent && talk.on) endTalk();
   } catch (err) {
     if (err.message !== 'not paired') toast('Couldn\'t send the recording.');
@@ -957,21 +993,42 @@ function wavFromPcm(pcmB64) {
   return btoa(bin + pcm);
 }
 
-function toPcm16k(chunks, rate) {
+// The recording as 16 kHz, 16-bit mono PCM (base64). The browser's own resampler is used
+// (it filters out what 16 kHz can't hold; the old averaging of neighbouring samples let
+// hiss fold down into the voice, which hurt speech-to-text); averaging is the fallback.
+async function toPcm16k(chunks, rate) {
   const total = chunks.reduce((n, c) => n + c.length, 0);
-  const ratio = rate / 16000;
-  const n = Math.floor(total / ratio);
   const all = new Float32Array(total);
   let o = 0;
   for (const c of chunks) { all.set(c, o); o += c.length; }
-  const out = new Int16Array(n);
-  for (let i = 0; i < n; i++) {
-    // average the samples that fall into this output sample (simple low-pass)
-    const a = Math.floor(i * ratio);
-    const b = Math.min(total, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    for (let j = a; j < b; j++) sum += all[j];
-    const v = Math.max(-1, Math.min(1, sum / Math.max(1, b - a)));
+  let s16 = null;
+  if (rate === 16000) s16 = all;
+  else {
+    try {
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      const ctx = new OAC(1, Math.max(1, Math.ceil(total * 16000 / rate)), 16000);
+      const buf = ctx.createBuffer(1, total, rate);
+      buf.getChannelData(0).set(all);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start();
+      s16 = (await ctx.startRendering()).getChannelData(0);
+    } catch {
+      const ratio = rate / 16000;
+      s16 = new Float32Array(Math.floor(total / ratio));
+      for (let i = 0; i < s16.length; i++) {
+        const a = Math.floor(i * ratio);
+        const b = Math.min(total, Math.floor((i + 1) * ratio));
+        let sum = 0;
+        for (let j = a; j < b; j++) sum += all[j];
+        s16[i] = sum / Math.max(1, b - a);
+      }
+    }
+  }
+  const out = new Int16Array(s16.length);
+  for (let i = 0; i < s16.length; i++) {
+    const v = Math.max(-1, Math.min(1, s16[i]));
     out[i] = v < 0 ? v * 32768 : v * 32767;
   }
   let bin = '';
@@ -1001,6 +1058,8 @@ async function listen() {
 function startTalk() {
   if (!micReady()) { micHelp(); return; }
   talk.on = true;
+  talk.misses = 0;
+  mic.follow = false;
   $('#btn-talk').classList.add('on');
   $('#btn-talk').setAttribute('aria-pressed', 'true');
   listen();

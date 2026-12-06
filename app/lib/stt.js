@@ -1,11 +1,16 @@
 'use strict';
-// Speech-to-text: writes down spoken questions, offline. Moonshine tiny (Useful Sensors,
-// MIT, 27M parameters, English) run by sherpa-onnx's WebAssembly build (the same runtime
-// as the wake word) in a worker thread.
+// Speech-to-text: writes down spoken questions, offline, run by sherpa-onnx's WebAssembly
+// build (the same runtime as the wake word) in a worker thread. Two models (both English):
+//  - accurate: Parakeet TDT 0.6B v2 (NVIDIA, CC-BY-4.0, 661 MB), in models/stt-parakeet.
+//    On accented, conversational speech it got about 2.5 times fewer words wrong than
+//    Moonshine tiny (Indian English: 17 % against 42 %), and is about 4 times slower;
+//  - fast: Moonshine tiny (Useful Sensors, MIT, 123 MB), in models/stt.
+// Settings → Voice chooses when both are on the drive; "accurate" is the default.
 //
 // What the text is used for:
 //  - the chat shows what you said, and later questions keep it (older recordings are not
 //    sent again, so without it the model would forget what was asked);
+//  - a recording with no words in it (noise) is not sent at all;
 //  - models that can't hear (Basic mode) get the question as text, so voice works there too.
 // Models that can hear still get the recording as well: they hear names and tone that the
 // transcript may get wrong.
@@ -16,14 +21,41 @@ const { EventEmitter } = require('events');
 const { findRuntime } = require('./wake');
 
 const MODEL_FILES = ['preprocess.onnx', 'encode.int8.onnx', 'uncached_decode.int8.onnx', 'cached_decode.int8.onnx', 'tokens.txt'];
+const PARAKEET_FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt'];
+const KINDS = {
+  accurate: { folder: 'stt-parakeet', files: PARAKEET_FILES, name: 'Parakeet TDT 0.6B, accurate' },
+  fast: { folder: 'stt', files: MODEL_FILES, name: 'Moonshine tiny, fast' },
+};
 const MAX_SECONDS = 30;
 
-// models/stt on the drive, or a folder given for tests.
-function findModel(modelsDir, env = process.env) {
-  for (const dir of [env.PORTABLE_AI_STT_DIR, modelsDir && path.join(modelsDir, 'stt')].filter(Boolean)) {
-    if (MODEL_FILES.every((f) => fs.existsSync(path.join(dir, f)))) return dir;
-  }
+// Which kind of model a folder holds, or null.
+function kindOf(dir) {
+  for (const [kind, k] of Object.entries(KINDS)) if (k.files.every((f) => fs.existsSync(path.join(dir, f)))) return kind;
   return null;
+}
+
+// The models on the drive (or in the folder given for tests): { accurate?: dir, fast?: dir }.
+function findModels(modelsDir, env = process.env) {
+  const out = {};
+  if (env.PORTABLE_AI_STT_DIR) { const k = kindOf(env.PORTABLE_AI_STT_DIR); if (k) out[k] = env.PORTABLE_AI_STT_DIR; }
+  for (const [kind, k] of Object.entries(KINDS)) {
+    const dir = modelsDir && path.join(modelsDir, k.folder);
+    if (!out[kind] && dir && kindOf(dir) === kind) out[kind] = dir;
+  }
+  return out;
+}
+
+// The model to use: the one preferred if it is there, else the other. { kind, dir } or null.
+function pickModel(modelsDir, prefer = 'accurate', env = process.env) {
+  const found = findModels(modelsDir, env);
+  const kind = found[prefer] ? prefer : Object.keys(KINDS).find((k) => found[k]);
+  return kind ? { kind, dir: found[kind] } : null;
+}
+
+// Kept for the tests and the self-test: the folder of the model that would be used.
+function findModel(modelsDir, env = process.env) {
+  const m = pickModel(modelsDir, 'accurate', env);
+  return m ? m.dir : null;
 }
 
 function hasAsrRuntime(dir) {
@@ -52,10 +84,13 @@ function trimSilence(samples, rate = 16000) {
 }
 
 class Transcriber extends EventEmitter {
-  constructor({ modelsDir, log = () => {} }) {
+  // prefer(): 'accurate' or 'fast' (Settings → Voice).
+  constructor({ modelsDir, log = () => {}, prefer = () => 'accurate' }) {
     super();
     this.modelsDir = modelsDir;
     this.log = log;
+    this.prefer = prefer;
+    this.kind = null; // the model running now
     this.worker = null;
     this.ready = false;
     this.error = null;
@@ -70,13 +105,22 @@ class Transcriber extends EventEmitter {
   }
 
   state() {
-    return { available: this.available, ready: this.ready, error: this.error };
+    const found = findModels(this.modelsDir);
+    const m = pickModel(this.modelsDir, this.prefer());
+    return { available: this.available, ready: this.ready, error: this.error, model: m ? KINDS[m.kind].name : null, kind: m ? m.kind : null, kinds: Object.keys(found) };
+  }
+
+  // The choice in Settings changed: the next recording uses the other model.
+  reload() {
+    const m = pickModel(this.modelsDir, this.prefer());
+    if (this.kind && m && m.kind !== this.kind) { this.stop(); this.emit('state', this.state()); }
   }
 
   start() {
     if (this.ready) return Promise.resolve(true);
     if (this.starting) return this.starting;
-    const model = findModel(this.modelsDir);
+    const picked = pickModel(this.modelsDir, this.prefer());
+    const model = picked && picked.dir;
     const runtime = findRuntime(this.modelsDir);
     if (!model || !hasAsrRuntime(runtime)) {
       this.error = 'the speech-to-text files are missing; run the drive setup again';
@@ -85,7 +129,8 @@ class Transcriber extends EventEmitter {
     }
     const { Worker } = require('worker_threads');
     this.starting = new Promise((resolve) => {
-      const worker = new Worker(path.join(__dirname, 'stt-worker.js'), { workerData: { runtime, model } });
+      const worker = new Worker(path.join(__dirname, 'stt-worker.js'), { workerData: { runtime, model, kind: picked.kind } });
+      this.kind = picked.kind;
       this.worker = worker;
       const fail = (message) => {
         this.error = message;
@@ -101,7 +146,7 @@ class Transcriber extends EventEmitter {
         if (m.type === 'ready') {
           this.ready = true;
           this.error = null;
-          this.log('[stt] speech-to-text is ready');
+          this.log(`[stt] speech-to-text is ready (${KINDS[this.kind].name})`);
           this.emit('state', this.state());
           resolve(true);
         } else if (m.type === 'text' || m.type === 'failed') {
@@ -140,7 +185,8 @@ class Transcriber extends EventEmitter {
   stop() {
     if (this.worker) { const w = this.worker; this.worker = null; w.terminate(); }
     this.ready = false;
+    this.kind = null;
   }
 }
 
-module.exports = { Transcriber, findModel, hasAsrRuntime, trimSilence, MODEL_FILES };
+module.exports = { Transcriber, findModel, findModels, pickModel, hasAsrRuntime, trimSilence, MODEL_FILES, PARAKEET_FILES, KINDS };

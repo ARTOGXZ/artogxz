@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { Transcriber, findModel, trimSilence, MODEL_FILES } = require('../app/lib/stt');
+const { Transcriber, findModel, findModels, pickModel, trimSilence, MODEL_FILES, PARAKEET_FILES } = require('../app/lib/stt');
 
 function readWav(file) {
   const b = fs.readFileSync(path.join(__dirname, 'fixtures', file));
@@ -23,6 +23,23 @@ test('the model is found on the drive, or in the folder given for tests', () => 
   for (const f of MODEL_FILES) fs.writeFileSync(path.join(models, 'stt', f), '');
   assert.strictEqual(findModel(models, {}), path.join(models, 'stt'));
   assert.strictEqual(findModel(null, { PORTABLE_AI_STT_DIR: path.join(models, 'stt') }), path.join(models, 'stt'));
+  fs.rmSync(models, { recursive: true, force: true });
+});
+
+test('two models: the accurate one (Parakeet) is used when it is there, unless "fast" is chosen', () => {
+  const models = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-stt-'));
+  fs.mkdirSync(path.join(models, 'stt'));
+  for (const f of MODEL_FILES) fs.writeFileSync(path.join(models, 'stt', f), '');
+  // Only Moonshine tiny (a drive made before): it is used whatever is chosen.
+  assert.deepStrictEqual(pickModel(models, 'accurate', {}), { kind: 'fast', dir: path.join(models, 'stt') });
+  fs.mkdirSync(path.join(models, 'stt-parakeet'));
+  for (const f of PARAKEET_FILES) fs.writeFileSync(path.join(models, 'stt-parakeet', f), '');
+  assert.deepStrictEqual(Object.keys(findModels(models, {})).sort(), ['accurate', 'fast']);
+  assert.deepStrictEqual(pickModel(models, 'accurate', {}), { kind: 'accurate', dir: path.join(models, 'stt-parakeet') });
+  assert.deepStrictEqual(pickModel(models, 'fast', {}), { kind: 'fast', dir: path.join(models, 'stt') });
+  // A half-copied model (a file missing) doesn't count.
+  fs.rmSync(path.join(models, 'stt-parakeet', 'joiner.int8.onnx'));
+  assert.deepStrictEqual(pickModel(models, 'accurate', {}), { kind: 'fast', dir: path.join(models, 'stt') });
   fs.rmSync(models, { recursive: true, force: true });
 });
 

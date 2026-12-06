@@ -50,6 +50,11 @@ const WAKE_NOTE = '[Voice message picked up by the wake word: the microphone hea
   + 'If this person is not talking to you (for example they are talking to someone else, it is a TV, video or background speech, '
   + 'or your name was only part of another word), reply with exactly <ignore/> and nothing else. '
   + 'Otherwise answer normally. They may start with your name, or say only your name: then reply briefly, for example "Yes?"]';
+// Added to a question picked up without a button press after an answer (conversation mode
+// listening for a reply, or someone talking over Aeva's voice).
+const FOLLOW_NOTE = '[Voice message picked up while you listened for a reply after your last answer (no button was pressed). '
+  + 'If this is not someone talking to you (silence, noise, music, a TV or video, or someone talking to another person), reply with exactly <ignore/> and nothing else. '
+  + 'Otherwise answer normally.]';
 const IgnoreTag = /^<\s*ignore\b/i;
 // Added to a spoken question (Settings → Voice → Short spoken answers): the answer is heard,
 // not read, so it should be short and plain. Asking for detail still gets detail.
@@ -121,6 +126,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
+  sttModel: 'accurate', // 'accurate' (Parakeet) or 'fast' (Moonshine tiny), when both are on the drive
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
   browserStaySignedIn: true, // the browser pane keeps sign-ins, encrypted with this computer's key store (lib/browser.js)
   briefTime: '07:00',   // when the morning summary is made (lib/brief.js)
@@ -146,7 +152,7 @@ let lastActivity = Date.now();
 const engine = new Engine(paths.logs);
 const voiceEngine = new Engine(paths.logs, 'voice.log'); // Kokoro text-to-speech, a second llama-server
 const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by meaning (a third, small one)
-const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m) });
+const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' ? 'fast' : 'accurate') });
 stt.on('state', (s) => publish({ stt: s }));
 ipcMain.handle('stt:transcribe', async (_e, samples) => {
   if (!settings.get().speechToText) return { error: 'speech-to-text is turned off' };
@@ -706,10 +712,10 @@ const remote = new RemoteServer({
         options: state.plan.options.map(({ id, name, tier, sizeGB, fits, note }) => ({ id, name, tier, sizeGB, fits, note })),
       } : null,
     }),
-    chat: ({ history, thinking, voice, template, skill, direct, reply, signal }) => {
+    chat: ({ history, thinking, voice, follow, template, skill, direct, reply, signal }) => {
       const t = template ? templates.get(template) : null;
       if (t && t.screen) { reply({ type: 'error', message: 'That template needs a screenshot of the computer, so it works only there.' }); return null; }
-      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false });
+      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, wake: follow ? 'follow' : false, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false });
     },
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
     // The phone's start screen: what the computer's widgets show (weather, today's events,
@@ -1534,7 +1540,7 @@ ipcMain.handle('chat:save', async (_e, history) => {
 
 ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
-  runChat({ id, history, thinking, reply, wake: Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct) });
+  runChat({ id, history, thinking, reply, wake: byWake === 'follow' ? 'follow' : Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct) });
 });
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
@@ -1639,7 +1645,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
     const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
-      byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : ''].filter(Boolean).join('\n\n');
+      byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
       system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote,
@@ -1909,10 +1915,11 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
+  if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
   for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
@@ -1924,6 +1931,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('toggleHotkey' in clean || 'screenHotkey' in clean || 'talkHotkey' in clean) registerHotkeys();
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();
+  if ('sttModel' in clean) { stt.reload(); publish({ stt: stt.state() }); }
   if ('browserStaySignedIn' in clean) { if (clean.browserStaySignedIn) browser.save(true); else browser.forgetSaved(); sendBrowserState(); }
   // Keep it cool changes the engine's settings and maybe the model: load it again.
   if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)) {
@@ -2182,7 +2190,7 @@ function selfTestChecks(fromWindow = {}) {
       const st = stt.state();
       if (!settings.get().speechToText) return { ok: true, warn: true, detail: 'off (Settings → Voice)' };
       if (!st.available) return { ok: false, detail: 'not on this drive' };
-      return st.ready ? { ok: true, detail: 'ready' } : { ok: false, detail: st.error || 'not started yet' };
+      return st.ready ? { ok: true, detail: `ready (${st.model})` } : { ok: false, detail: st.error || 'not started yet' };
     } },
     { id: 'wake', group: 'Voice', name: 'Wake word ("Aeva")', run: async () => {
       const w = wake.state();

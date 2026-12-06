@@ -9,15 +9,24 @@ try {
   require(path.join(workerData.runtime, 'sherpa-onnx-wasm-nodejs.js'))(wasm);
   const asr = require(path.join(workerData.runtime, 'sherpa-onnx-asr.js'));
   const M = workerData.model;
-  const recognizer = new asr.OfflineRecognizer({
-    featConfig: { sampleRate: 16000, featureDim: 80 },
-    modelConfig: {
+  const model = workerData.kind === 'accurate'
+    ? {
+      // Parakeet TDT 0.6B v2 (NVIDIA NeMo transducer)
+      transducer: { encoder: path.join(M, 'encoder.int8.onnx'), decoder: path.join(M, 'decoder.int8.onnx'), joiner: path.join(M, 'joiner.int8.onnx') },
+      modelType: 'nemo_transducer',
+    }
+    : {
       moonshine: {
         preprocessor: path.join(M, 'preprocess.onnx'),
         encoder: path.join(M, 'encode.int8.onnx'),
         uncachedDecoder: path.join(M, 'uncached_decode.int8.onnx'),
         cachedDecoder: path.join(M, 'cached_decode.int8.onnx'),
       },
+    };
+  const recognizer = new asr.OfflineRecognizer({
+    featConfig: { sampleRate: 16000, featureDim: 80 },
+    modelConfig: {
+      ...model,
       tokens: path.join(M, 'tokens.txt'),
       numThreads: 1, // the WebAssembly build runs on one thread
       provider: 'cpu',

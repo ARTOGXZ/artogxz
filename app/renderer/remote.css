@@ -193,6 +193,7 @@ body.busy .i-send { display: none; } body.busy .i-stop { display: inline; }
 .brief-empty { padding: 12px 16px; color: var(--text-2); font-size: 14px; }
 /* Voice: the mic button while recording */
 #btn-mic.rec { background: var(--red); color: #fff; animation: rec 1.2s ease-in-out infinite; }
+#btn-mic.rec { box-shadow: 0 0 0 calc(2px + var(--mic-level, 0) * 9px) color-mix(in srgb, var(--red) 35%, transparent); transition: box-shadow 80ms linear; }
 @keyframes rec { 50% { opacity: .65; } }
 
 /* Button cells (Model, templates) */

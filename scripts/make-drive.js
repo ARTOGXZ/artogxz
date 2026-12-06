@@ -46,7 +46,8 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
   --label NAME       Rename the drive (default: "${DEFAULT_LABEL}"); --no-label keeps its name
   --no-voice         Skip the natural voice (Kokoro, ${catalog.voice.sizeGB} GB); the computer's voice is used
   --no-embed         Skip the note search model (${Math.round(catalog.embed.sizeGB * 1000)} MB); notes are found by keywords only
-  --no-stt           Skip speech-to-text (${Math.round(catalog.stt.sizeGB * 1000)} MB); spoken questions aren't shown as text
+  --no-stt           Skip speech-to-text (${Math.round((catalog.stt.sizeGB + catalog.sttAccurate.sizeGB) * 1000)} MB); spoken questions aren't shown as text
+  --stt-fast-only    Only the small speech-to-text model (${Math.round(catalog.stt.sizeGB * 1000)} MB, less accurate), not Parakeet (${Math.round(catalog.sttAccurate.sizeGB * 1000)} MB)
   --no-tor           Skip Tor (about 10 MB a platform); searches then can't hide your IP address
   --no-wake          Skip the wake word runtime ("Aeva"; ${Math.round(catalog.wake.sizeGB * 1000)} MB)
   (Every download is checked against the SHA-256 pinned in app/catalog.json.)
@@ -55,7 +56,7 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
 }
 
 function parseArgs(argv) {
-  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, tor: true };
+  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, sttAccurate: true, tor: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (!v) usage(`${a} needs a value`); return v; };
@@ -67,6 +68,7 @@ function parseArgs(argv) {
     else if (a === '--no-wake') opts.wake = false;
     else if (a === '--no-embed') opts.embed = false;
     else if (a === '--no-stt') opts.stt = false;
+    else if (a === '--stt-fast-only') opts.sttAccurate = false;
     else if (a === '--no-tor') opts.tor = false;
     else if (a === '--label') opts.label = val().slice(0, 11);
     else if (a === '--no-label') opts.label = '';
@@ -287,7 +289,8 @@ async function main() {
   const root = opts.target;
   if (!fs.existsSync(root)) throw new Error(`${root} does not exist. Plug in the drive and give its path.`);
 
-  const needGB = models.reduce((n, m) => n + m.sizeGB, 0) + opts.platforms.reduce((n, p) => n + RUNTIME_GB[p], 0) + (opts.voice ? catalog.voice.sizeGB : 0);
+  const needGB = models.reduce((n, m) => n + m.sizeGB, 0) + opts.platforms.reduce((n, p) => n + RUNTIME_GB[p], 0) + (opts.voice ? catalog.voice.sizeGB : 0)
+    + (opts.stt ? catalog.stt.sizeGB + (opts.sttAccurate ? catalog.sttAccurate.sizeGB : 0) : 0);
   let freeGB = null;
   try { const s = fs.statfsSync(root); freeGB = (s.bavail * s.bsize) / 1e9; } catch { /* unknown */ }
   console.log(`\nAeva drive builder`);
@@ -295,6 +298,7 @@ async function main() {
   console.log(`  Platforms:    ${opts.platforms.join(', ')}`);
   console.log(`  Models:       ${models.map((m) => `${m.name} (${m.sizeGB} GB)`).join(', ') || 'none'}`);
   console.log(`  Voice:        ${opts.voice ? `${catalog.voice.name} (${catalog.voice.sizeGB} GB)` : 'computer\'s own voice only'}`);
+  console.log(`  Speech:       ${opts.stt ? `${catalog.stt.name}${opts.sttAccurate ? ` + ${catalog.sttAccurate.name}` : ''}` : 'none'}`);
   console.log(`  Engine:       llama.cpp ${opts.engineTag}, Electron ${catalog.electron}`);
   console.log(`  Space needed: up to ${needGB.toFixed(1)} GB${freeGB != null ? `, free: ${freeGB.toFixed(1)} GB` : ''}`);
   if (freeGB != null && freeGB < needGB) console.log('  Warning: the drive may not have enough free space (files already on it are skipped).');
@@ -425,14 +429,16 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
   // The wake word ("Aeva"): sherpa-onnx's WebAssembly runtime, from its npm package.
   // Wake word and speech-to-text share sherpa-onnx's runtime.
   if (opts.wake || opts.stt) await installWake(path.join(sys, 'models', 'wake'));
+  // Speech-to-text: Moonshine tiny (fast) and Parakeet (accurate; not with --stt-fast-only).
   if (opts.stt) {
-    const s = catalog.stt;
-    const info = await hfFileInfo(s.repo, s.revision);
-    for (const file of s.files) {
-      const meta = info[file];
-      if (!meta) throw new Error(`${s.repo} has no ${file} at ${s.revision}. Update app/catalog.json.`);
-      await download(`https://huggingface.co/${s.repo}/resolve/${s.revision}/${encodeURIComponent(file)}`, path.join(sys, 'models', 'stt', file),
-        { size: meta.size, sha256: s.sha256[file], label: `speech-to-text ${file}` });
+    for (const s of [catalog.stt, opts.sttAccurate ? catalog.sttAccurate : null].filter(Boolean)) {
+      const info = await hfFileInfo(s.repo, s.revision);
+      for (const file of s.files) {
+        const meta = info[file];
+        if (!meta) throw new Error(`${s.repo} has no ${file} at ${s.revision}. Update app/catalog.json.`);
+        await download(`https://huggingface.co/${s.repo}/resolve/${s.revision}/${encodeURIComponent(file)}`, path.join(sys, 'models', s.folder || 'stt', file),
+          { size: meta.size, sha256: s.sha256[file], label: `speech-to-text ${s.folder ? 'accurate ' : ''}${file}` });
+      }
     }
   }
 

@@ -128,7 +128,33 @@
     return latin / letters.length > 0.85;
   }
 
-  const api = { VOICES, femaleVoices, cleanForSpeech, takeSentences, readableByKokoro, SentenceStream };
+  // What a speech-to-text model writes for a recording with no words in it: nothing, a
+  // filler sound, a caption-style tag, or one word over and over. Such a recording is never
+  // sent as a question.
+  function isNoiseTranscript(text) {
+    const t = String(text || '').trim();
+    if (!t) return true;
+    if (/^[\s([{<♪*.,!?-]*(blank[_ ]audio|music|noise|silence|inaudible|applause|laughter|background noise|no speech)?[\s)\]}>♪*.,!?-]*$/i.test(t)) return true;
+    const words = t.toLowerCase().replace(/[^\p{L}\p{N}' -]/gu, ' ').split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    if (words.length === 1 && /^(you|uh+|um+|hmm+|mm+|mhm|mm-hmm|ah+|oh|eh|huh|so|the|a|i)$/.test(words[0])) return true;
+    if (words.length >= 4 && new Set(words).size === 1) return true;
+    return /^(thanks for watching|thank you for watching|please subscribe)$/.test(words.join(' '));
+  }
+
+  // Said on its own, these end voice chat (or drop the question) instead of being answered.
+  // "stop" / "cancel" / "never mind" always; "thank you", "bye", "that's all" only when Aeva is
+  // listening for a follow-up (asked as a fresh question, they are answered).
+  const STOP_WORDS = /^(stop( listening)?|cancel|never ?mind|forget it|be quiet|quiet|shut up|enough|nothing)$/;
+  const CLOSERS = /^((ok(ay)?|no|great|perfect|cool|alright|all right) )?(thank you|thanks|thank you so much|thanks a lot|bye|goodbye|bye bye|see you|that'?s all|that'?s it|that'?s enough|no thanks|no thank you|i'?m done|we'?re done|done|nothing else|that will be all)( (aeva|eva))?$/;
+  function stopPhrase(text, followUp = false) {
+    const t = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^(hey |ok |okay )?(aeva|eva) /, '');
+    if (STOP_WORDS.test(t)) return true;
+    return Boolean(followUp && CLOSERS.test(t));
+  }
+
+  const api = { VOICES, femaleVoices, cleanForSpeech, takeSentences, readableByKokoro, SentenceStream, isNoiseTranscript, stopPhrase };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiSpeech = api;
 })(typeof self !== 'undefined' ? self : this);

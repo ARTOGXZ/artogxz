@@ -44,7 +44,7 @@ test('steady background noise is learned before listening, so it is not taken fo
   const vad = new Vad({ floor: room.value, noSpeechMs: 4000 });
   assert.deepStrictEqual(run(vad, [[0.01, 4000]]).map((e) => e[0]), ['timeout']);
   const talk = new Vad({ floor: room.value });
-  assert.deepStrictEqual(run(talk, [[0.08, 400]]).map((e) => e[0]), ['start']);
+  assert.deepStrictEqual(run(talk, [[0.01, 300], [0.08, 400]]).map((e) => e[0]), ['start']);
 });
 
 test('after the wake word, speech is already under way and a longer pause ends it', () => {
@@ -55,7 +55,10 @@ test('after the wake word, speech is already under way and a longer pause ends i
 
 test('a question stops at 30 seconds', () => {
   const vad = new Vad({ floor: 0.002 });
-  const ev = run(vad, [[0.05, 31000]]);
+  // Speech: words with short gaps between them.
+  const words = [];
+  for (let t = 0; t < 31000; t += 300) words.push([0.05, 240], [0.003, 60]);
+  const ev = run(vad, words);
   assert.deepStrictEqual(ev.map((e) => e[0]), ['start', 'end']);
   assert.strictEqual(ev[1][1], 30000);
 });
@@ -100,4 +103,64 @@ test('helpers: loudness, joining, floor limits', () => {
   assert.ok(f.value >= 0.0005);
   for (let i = 0; i < 20000; i++) f.push(1);
   assert.ok(f.value <= 0.05);
+});
+
+// Speech-like sound: words with short gaps between them, at a level.
+const speech = (level, ms) => { const out = []; for (let t = 0; t < ms; t += 300) out.push([level, 240], [level / 10, 60]); return out; };
+
+test('noise the microphone was not told about (a phone turning its gain up) is learned, not recorded', () => {
+  // The detector starts with a low guess (0.003); the room is at 0.02, steady, then someone talks.
+  const vad = new Vad({ noSpeechMs: 4000 });
+  assert.deepStrictEqual(run(vad, [[0.02, 4000]]).map((e) => e[0]), ['timeout']);
+  const talk = new Vad();
+  const ev = run(talk, [[0.02, 600], ...speech(0.15, 1500), [0.02, 1500]]);
+  assert.deepStrictEqual(ev.map((e) => e[0]), ['start', 'end']);
+  assert.ok(ev[1][1] <= 600 + 1500 + 1000, `ends after the pause (${ev[1][1]})`);
+});
+
+test('noise that varies around its level (hiss, a fan) is not speech', () => {
+  const vad = new Vad({ noSpeechMs: 6000 });
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const pieces = [];
+  for (let i = 0; i < 300; i++) pieces.push([0.02 * (0.75 + rnd() * 0.5), 20]); // +-25 %
+  assert.deepStrictEqual(run(vad, pieces).map((e) => e[0]), ['timeout']);
+});
+
+test('while someone talks, a fan or TV far below their voice does not keep the recording going', () => {
+  const vad = new Vad({ floor: 0.002 });
+  // Quiet room, a question at 0.2, then a TV at 0.015 (above the room's noise, far below the voice).
+  const ev = run(vad, [[0.002, 400], ...speech(0.2, 1500), [0.015, 3000]]);
+  assert.deepStrictEqual(ev.map((e) => e[0]), ['start', 'end']);
+  assert.ok(ev[1][1] < 400 + 1500 + 1200, `ended at ${ev[1][1]} ms`);
+});
+
+test('clicks during the pause do not restart it; a knock alone is never a question', () => {
+  const vad = new Vad({ floor: 0.002, endMs: 900 });
+  const ev = run(vad, [[0.002, 400], [0.05, 1000], [0.002, 400], [0.3, 40], [0.002, 600]]);
+  assert.deepStrictEqual(ev, [['start', 520], ['end', 400 + 1000 + 400 + 40 + 500]]);
+  // 160 ms of something loud, then quiet: it started, but it was too short to be a question.
+  const knock = new Vad({ floor: 0.002 });
+  assert.deepStrictEqual(run(knock, [[0.002, 400], [0.3, 160], [0.002, 2000]]).map((e) => e[0]), ['start', 'timeout']);
+});
+
+test('interrupting through laptop speakers: her own loud voice is not taken for the user', () => {
+  const floor = 0.002;
+  // Her voice at the output varies between 0.1 and 0.3; 20 % of it reaches the microphone.
+  const out = (i) => 0.1 + 0.2 * Math.abs(Math.sin(i / 7));
+  // Without the output level, a loud leak (0.02-0.06) passes as someone talking: the old bug.
+  const old = new BargeIn();
+  let oldFired = 0;
+  for (let i = 0; i < 150; i++) if (old.push(out(i) * 0.2, floor)) oldFired++;
+  assert.ok(oldFired > 0, 'without a reference, the leak triggers');
+  // With it, 3 s of her voice: nothing.
+  const b = new BargeIn();
+  let fired = 0;
+  for (let i = 0; i < 150; i++) if (b.push(out(i) * 0.2, floor, out(i)) && ++fired) break;
+  assert.strictEqual(fired, 0);
+  assert.ok(Math.abs(b.coupling - 0.2) < 0.02, `learned the leak (${b.coupling})`);
+  // The user talks over her (0.35 at the microphone): heard within 300 ms.
+  let at = -1;
+  for (let i = 0; i < 25; i++) if (b.push(0.35 + out(i) * 0.2, floor, out(i)) && at < 0) at = (i + 1) * 20;
+  assert.strictEqual(at, 300);
 });

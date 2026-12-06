@@ -1287,6 +1287,8 @@ const listener = new PaiListen.Listener({
   wantWake: wakeReady,
   isSpeaking: () => document.body.classList.contains('speaking'),
   bargeIn: () => settings.bargeIn !== false,
+  outputLevel: () => speaker.outputLevel(),
+  onLevel: (rms, threshold, heard) => showMicLevel(rms, threshold, heard),
   wakeAudio: (samples, at) => pai.wakeAudio(samples, at),
   wakeReset: () => pai.wakeReset(),
   onState: (st) => {
@@ -1294,8 +1296,9 @@ const listener = new PaiListen.Listener({
     document.body.classList.toggle('mic-standby', st === 'standby');
     const btn = $('#btn-mic');
     btn.classList.toggle('recording', st === 'listening');
-    btn.setAttribute('aria-label', st === 'listening' ? 'Stop listening and send' : 'Ask by voice');
-    btn.title = st === 'listening' ? 'Listening… it sends when you stop talking. Click to send now.' : 'Ask by voice';
+    btn.setAttribute('aria-label', st === 'listening' ? 'Stop listening' : 'Ask by voice');
+    btn.title = st === 'listening' ? 'Listening… it sends when you stop talking. Click to stop (or, once you have spoken, to send now).' : 'Ask by voice';
+    if (st !== 'listening') showMicLevel(0, 1, false);
   },
   onBargeIn: () => interrupt(),
   onNoSpeech: (info) => { if (info && info.source === 'dictation' && dictation) endDictation(dictation); },
@@ -1313,23 +1316,50 @@ const listener = new PaiListen.Listener({
     if (info.source === 'dictation') { dictationPiece(samples); return; }
     const secs = Math.max(1, Math.round(info.seconds));
     const label = info.source === 'wake' ? `🎤 “Aeva…” · ${secs} s` : `🎤 ${secs} s`;
-    const byWake = info.source === 'wake';
-    const writeDown = sttOn();
-    if (app.features && app.features.voice) {
-      // The model hears the recording; the transcript follows for the chat and later questions.
-      const data = PaiMedia.encodeWav(samples, PaiListen.RATE);
-      whenIdle(() => {
-        const sent = send([{ type: 'audio', data }], label, true, byWake);
-        if (sent && writeDown) pai.transcribe(samples).then((r) => { if (r && r.text) addTranscript(sent, r.text); });
-      });
-    } else if (writeDown) {
-      // A model that can't hear (Basic mode): the question goes as text.
-      pai.transcribe(samples).then((r) => {
-        if (!r || r.error) { toast(`Couldn't write down what you said: ${r ? r.error : 'no answer'}`, 'error'); return; }
-        if (!r.text.trim()) { toast('I didn\'t catch that. Try again a little closer to the microphone.', 'info', 3500); return; }
-        whenIdle(() => send(null, label, true, byWake, r.text.trim()));
-      });
-    }
+    // Picked up without a button press (the wake word, listening after an answer, talking
+    // over her): the model is told, and replies <ignore/> to a TV, noise or someone talking
+    // to another person (nothing is shown then).
+    const followUp = info.source === 'conversation' || info.source === 'interrupt';
+    const mode = info.source === 'wake' ? 'wake' : followUp ? 'follow' : false;
+    const hears = Boolean(app.features && app.features.voice);
+    const gen = voiceGen;
+    const go = (text) => whenIdle(() => {
+      if (gen !== voiceGen) return;
+      if (hears) {
+        // The model hears the recording; the written-down words go with it for the chat and
+        // later questions.
+        const sent = send([{ type: 'audio', data: PaiMedia.encodeWav(samples, PaiListen.RATE) }], label, true, mode);
+        if (sent && text) addTranscript(sent, text);
+      } else {
+        send(null, label, true, mode, text); // Basic mode: the model can't hear; the words are the question
+      }
+    });
+    if (!sttOn()) { if (hears) go(null); return; }
+    // Write it down first: a recording with no words in it (noise, a cough), or "stop" /
+    // "never mind" (and "thanks, that's all" after an answer), is never sent.
+    showHearing(true);
+    pai.transcribe(samples).then((r) => {
+      showHearing(false);
+      if (gen !== voiceGen) return; // stopped meanwhile
+      if (!r || r.error) {
+        if (hears) { go(null); return; } // the model can still hear it
+        toast(`Couldn't write down what you said: ${r ? r.error : 'no answer'}`, 'error');
+        return;
+      }
+      const text = String(r.text || '').trim();
+      if (PaiSpeech.isNoiseTranscript(text)) {
+        PaiListen.chime('end');
+        if (!followUp) toast('I didn\'t catch that. Try again a little closer to the microphone.', 'info', 3500);
+        return;
+      }
+      if (PaiSpeech.stopPhrase(text, followUp)) {
+        endVoice();
+        PaiListen.chime('end');
+        toast(followUp ? 'Voice chat ended.' : 'OK, cancelled.', 'info', 2500);
+        return;
+      }
+      go(text);
+    });
   },
 });
 
@@ -1446,6 +1476,34 @@ function micHelp(e) {
   return `The microphone couldn't be used: ${cleanErr(e && e.message)}`;
 }
 
+// The user ended the voice conversation: a follow-up that is waiting, or a recording being
+// written down, is dropped.
+let voiceGen = 0;
+function endVoice() { voiceGen++; }
+
+// While a recording is being written down: the mic button shows it (it used to look idle).
+function showHearing(on) {
+  document.body.classList.toggle('transcribing', on);
+  const b = $('#btn-mic');
+  b.classList.toggle('hearing', on);
+  if (on) b.title = 'Writing down what you said…';
+  else if (!listener.listening) b.title = 'Ask by voice';
+}
+
+// The microphone's level while listening, on the mic button and the orb: it moves when Aeva
+// hears you, and turns solid once she has heard speech.
+let micLevelFrame = 0;
+let micLevelValue = 0;
+function showMicLevel(rms, threshold, heard) {
+  micLevelValue = Math.max(0, Math.min(1, (rms / Math.max(threshold, 1e-4) - 0.5) / 3));
+  document.body.classList.toggle('heard-speech', Boolean(heard));
+  if (micLevelFrame) return;
+  micLevelFrame = requestAnimationFrame(() => {
+    micLevelFrame = 0;
+    document.body.style.setProperty('--mic-level', micLevelValue.toFixed(3));
+  });
+}
+
 // Stops Aeva: the voice, and the answer if it is still being written.
 function interrupt() {
   speaker.stop();
@@ -1458,10 +1516,14 @@ function whenIdle(fn, tries = 40) {
   if (tries > 0) setTimeout(() => whenIdle(fn, tries - 1), 100);
 }
 
-// Runs fn when Aeva has finished speaking (or straight away if she isn't).
+// Runs fn when Aeva has finished speaking (or straight away if she isn't). Not after the
+// user stopped her (the stop-voice button, Esc, the mic button): stopping her voice ended
+// "speaking" too, so it used to start listening again.
 function afterSpeech(fn) {
   const start = Date.now();
+  const gen = voiceGen;
   const check = () => {
+    if (gen !== voiceGen) return; // the user stopped the conversation
     if (current || listener.listening) return; // something else started
     if (document.body.classList.contains('speaking') && Date.now() - start < 5 * 60 * 1000) { setTimeout(check, 150); return; }
     fn();
@@ -1482,7 +1544,13 @@ function listenFor(source) {
 // The mic button and the push-to-talk key: start listening, or send what was said.
 function talk(source = 'button') {
   if (dictation) { endDictation(dictation); return; }
-  if (listener.listening) { listener.finish(); return; }
+  if (listener.listening) {
+    // Once she has heard speech, the button sends it now; before that, it stops listening
+    // (it used to send the silence or noise recorded so far).
+    if (listener.heardSpeech) listener.finish();
+    else { listener.cancel(); endVoice(); }
+    return;
+  }
   if (!canListen()) {
     if (app.phase === 'ready') toast('Voice questions need Standard or Full mode, or speech-to-text (Settings → Voice).', 'info', 3500);
     return;
@@ -1748,9 +1816,12 @@ function renderVoiceSetting() {
   $('#voice-status').textContent = status;
   $('#set-stt').checked = settings.speechToText !== false;
   const st = app.stt || {};
+  const kinds = st.kinds || [];
+  $('#stt-model-cell').hidden = kinds.length < 2;
+  $('#set-stt-model').value = settings.sttModel === 'fast' ? 'fast' : 'accurate';
   $('#stt-note').textContent = !st.available
-    ? 'Speech-to-text isn\'t on this drive. Run the drive setup again to add it (123 MB).'
-    : `Shows what you said as text, offline (Moonshine tiny, English). ${(app.features || {}).voice ? 'The model still hears your recording too, so names and tone come through.' : 'In this mode the model can\'t hear, so it gets the written-down question.'}`;
+    ? 'Speech-to-text isn\'t on this drive. Run the drive setup again to add it (about 0.8 GB).'
+    : `Writes down what you said, offline, in English (${st.model}). A recording with no words in it isn't sent, and saying “stop” or “never mind” cancels. ${(app.features || {}).voice ? 'The model still hears your recording too, so names and tone come through.' : 'In this mode the model can\'t hear, so it gets the written-down question.'}${kinds.length === 1 && kinds[0] === 'fast' ? ' For better accuracy (especially with accents), run the drive setup again: it adds the accurate model (661 MB).' : ''}`;
   $('#set-conversation').checked = settings.conversation !== false;
   $('#set-shortvoice').checked = settings.shortVoice !== false;
   $('#set-bargein').checked = settings.bargeIn !== false;
@@ -2145,8 +2216,8 @@ input.addEventListener('paste', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (dictation) { endDictation(dictation); return; }
-  if (listener.listening) listener.cancel();
-  else if (document.body.classList.contains('speaking')) speaker.stop();
+  if (listener.listening) { listener.cancel(); endVoice(); }
+  else if (document.body.classList.contains('speaking')) { speaker.stop(); endVoice(); }
   else if (!$('#vault-viewer').hidden) closeViewer();
   else if (!$('#sheet-settings').hidden && navStack.length > 1) goBack();
   else if ($$('.sheet').some((s) => !s.hidden)) closeSheets();
@@ -2225,7 +2296,7 @@ $('#btn-screen').onclick = async () => {
 $('#btn-attach').onclick = () => $('#file-input').click();
 $('#file-input').onchange = (e) => { [...e.target.files].forEach(addFile); e.target.value = ''; };
 $('#btn-mic').onclick = toggleMic;
-$('#btn-hush').onclick = () => speaker.stop();
+$('#btn-hush').onclick = () => { speaker.stop(); endVoice(); };
 $('#btn-speak').onclick = async () => {
   const on = !settings.speakAnswers;
   await saveSetting({ speakAnswers: on });
@@ -2250,6 +2321,7 @@ $('#set-talk').onchange = (e) => saveSetting({ talkHotkey: e.target.value.trim()
 $('#set-conversation').onchange = (e) => saveSetting({ conversation: e.target.checked });
 $('#set-shortvoice').onchange = (e) => saveSetting({ shortVoice: e.target.checked });
 $('#set-stt').onchange = (e) => saveSetting({ speechToText: e.target.checked });
+$('#set-stt-model').onchange = (e) => saveSetting({ sttModel: e.target.value });
 $('#set-bargein').onchange = (e) => saveSetting({ bargeIn: e.target.checked });
 $('#set-wake').onchange = async (e) => {
   await saveSetting({ wakeWord: e.target.checked });

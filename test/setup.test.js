@@ -108,7 +108,7 @@ test('every download the setup makes has a pinned SHA-256 (no "latest", no check
   assert.ok(engines.length >= 6);
   for (const f of engines) assert.match(catalog.engine.files[f].sha256, HEX, f);
   // Models, voice, note search, speech-to-text: a fixed commit and a hash for every file.
-  for (const m of [...catalog.models, catalog.voice, catalog.embed, catalog.stt]) {
+  for (const m of [...catalog.models, catalog.voice, catalog.embed, catalog.stt, catalog.sttAccurate]) {
     assert.match(m.revision, /^[0-9a-f]{40}$/, `${m.id || m.name}: commit`);
     for (const f of [m.file, m.mmproj, ...(m.files || [])].filter(Boolean)) assert.match(m.sha256[f], HEX, `${m.id || m.name}: ${f}`);
     if (m.mmprojRepo) assert.match(m.mmprojRevision, /^[0-9a-f]{40}$/);

@@ -459,6 +459,7 @@ class RemoteServer {
           history,
           thinking: Boolean(body.thinking),
           voice: Boolean(body.voice),
+          follow: body.follow === true, // picked up by voice chat after an answer: the model may ignore noise
           template: body.template ? String(body.template).slice(0, 64) : null,
           skill: body.skill ? String(body.skill).slice(0, 64) : null,
           direct: body.direct === true, // search without Tor for this one question (the user chose to)

@@ -25,28 +25,64 @@
 
   // Finds where a spoken question starts and ends, one 20 ms frame at a time.
   // push(rms) returns 'start', 'end', 'timeout' (nothing was said) or null.
+  //
+  // Noise is told from speech in three ways:
+  //  - the noise level is the quietest moment of the last 1.5 s. Speech always has short
+  //    gaps between words, so this follows the room (a fan, a phone microphone turning its
+  //    gain up in silence) even while someone talks, and steady noise never counts as speech;
+  //  - while someone talks, sound far below their own voice counts as quiet (a fan or a TV
+  //    in the next room doesn't keep the recording going);
+  //  - the recording ends when the last endMs were almost all quiet (a stray click doesn't
+  //    restart the pause), and a recording with less than minSpeechMs of speech in it is
+  //    "nothing said": it is never sent.
+  const WINDOW = 75; // 1.5 s of frames for the noise level
+  const CALIBRATE = 10; // the first 200 ms only learn the room
   class Vad {
-    constructor({ floor = 0.003, startMs = 120, endMs = 900, noSpeechMs = 8000, maxMs = 30000, minRms = 0.006, ratio = 3, heard = false } = {}) {
-      Object.assign(this, { startMs, endMs, noSpeechMs, maxMs, minRms, ratio, heard });
+    constructor({ floor = 0.003, startMs = 120, endMs = 900, noSpeechMs = 8000, maxMs = 30000, minRms = 0.006, ratio = 3, heard = false, minSpeechMs = 250 } = {}) {
+      Object.assign(this, { startMs, endMs, noSpeechMs, maxMs, minRms, ratio, heard, minSpeechMs });
       this.floor = new Floor(floor);
+      this.underway = heard; // speech was already going on at the first frame (the wake word, interrupting)
+      this.recentRms = [];   // the last 1.5 s
+      this.level = 0;        // the speaker's level
+      this.run = 0;          // loud frames in a row
       this.speechMs = 0;
+      this.voicedMs = heard ? minSpeechMs : 0;
       this.silenceMs = 0;
       this.elapsed = 0;
       this.done = false;
     }
 
+    // The room's noise: the quietest moment of the last 1.5 s (with headroom, since the
+    // quietest moment is below the average). When speech was under way from the first frame,
+    // that moment may be speech, so the level learned before listening caps it.
+    noise() {
+      const win = this.recentRms.length >= CALIBRATE ? Math.min(...this.recentRms) * 1.3 : Infinity;
+      if (this.underway) return Math.min(this.floor.value, win);
+      return win === Infinity ? this.floor.value : win;
+    }
+
     threshold() {
-      return Math.max(this.minRms, this.floor.value * this.ratio);
+      return Math.max(this.minRms, this.noise() * this.ratio);
     }
 
     push(rms) {
       if (this.done) return null;
       this.elapsed += FRAME_MS;
-      const loud = rms > this.threshold();
+      this.recentRms.push(rms);
+      if (this.recentRms.length > WINDOW) this.recentRms.shift();
+      let th = this.threshold();
+      // While someone talks, sound far below their voice is quiet (a fan, a TV next door).
+      if (this.heard && this.level) th = Math.max(th, this.level * 0.12);
+      const calibrating = !this.heard && this.recentRms.length < CALIBRATE;
+      const loud = rms > th && !calibrating;
       if (loud) {
+        this.run += 1;
         this.speechMs += FRAME_MS;
-        this.silenceMs = 0;
+        this.voicedMs += FRAME_MS;
+        this.level = this.level ? this.level * 0.95 + rms * 0.05 : rms;
+        if (this.run >= 3) this.silenceMs = 0; // a click (under 60 ms) doesn't restart the pause
       } else {
+        this.run = 0;
         this.speechMs = Math.max(0, this.speechMs - FRAME_MS);
         this.silenceMs += FRAME_MS;
         if (!this.heard) this.floor.push(rms);
@@ -55,31 +91,47 @@
         this.heard = true;
         return 'start';
       }
-      if (this.heard && this.silenceMs >= this.endMs) { this.done = true; return 'end'; }
+      // Less than minSpeechMs of speech in all: a knock or a cough, not a question.
+      const finish = () => { this.done = true; return this.voicedMs >= this.minSpeechMs ? 'end' : 'timeout'; };
+      if (this.heard && this.silenceMs >= this.endMs) return finish();
       if (!this.heard && this.elapsed >= this.noSpeechMs) { this.done = true; return 'timeout'; }
-      if (this.elapsed >= this.maxMs) { this.done = true; return this.heard ? 'end' : 'timeout'; }
+      if (this.elapsed >= this.maxMs) { if (this.heard) return finish(); this.done = true; return 'timeout'; }
       return null;
     }
   }
 
-  // Notices someone talking over Aeva's voice. The level that leaks back from the
-  // speakers (after echo cancellation) is tracked, so only clearly louder sound counts.
+  // Notices someone talking over Aeva's voice. Two references for what is only her voice
+  // leaking back from the speakers:
+  //  - out: how loud her voice is right now at the output (Kokoro's audio, measured by the
+  //    page). The leak is a fairly fixed share of it (the coupling, learned while she speaks),
+  //    so only sound clearly above that share counts. Before, the leak was learned only from
+  //    quiet moments; through laptop speakers it never is quiet, so she could interrupt
+  //    herself and record her own voice.
+  //  - without out (the computer's own voice): the leak level, learned from quiet moments.
   class BargeIn {
-    constructor({ minRms = 0.02, overEcho = 3, overFloor = 6, needMs = 300 } = {}) {
-      Object.assign(this, { minRms, overEcho, overFloor, needMs });
+    constructor({ minRms = 0.02, overEcho = 3, overFloor = 6, needMs = 300, overPlayback = 4 } = {}) {
+      Object.assign(this, { minRms, overEcho, overFloor, needMs, overPlayback });
       this.echo = 0;
       this.ms = 0;
+      this.coupling = 0; // mic level per unit of output level; kept from one answer to the next
     }
 
     reset() { this.echo = 0; this.ms = 0; }
 
-    threshold(floor) {
-      return Math.max(this.minRms, this.echo * this.overEcho, floor * this.overFloor);
+    threshold(floor, out = null) {
+      const playback = out != null && this.coupling ? out * this.coupling * this.overPlayback : 0;
+      return Math.max(this.minRms, this.echo * this.overEcho, floor * this.overFloor, playback);
     }
 
     // true once someone has talked over the voice for needMs.
-    push(rms, floor) {
-      const th = this.threshold(floor);
+    push(rms, floor, out = null) {
+      if (out != null && out > 0.005) {
+        const r = rms / out;
+        if (!this.coupling) this.coupling = r;
+        else if (r < this.coupling) this.coupling = this.coupling * 0.9 + r * 0.1;          // falls quickly
+        else if (r < this.coupling * this.overPlayback) this.coupling = this.coupling * 0.995 + r * 0.005; // rises slowly, not from talking
+      }
+      const th = this.threshold(floor, out);
       if (rms > th) {
         this.ms += FRAME_MS;
       } else {
@@ -168,6 +220,8 @@
     }
 
     get listening() { return Boolean(this.capture); }
+    // Whether speech has been heard in the recording going on now.
+    get heardSpeech() { return Boolean(this.capture && this.capture.vad && this.capture.vad.heard); }
 
     setState(s) {
       if (s === this.state) return;
@@ -314,7 +368,8 @@
 
       // Talking over Aeva.
       if (!c && speaking && this.h.bargeIn()) {
-        if (this.barge.push(rms, this.floor.value)) {
+        const out = this.h.outputLevel ? this.h.outputLevel() : null;
+        if (this.barge.push(rms, this.floor.value, out)) {
           this.barge.reset();
           if (this.h.onBargeIn) this.h.onBargeIn();
           this.listen({ preRollMs: 500, heard: true, endMs: 900, source: 'interrupt', chimeOn: false });
@@ -358,6 +413,8 @@
       if (c && !c.pending) {
         c.chunks.push(frame);
         const ev = c.vad.push(rms);
+        // How loud it is now, against the level that counts as speech (for the meter).
+        if (this.h.onLevel) this.h.onLevel(rms, c.vad.threshold(), c.vad.heard);
         if (ev === 'end' || ev === 'timeout') {
           this.capture = null;
           this.deliver(c, ev);

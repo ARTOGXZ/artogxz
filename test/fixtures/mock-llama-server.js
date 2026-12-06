@@ -154,6 +154,9 @@ http.createServer((req, res) => {
       if (/What happened to the computer actions in your previous answer/.test(said)) text += ` (outcomes: ${(said.match(/: FAILED \(/g) || []).length} failed)`;
       // A voice question: asked to write down what it heard first (lib/heard.js).
       if (audio && /Start your answer with <heard>/.test(said)) text = `<heard>stand-in transcript of ${((Buffer.from(audio.input_audio.data, 'base64').length - 44) / 32000).toFixed(1)} s</heard>\n${text}`;
+      // Listening after an answer (voice chat): told to answer <ignore/> when nobody was talking
+      // to it. MOCK_FOLLOW_IGNORE decides.
+      if (/listened for a reply after your last answer/.test(said)) text = process.env.MOCK_FOLLOW_IGNORE ? '<ignore/>' : `A follow-up.${audio ? text.slice(text.indexOf(' (audio')) : ''}`;
       // Wake word: told to answer <ignore/> when nobody was talking to it. MOCK_WAKE_IGNORE decides.
       if (/picked up by the wake word/.test(said)) text = process.env.MOCK_WAKE_IGNORE ? '<ignore/>' : `Yes? I heard you.${audio ? text.slice(text.indexOf(' (audio')) : ''}`;
       // Long documents: notes for each part, then the answer from the notes.

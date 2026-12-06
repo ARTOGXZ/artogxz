@@ -8,6 +8,7 @@
 // The microphone is open only while one of these needs it.
 (function (root) {
   const RATE = 16000;
+  const SEG_PAUSE_MS = 300; // a pause this long mid-question: the phrase before it is written down
   const FRAME = 320; // 20 ms
   const FRAME_MS = 20;
 
@@ -34,12 +35,24 @@
   //    in the next room doesn't keep the recording going);
   //  - the recording ends when the last endMs were almost all quiet (a stray click doesn't
   //    restart the pause), and a recording with less than minSpeechMs of speech in it is
-  //    "nothing said": it is never sent.
+  //    "nothing said": it is never sent;
+  //  - and it ends when nothing near the speaker's own loudness has come for strongEndMs,
+  //    whatever else is going on: people talking in the background, a TV or traffic are
+  //    further from the microphone, so they are clearly quieter than the speaker, but not
+  //    quiet enough for the rule above (measured on real speech with a TV 15 dB below the
+  //    voice: 68 of 75 questions kept recording to the 30 s limit before this).
   const WINDOW = 75; // 1.5 s of frames for the noise level
   const CALIBRATE = 10; // the first 200 ms only learn the room
   class Vad {
-    constructor({ floor = 0.003, startMs = 120, endMs = 900, noSpeechMs = 8000, maxMs = 30000, minRms = 0.006, ratio = 3, heard = false, minSpeechMs = 250 } = {}) {
+    constructor({ floor = 0.003, startMs = 120, endMs = 900, noSpeechMs = 8000, maxMs = 30000, minRms = 0.006, ratio = 3, heard = false, minSpeechMs = 250, strongEndMs = 1200, strongRatio = 0.55, voiceSkipMs = 800 } = {}) {
       Object.assign(this, { startMs, endMs, noSpeechMs, maxMs, minRms, ratio, heard, minSpeechMs });
+      this.strongEndMs = Math.max(strongEndMs, endMs + 200);
+      this.strongRatio = strongRatio;
+      this.voiceSkipMs = voiceSkipMs;
+      this.learnMs = 0;
+      this.voice = 0;        // the speaker's own loudness (their louder moments)
+      this.strongRun = 0;
+      this.sinceStrong = 0;  // ms since the speaker was last near their own loudness
       this.floor = new Floor(floor);
       this.underway = heard; // speech was already going on at the first frame (the wake word, interrupting)
       this.recentRms = [];   // the last 1.5 s
@@ -75,6 +88,22 @@
       if (this.heard && this.level) th = Math.max(th, this.level * 0.12);
       const calibrating = !this.heard && this.recentRms.length < CALIBRATE;
       const loud = rms > th && !calibrating;
+      // The speaker's loudness: learned from their louder moments only (at least half of it),
+      // so background sound never lowers it. Not from their first 0.8 s of speech: after a
+      // silence the browser's gain control is turned up, so the first words come in two or
+      // three times louder than the rest (seen in the app: 0.35-0.5, then 0.1-0.2), and
+      // measured against them the rest of the question looked like background (on the 75
+      // recordings with such a start, 21 were cut off mid-sentence; 7 now, as without it).
+      if (loud) this.learnMs += FRAME_MS;
+      if (loud && this.learnMs > this.voiceSkipMs && (!this.voice || rms > this.voice * this.strongRatio)) this.voice = this.voice ? this.voice * 0.97 + rms * 0.03 : rms;
+      const strong = loud && this.voice && rms > this.voice * this.strongRatio;
+      this.strongRun = strong ? this.strongRun + 1 : 0;
+      // 60 ms or more near their loudness: still talking. The time since then stops during a
+      // real quiet pause (300 ms or more): that is the pause rule's to judge, and a softer phrase
+      // after it (" … and what was it about") must not find the time used up. Background talk
+      // or traffic never leaves 300 ms of quiet, so there it keeps running.
+      if (this.strongRun >= 3 || !this.voice) this.sinceStrong = 0; // (no level learned yet: the rule waits)
+      else if (loud || this.silenceMs < SEG_PAUSE_MS) this.sinceStrong += FRAME_MS;
       if (loud) {
         this.run += 1;
         this.speechMs += FRAME_MS;
@@ -92,10 +121,12 @@
         return 'start';
       }
       // Less than minSpeechMs of speech in all: a knock or a cough, not a question.
-      const finish = () => { this.done = true; return this.voicedMs >= this.minSpeechMs ? 'end' : 'timeout'; };
-      if (this.heard && this.silenceMs >= this.endMs) return finish();
+      // trailMs: how long ago the speaker stopped (for measuring how quickly Aeva answers).
+      const finish = (trail) => { this.done = true; this.trailMs = trail; return this.voicedMs >= this.minSpeechMs ? 'end' : 'timeout'; };
+      if (this.heard && this.silenceMs >= this.endMs) return finish(this.silenceMs);
+      if (this.heard && this.voicedMs >= this.minSpeechMs && this.sinceStrong >= this.strongEndMs) return finish(this.sinceStrong);
       if (!this.heard && this.elapsed >= this.noSpeechMs) { this.done = true; return 'timeout'; }
-      if (this.elapsed >= this.maxMs) { if (this.heard) return finish(); this.done = true; return 'timeout'; }
+      if (this.elapsed >= this.maxMs) { if (this.heard) return finish(0); this.done = true; return 'timeout'; }
       return null;
     }
   }
@@ -302,7 +333,7 @@
     async listen({ preRollMs = 300, from = null, heard = false, endMs = 900, noSpeechMs = 8000, maxMs = 30000, source = 'button', chimeOn = true } = {}) {
       if (this.capture) return;
       const info = { source };
-      this.capture = { vad: null, chunks: [], info, pending: true };
+      this.capture = { vad: null, chunks: [], info, pending: true, segStart: 0 };
       this.setState('listening');
       try {
         await this.refresh();
@@ -348,7 +379,11 @@
         if (this.h.onNoSpeech) this.h.onNoSpeech(c.info);
         return;
       }
-      this.h.onQuestion(samples, { ...c.info, seconds });
+      // What is left after the phrases already handed over (onSegment).
+      const tail = c.segStart ? samples.subarray(c.segStart) : null;
+      // When the speaker stopped talking (the recording ends a pause later).
+      const trail = c.vad ? (c.vad.trailMs != null ? c.vad.trailMs : c.vad.silenceMs) : 0;
+      this.h.onQuestion(samples, { ...c.info, seconds, tail, speechEndAt: (typeof performance !== 'undefined' ? performance.now() : Date.now()) - trail });
     }
 
     // The keyword spotter heard the name. at: where it started, in this page's sample count.
@@ -369,14 +404,21 @@
       // Talking over Aeva.
       if (!c && speaking && this.h.bargeIn()) {
         const out = this.h.outputLevel ? this.h.outputLevel() : null;
-        if (this.barge.push(rms, this.floor.value, out)) {
+        const fired = this.barge.push(rms, this.floor.value, out);
+        // Her voice dips at the first 100 ms of someone talking over it, and comes back if it
+        // stops short of an interruption.
+        const duck = this.barge.ms >= 100;
+        if (duck !== this.ducked && this.h.onDuck) { this.ducked = duck; this.h.onDuck(duck); }
+        if (fired) {
+          if (this.ducked && this.h.onDuck) { this.ducked = false; this.h.onDuck(false); }
           this.barge.reset();
           if (this.h.onBargeIn) this.h.onBargeIn();
-          this.listen({ preRollMs: 500, heard: true, endMs: 900, source: 'interrupt', chimeOn: false });
+          this.listen({ preRollMs: 700, heard: true, endMs: 900, source: 'interrupt', chimeOn: false }); // the first words came before it was sure
           return;
         }
       } else {
         this.barge.reset();
+        if (this.ducked && this.h.onDuck) { this.ducked = false; this.h.onDuck(false); }
       }
 
       // The wake word: only while there is sound, not while recording or speaking.
@@ -413,6 +455,13 @@
       if (c && !c.pending) {
         c.chunks.push(frame);
         const ev = c.vad.push(rms);
+        // A 300 ms pause after speech: the phrase so far goes to speech-to-text now (cut in the
+        // middle of the pause), so only the last phrase is left when the question ends.
+        if (!ev && this.h.onSegment && c.vad.heard && c.vad.silenceMs === SEG_PAUSE_MS) {
+          const all = concat(c.chunks);
+          const cut = all.length - Math.round((SEG_PAUSE_MS / 2000) * RATE);
+          if (cut - c.segStart > RATE * 0.5) { this.h.onSegment(all.slice(c.segStart, cut), c.info); c.segStart = cut; }
+        }
         // How loud it is now, against the level that counts as speech (for the meter).
         if (this.h.onLevel) this.h.onLevel(rms, c.vad.threshold(), c.vad.heard);
         if (ev === 'end' || ev === 'timeout') {

@@ -66,6 +66,8 @@ class Speaker {
   begin() {
     this.stop();
     this.active = true;
+    this.spoken = [];        // the sentences that have started playing (what the user heard)
+    this.firstSoundAt = 0;
     this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDoTags.strip(PaiDraftTags.strip(t))), { linkable: false, speech: true }).text, { linkable: false }).text);
   }
 
@@ -120,6 +122,8 @@ class Speaker {
       const a = new Audio(url);
       this.audio = a;
       this.metered = meterAudio(a);
+      if (this.ducked) a.volume = 0.3;
+      a.onplaying = () => this.started(sentence, gen);
       try {
         const done = new Promise((resolve) => { a.onended = resolve; a.onerror = resolve; a.onpause = resolve; });
         await a.play();
@@ -137,10 +141,34 @@ class Speaker {
       if (voice) u.voice = voice;
       if (lang) u.lang = lang;
       u.rate = settings.voiceSpeed || 1;
+      u.onstart = () => this.started(sentence, gen);
       u.onend = resolve;
       u.onerror = resolve;
       speechSynthesis.speak(u);
     });
+  }
+
+  // A sentence started playing: the user hears it from now.
+  started(sentence, gen) {
+    if (gen !== this.gen) return;
+    if (!this.spoken) this.spoken = [];
+    if (this.spoken[this.spoken.length - 1] !== sentence) this.spoken.push(sentence);
+    if (!this.firstSoundAt) {
+      this.firstSoundAt = performance.now();
+      window.dispatchEvent(new CustomEvent('aeva-first-sound'));
+    }
+  }
+
+  // What the user has heard of this answer so far (its last 300 characters).
+  spokenSoFar() {
+    const t = (this.spoken || []).join(' ');
+    return t.length > 300 ? `…${t.slice(-300)}` : t;
+  }
+
+  // Someone may be talking over her: quieter at once, back to full if it was nothing.
+  duck(on) {
+    this.ducked = Boolean(on);
+    if (this.audio) this.audio.volume = on ? 0.3 : 1;
   }
 
   // How loud her voice is at the output now (the loudest of the last 400 ms), or null when it

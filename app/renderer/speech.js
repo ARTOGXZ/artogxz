@@ -55,6 +55,9 @@
   const WHOLE = new RegExp(`<(${TAGS})\\b[^>]*?(?:/>|>[\\s\\S]*?</\\1\\s*>)|\`\`\`[\\s\\S]*?\`\`\``, 'gi');
   const OPENING = new RegExp(`<(?:${TAGS})\\b|\`\`\``, 'gi');
   const BOUNDARY = /[.!?…]+["'”’)\]]*(?=\s)|\n/g;
+  // For the first piece only: a clause end ("Sure, ", "In Bangalore today; ") after at least
+  // four words, so the voice can start before the first sentence is finished.
+  const CLAUSE = /[,;:–—](?=\s)/g;
 
   class SentenceStream {
     constructor(prepare = (t) => t) {
@@ -79,6 +82,12 @@
           const end = m.index + m[0].length;
           if (!inside(m.index)) cut = end;
         }
+        if (!cut && this.pos === 0 && !this.started) {
+          for (const m of rest.slice(0, safe).matchAll(CLAUSE)) {
+            const before = rest.slice(0, m.index);
+            if (!inside(m.index) && before.length >= 20 && before.trim().split(/\s+/).length >= 4) { cut = m.index + 1; break; }
+          }
+        }
       }
       if (!cut) return [];
       this.pos += cut;
@@ -90,6 +99,7 @@
         else { out.push(joined); this.carry = ''; }
       }
       if (final && this.carry) { out.push(this.carry); this.carry = ''; }
+      if (out.length) this.started = true;
       return out;
     }
   }

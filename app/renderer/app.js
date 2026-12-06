@@ -1205,6 +1205,7 @@ pai.onChat((ev) => {
   if (ev.type === 'delta') {
     c.text += ev.content || '';
     c.reasoning += ev.reasoning || '';
+    if (c.timing && !c.timing.words && ev.content) c.timing.words = performance.now();
     if (c.speak && ev.content) speaker.feed(c.text);
     if (!c.frame) c.frame = requestAnimationFrame(paint);
     return;
@@ -1212,6 +1213,7 @@ pai.onChat((ev) => {
   cancelAnimationFrame(c.frame);
   current = null;
   document.body.classList.remove('busy');
+  if (c.timing && !c.speak) logVoiceTiming(c.timing); // no voice: logged when the answer is done
   if (ev.ignored) {
     // The wake word fired, but nobody was talking to Aeva: leave no trace.
     speaker.stop();
@@ -1299,8 +1301,13 @@ const listener = new PaiListen.Listener({
     btn.setAttribute('aria-label', st === 'listening' ? 'Stop listening' : 'Ask by voice');
     btn.title = st === 'listening' ? 'Listening… it sends when you stop talking. Click to stop (or, once you have spoken, to send now).' : 'Ask by voice';
     if (st !== 'listening') showMicLevel(0, 1, false);
+    else if (sttOn()) pai.sttWarm();
   },
-  onBargeIn: () => interrupt(),
+  onBargeIn: () => {
+    // What the user heard of the answer, for the model (see onQuestion).
+    interruption = { heard: speaker.spokenSoFar(), at: Date.now() };
+    interrupt();
+  },
   onNoSpeech: (info) => { if (info && info.source === 'dictation' && dictation) endDictation(dictation); },
   onError: (e) => toast(micHelp(e), 'error', 9000),
   // The wake word couldn't open the microphone. With no microphone at all that is normal
@@ -1323,44 +1330,67 @@ const listener = new PaiListen.Listener({
     const mode = info.source === 'wake' ? 'wake' : followUp ? 'follow' : false;
     const hears = Boolean(app.features && app.features.voice);
     const gen = voiceGen;
-    const go = (text) => whenIdle(() => {
-      if (gen !== voiceGen) return;
-      if (hears) {
-        // The model hears the recording; the written-down words go with it for the chat and
-        // later questions.
-        const sent = send([{ type: 'audio', data: PaiMedia.encodeWav(samples, PaiListen.RATE) }], label, true, mode);
-        if (sent && text) addTranscript(sent, text);
-      } else {
-        send(null, label, true, mode, text); // Basic mode: the model can't hear; the words are the question
-      }
+    const timing = { spokeEnd: info.speechEndAt, closed: performance.now() };
+    // Talked over her: the model is told what the user heard of its answer before stopping it.
+    const cut = info.source === 'interrupt' && interruption && Date.now() - interruption.at < 60000 ? interruption : null;
+    interruption = null;
+    const note = cut ? [{ type: 'text', text: cut.heard ? `[The user interrupted your previous answer while you were speaking. They heard it up to: "${cut.heard}" and not the rest.]` : '[The user interrupted your previous answer as you started speaking; they heard none of it.]' }] : [];
+    const recording = () => [{ type: 'audio', data: PaiMedia.encodeWav(samples, PaiListen.RATE) }];
+    const sendNow = (text) => {
+      const sent = hears ? send([...note, ...recording()], label, true, mode) : send(note.length ? note : null, label, true, mode, text);
+      if (sent) { timing.sent = performance.now(); current.timing = timing; voiceTiming = timing; }
+      return sent;
+    };
+    // Words that mean "don't answer": no words at all (noise, a cough), or "stop" / "never
+    // mind" (and "thanks, that's all" after an answer).
+    const dropReason = (text) => {
+      if (PaiSpeech.isNoiseTranscript(text)) return 'noise';
+      if (PaiSpeech.stopPhrase(text, followUp)) return 'stop';
+      return '';
+    };
+    const dropped = (why) => {
+      PaiListen.chime('end');
+      if (why === 'stop') { endVoice(); toast(followUp ? 'Voice chat ended.' : 'OK, cancelled.', 'info', 2500); }
+      else if (!followUp) toast('I didn\'t catch that. Try again a little closer to the microphone.', 'info', 3500);
+    };
+    if (!sttOn()) { if (hears) whenIdle(() => { if (gen === voiceGen) sendNow(null); }); return; }
+    // Written down before it is sent, so noise and "stop" are never sent. To keep this quick,
+    // the phrases before each pause were already written down while the user was still
+    // talking (onSegment); only the last one is left now.
+    const pieces = info.parts && info.tail ? [...info.parts, pai.transcribe(info.tail)] : [pai.transcribe(samples)];
+    const writing = Promise.all(pieces).then((rs) => {
+      timing.written = performance.now();
+      const bad = rs.find((r) => !r || r.error);
+      return bad ? (bad || { error: 'no answer' }) : { text: rs.map((r) => String(r.text || '').trim()).filter(Boolean).join(' ') };
     });
-    if (!sttOn()) { if (hears) go(null); return; }
-    // Write it down first: a recording with no words in it (noise, a cough), or "stop" /
-    // "never mind" (and "thanks, that's all" after an answer), is never sent.
     showHearing(true);
-    pai.transcribe(samples).then((r) => {
+    writing.then((r) => {
       showHearing(false);
       if (gen !== voiceGen) return; // stopped meanwhile
       if (!r || r.error) {
-        if (hears) { go(null); return; } // the model can still hear it
+        if (hears) { whenIdle(() => { if (gen === voiceGen) sendNow(null); }); return; } // the model can still hear it
         toast(`Couldn't write down what you said: ${r ? r.error : 'no answer'}`, 'error');
         return;
       }
       const text = String(r.text || '').trim();
-      if (PaiSpeech.isNoiseTranscript(text)) {
-        PaiListen.chime('end');
-        if (!followUp) toast('I didn\'t catch that. Try again a little closer to the microphone.', 'info', 3500);
-        return;
-      }
-      if (PaiSpeech.stopPhrase(text, followUp)) {
-        endVoice();
-        PaiListen.chime('end');
-        toast(followUp ? 'Voice chat ended.' : 'OK, cancelled.', 'info', 2500);
-        return;
-      }
-      go(text);
+      const why = dropReason(text);
+      if (why) { dropped(why); return; }
+      whenIdle(() => {
+        if (gen !== voiceGen) return;
+        const sent = sendNow(text);
+        if (sent && hears) addTranscript(sent, text);
+      });
     });
   },
+  // A pause in the middle of a question: the phrase so far is written down now, while the
+  // user goes on talking (see onQuestion).
+  onSegment: (seg, info) => {
+    if (info.source === 'dictation' || !sttOn()) return;
+    (info.parts || (info.parts = [])).push(pai.transcribe(seg));
+  },
+  // Someone may be starting to talk over her: her voice goes quieter at once, and back up if
+  // it was nothing (interrupting needs 300 ms of it).
+  onDuck: (on) => speaker.duck(on),
 });
 
 // ---------- dictation ("Aeva, take a note") ----------
@@ -1480,6 +1510,22 @@ function micHelp(e) {
 // written down, is dropped.
 let voiceGen = 0;
 function endVoice() { voiceGen++; }
+let interruption = null; // { heard, at }: the answer the user just talked over
+
+// How quickly a spoken question was answered, from when the user stopped talking: logged
+// (numbers only) to aeva.log, so slow steps can be found. Kept on window for the tests.
+let voiceTiming = null;
+function logVoiceTiming(t) {
+  if (!t || t.logged || !t.spokeEnd) return;
+  t.logged = true;
+  const at = (x) => (x ? `${Math.round(x - t.spokeEnd)} ms` : '-');
+  window.lastVoiceTiming = { closed: t.closed - t.spokeEnd, written: t.written ? t.written - t.spokeEnd : null, sent: t.sent - t.spokeEnd, words: t.words ? t.words - t.spokeEnd : null, sound: t.sound ? t.sound - t.spokeEnd : null };
+  pai.voiceLog(`after the user stopped talking: recording closed ${at(t.closed)}, written down ${at(t.written)}, sent ${at(t.sent)}, first words ${at(t.words)}, first sound ${at(t.sound)}`);
+}
+window.addEventListener('aeva-first-sound', () => {
+  if (voiceTiming && !voiceTiming.sound) { voiceTiming.sound = performance.now(); logVoiceTiming(voiceTiming); }
+});
+
 
 // While a recording is being written down: the mic button shows it (it used to look idle).
 function showHearing(on) {
@@ -1538,7 +1584,9 @@ function canListen() {
 function listenFor(source) {
   if (!canListen() || listener.listening) return;
   const follow = source === 'conversation';
-  listener.listen({ source, noSpeechMs: follow ? 7000 : 10000, preRollMs: follow ? 0 : 300 });
+  // In a conversation there is no chime between turns: the ring on the mic and the orb show
+  // that she listens, as a person would just wait for the reply.
+  listener.listen({ source, noSpeechMs: follow ? 7000 : 10000, preRollMs: 300, chimeOn: !follow });
 }
 
 // The mic button and the push-to-talk key: start listening, or send what was said.

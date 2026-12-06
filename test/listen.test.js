@@ -164,3 +164,28 @@ test('interrupting through laptop speakers: her own loud voice is not taken for 
   for (let i = 0; i < 25; i++) if (b.push(0.35 + out(i) * 0.2, floor, out(i)) && at < 0) at = (i + 1) * 20;
   assert.strictEqual(at, 300);
 });
+
+test('people talking in the background (a TV) do not keep the recording going after the speaker stops', () => {
+  // The speaker at 0.06 with word gaps; a TV 15 dB lower (0.011), also speech-like, all along.
+  const tv = (ms) => { const out = []; for (let t = 0; t < ms; t += 200) out.push([0.016, 120], [0.004, 80]); return out; };
+  const mix = [];
+  for (let t = 0; t < 400; t += 200) mix.push([0.016, 120], [0.004, 80]);
+  for (let t = 0; t < 2000; t += 300) mix.push([0.06, 240], [0.012, 60]);
+  const vad = new Vad({ floor: 0.003 });
+  const ev = run(vad, [...mix, ...tv(6000)]);
+  const end = ev.find((e) => e[0] === 'end');
+  assert.ok(end, `it ended (${JSON.stringify(ev)})`);
+  assert.ok(end[1] - 2400 <= 1500, `within 1.5 s of the last word (${end[1] - 2400} ms)`);
+});
+
+test('a loud start (the gain control after silence) does not make the rest of the question look like background', () => {
+  // Seen in the app: the first words at 0.35-0.5, the rest of the question at 0.1-0.2, with a
+  // 0.7 s pause in the middle; it must end after the speech, not during it.
+  const words = (level, ms) => { const out = []; for (let t = 0; t < ms; t += 300) out.push([level, 240], [level / 8, 60]); return out; };
+  const vad = new Vad({ floor: 0.003 });
+  // (The loud start lasted 0.7 s in the app; the first 0.8 s of speech isn't used for the level.)
+  const ev = run(vad, [[0.001, 1000], ...words(0.45, 600), ...words(0.15, 900), [0.002, 700], ...words(0.12, 1200), [0.001, 2000]]);
+  const speechEnd = 1000 + 600 + 900 + 700 + 1200;
+  const end = ev.find((e) => e[0] === 'end');
+  assert.ok(end && end[1] >= speechEnd, `ended after the speech (${end && end[1]} >= ${speechEnd})`);
+});

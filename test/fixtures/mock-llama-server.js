@@ -63,7 +63,8 @@ http.createServer((req, res) => {
       console.error(`tts voice=${r.voice} speed=${r.speed} text=${JSON.stringify(r.input)}`);
       if (r.voice && !VOICES.includes(r.voice)) { res.writeHead(400); res.end(JSON.stringify({ error: { message: 'unknown voice' } })); return; }
       res.writeHead(200, { 'Content-Type': 'audio/wav' });
-      res.end(toneWav());
+      // MOCK_TTS_REAL: as long as speaking the words would take (0.3 s a word, at most 5 s).
+      res.end(process.env.MOCK_TTS_REAL ? toneWav(Math.min(5, Math.max(0.3, String(r.input || '').split(/\s+/).length * 0.3))) : toneWav());
     });
     return;
   }
@@ -157,6 +158,13 @@ http.createServer((req, res) => {
       // Listening after an answer (voice chat): told to answer <ignore/> when nobody was talking
       // to it. MOCK_FOLLOW_IGNORE decides.
       if (/listened for a reply after your last answer/.test(said)) text = process.env.MOCK_FOLLOW_IGNORE ? '<ignore/>' : `A follow-up.${audio ? text.slice(text.indexOf(' (audio')) : ''}`;
+      // Talked over: the app says what the user heard of the answer.
+      const cutAt = said.match(/They heard it up to: "([^"]*)"/);
+      if (cutAt && !process.env.MOCK_FOLLOW_IGNORE) text = `Sorry, you stopped me after: ${cutAt[1].slice(-60)}`;
+      // MOCK_LONG_VOICE: a spoken question gets a long answer (to talk over).
+      else if (audio && process.env.MOCK_LONG_VOICE && !/listened for a reply after your last answer/.test(said)) {
+        text = 'Here is the first part of a long answer. ' + Array.from({ length: 8 }, (_, i) => `This is sentence number ${i + 2} of the answer, and it goes on for a while.`).join(' ');
+      }
       // Wake word: told to answer <ignore/> when nobody was talking to it. MOCK_WAKE_IGNORE decides.
       if (/picked up by the wake word/.test(said)) text = process.env.MOCK_WAKE_IGNORE ? '<ignore/>' : `Yes? I heard you.${audio ? text.slice(text.indexOf(' (audio')) : ''}`;
       // Long documents: notes for each part, then the answer from the notes.

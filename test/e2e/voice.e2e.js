@@ -59,19 +59,24 @@ function room(seconds, level, clicks = false) {
   return s;
 }
 
-function setup(name, basic = false) {
+function setup(name, basic = false, voice = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `aeva-voice-${name}-`));
   fs.mkdirSync(path.join(root, 'Aeva System', 'models'), { recursive: true });
   fs.mkdirSync(path.join(root, 'Aeva System', 'data'), { recursive: true });
-  for (const f of basic ? ['Qwen3VL-2B-Instruct-Q4_K_M.gguf'] : ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf']) fs.writeFileSync(path.join(root, 'Aeva System', 'models', f), 'x');
+  const files = basic ? ['Qwen3VL-2B-Instruct-Q4_K_M.gguf'] : ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf'];
+  if (voice) files.push('Kokoro-82M-F32.gguf', 'mmproj-Kokoro-82M-F16.gguf'); // the natural voice (a stand-in that plays a tone)
+  for (const f of files) fs.writeFileSync(path.join(root, 'Aeva System', 'models', f), 'x');
   const engine = path.join(root, 'engine');
   fs.mkdirSync(engine);
+  // No wake word from the start (it would open the microphone, and start the sound file, before
+  // the test presses the mic); nothing read aloud unless the run has a voice.
+  fs.writeFileSync(path.join(root, 'Aeva System', 'data', 'settings.json'), JSON.stringify({ wakeWord: false, wakeDefaultOn: true, speakAnswers: voice, speakVoiceReplies: voice }));
   fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${path.join(REPO, 'test/fixtures/mock-llama-server.js')}" "$@"\n`, { mode: 0o755 });
   return { root, engine };
 }
 
-async function launch(name, sound, env = {}, basic = false) {
-  const { root, engine } = setup(name, basic);
+async function launch(name, sound, env = {}, basic = false, voice = false) {
+  const { root, engine } = setup(name, basic, voice);
   const wav = path.join(root, 'mic.wav');
   writeWav(wav, sound);
   const app = await _electron.launch({
@@ -90,8 +95,9 @@ async function launch(name, sound, env = {}, basic = false) {
     await win.waitForTimeout(500);
   }
   await win.waitForTimeout(1500);
-  // Open the panel; no reading aloud (this machine has no voice to read with).
-  await win.evaluate(() => { saveSetting({ speakVoiceReplies: false }); if (document.body.classList.contains('mode-orb')) document.getElementById('orb').click(); });
+  // Open the panel; no reading aloud (this machine has no voice to read with); no wake word, so
+  // the microphone (and the sound file it plays) starts when the test presses the mic.
+  await win.evaluate((speak) => { saveSetting({ speakVoiceReplies: speak, speakAnswers: speak, wakeWord: false }); if (document.body.classList.contains('mode-orb')) document.getElementById('orb').click(); }, voice);
   await win.waitForTimeout(800);
   if (!(await win.evaluate(() => canListen()))) console.log('   state:', JSON.stringify(await win.evaluate(() => ({ phase: app.phase, features: app.features, stt: app.stt, setting: settings.speechToText }))));
   assert.ok(await win.evaluate(() => canListen()), 'voice questions are possible');
@@ -147,6 +153,7 @@ const state = (win) => win.evaluate(() => ({ listening: listener.listening, hear
   sound.set(room(8, 0.004), 16000 * 2 + clip.length);
   ({ app, win } = await launch('speech', sound, { MOCK_FOLLOW_IGNORE: '1' }));
   try {
+    if (process.env.VOICE_TRACE) await win.evaluate(() => { window.__trace = []; const h = listener.h.onLevel; listener.h.onLevel = (r, th, heard) => { const v = listener.capture && listener.capture.vad; window.__trace.push([r, th, v ? v.voice : 0, v ? v.sinceStrong : 0, v ? v.silenceMs : 0]); h(r, th, heard); }; });
     await win.evaluate(() => toggleMic());
     let s = null;
     for (let i = 0; i < 80; i++) {
@@ -164,6 +171,12 @@ const state = (win) => win.evaluate(() => ({ listening: listener.listening, hear
     const secs = Number((q.answer.match(/audio: ([\d.]+) s/) || [])[1]);
     assert.ok(secs > clip.length / 16000 && secs < clip.length / 16000 + 3, `the recording is the question, not 30 s (${secs} s)`);
     console.log(`   written down: "${q.shown}"`);
+    if (process.env.VOICE_TRACE) fs.writeFileSync(process.env.VOICE_TRACE, JSON.stringify(await win.evaluate(() => window.__trace)));
+    if (process.env.VOICE_DEBUG) console.log('   timing:', await win.evaluate(() => JSON.stringify({ vt: voiceTiming, last: window.lastVoiceTiming, hasLog: typeof pai.voiceLog, svr: settings.speakVoiceReplies, sa: settings.speakAnswers, fn: typeof logVoiceTiming, src: String(pai.onChat).length })));
+    const t = await win.evaluate(() => window.lastVoiceTiming);
+    assert.ok(t && t.sent >= 0, 'the timing was measured');
+    console.log(`   after the speaker stopped: recording closed ${Math.round(t.closed)} ms, sent ${Math.round(t.sent)} ms, written down ${Math.round(t.written)} ms, first words ${Math.round(t.words)} ms (stand-in model)`);
+    assert.ok(t.written != null && t.written <= t.sent + 1, 'written down (and checked) before it was sent');
     ok(`a spoken question was sent once (${secs} s of audio for a ${(clip.length / 16000).toFixed(1)} s question) and written down`);
 
     // Listening after the answer picks up the same sound again (the file loops); the model is
@@ -194,6 +207,48 @@ const state = (win) => win.evaluate(() => ({ listening: listener.listening, hear
     assert.ok(q[0].trim().split(/\s+/).length >= 2, `words were written down: "${q[0]}"`);
     console.log(`   the question sent: "${q[0]}"`);
     ok('Basic mode: the speech-to-text words were sent as the question, once');
+  } finally {
+    await app.close();
+  }
+  // ---------- run D: talking over her ----------
+  // The question, then (while she gives a long answer) the same voice again: she ducks, stops,
+  // and the new question tells the model what the user heard of the answer.
+  const sound2 = new Float32Array(16000 * 1 + clip.length + 16000 * 4 + clip.length + 16000 * 10);
+  sound2.set(room(1, 0.004), 0);
+  sound2.set(clip, 16000);
+  sound2.set(room(4, 0.004), 16000 + clip.length);
+  sound2.set(clip, 16000 * 5 + clip.length);
+  sound2.set(room(10, 0.004), 16000 * 5 + clip.length * 2);
+  ({ app, win } = await launch('interrupt', sound2, { MOCK_TTS_REAL: '1', MOCK_LONG_VOICE: '1' }, false, true));
+  try {
+    for (let i = 0; i < 40 && !(await win.evaluate(() => app.voice && app.voice.ready)); i++) await win.waitForTimeout(250);
+    await win.evaluate(() => {
+      window.__ducks = 0;
+      const d = speaker.duck.bind(speaker);
+      speaker.duck = (on) => { if (on) window.__ducks++; d(on); };
+    });
+    await win.evaluate(() => toggleMic());
+    let r = null;
+    for (let i = 0; i < 120; i++) {
+      await win.waitForTimeout(250);
+      r = await win.evaluate(() => ({ users: history.filter((m) => m.role === 'user').length, busy: Boolean(current), speaking: document.body.classList.contains('speaking') }));
+      if (r.users >= 2 && !r.busy) break;
+    }
+    const got = await win.evaluate(() => ({
+      notes: history.filter((m) => m.role === 'user').map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ')),
+      answers: history.filter((m) => m.role === 'assistant').map((m) => (m.display ? m.display.text : m.parts[0].text)),
+      ducks: window.__ducks,
+      timing: window.lastVoiceTiming,
+    }));
+    assert.strictEqual(got.notes.length, 2, `two questions: the first and the one that interrupted (${JSON.stringify(r)})`);
+    assert.match(got.notes[1], /interrupted your previous answer/);
+    const heard = (got.notes[1].match(/heard it up to: "([^"]*)"/) || [])[1] || '';
+    assert.ok(heard && !/sentence number 9/.test(heard), `only what was spoken before the interruption: "${heard}"`);
+    assert.match(got.answers[1], /you stopped me after/);
+    assert.ok(got.ducks >= 1, 'her voice dipped first');
+    console.log(`   the model was told the user heard: "${heard.slice(-70)}"`);
+    console.log(`   first answer: first sound ${Math.round(got.timing.sound || -1)} ms after the speaker stopped (stand-in model and voice)`);
+    ok('talking over her: her voice dipped, she stopped, and the model knew what had been heard');
   } finally {
     await app.close();
   }

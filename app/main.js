@@ -154,6 +154,11 @@ const voiceEngine = new Engine(paths.logs, 'voice.log'); // Kokoro text-to-speec
 const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by meaning (a third, small one)
 const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' ? 'fast' : 'accurate') });
 stt.on('state', (s) => publish({ stt: s }));
+// Timings of a spoken question from the window (numbers and fixed words only; nothing said).
+ipcMain.on('voice:log', (_e, line) => console.log(`[voice] ${String(line || '').replace(/[^a-z0-9 ,:\-]/gi, '').slice(0, 300)}`));
+// Listening started: load speech-to-text now if it isn't yet (it takes a second or two, while
+// the user is still talking), rather than on the first question.
+ipcMain.on('stt:warm', () => { if (settings.get().speechToText && stt.available) stt.start().catch(() => {}); });
 ipcMain.handle('stt:transcribe', async (_e, samples) => {
   if (!settings.get().speechToText) return { error: 'speech-to-text is turned off' };
   if (!samples || !samples.length || samples.length > 16000 * 31) return { error: 'no recording' };
@@ -1641,7 +1646,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
     const lastMsg = history[history.length - 1];
-    const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false
+    // Not with the accurate speech-to-text (Parakeet): its words are as good, and writing them
+    // first would hold the answer back by about a second.
+    const sttState = stt.state();
+    const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false && !(sttState.available && sttState.kind === 'accurate')
       && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
     const liveNote = [live.contextNote(), canAct ? actions.note() : '', notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',

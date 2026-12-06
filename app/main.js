@@ -144,6 +144,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   tailnetName: 'aeva',  // its device name in the tailnet
   webSearch: true,      // the assistant may search the web when a question needs it
   learnHabits: true,    // learn from what the user asks Aeva to do (lib/habits.js), in the vault
+  voiceOnlyMe: true,    // with a voice print: questions picked up without a button must be the owner's voice (lib/speaker.js)
   factCheck: true,      // before answering a question that states facts, check the web first (lib/factcheck.js)
   preferences: DEFAULT_PREFERENCES, // how the user wants answers, added to every prompt
   remoteAccess: false,  // Phone & iPad: serve a chat page on the local network for paired devices
@@ -431,6 +432,28 @@ function testCipher(pass) {
 }
 const keystore = process.env.PORTABLE_AI_TEST_KEYSTORE ? testCipher(process.env.PORTABLE_AI_TEST_KEYSTORE) : electronCipher(safeStorage);
 const accounts = new SecretFile({ dir: paths.data, name: 'accounts', cipher: keystore });
+// "Only answer my voice" (lib/speaker.js): voice prints by sherpa-onnx's native module, in its own
+// process (if it can't load, Aeva keeps running and the feature is just unavailable).
+const { SpeakerId } = require('./lib/speaker');
+const speakerId = new SpeakerId({
+  dir: process.env.PORTABLE_AI_SPEAKER_DIR || path.join(paths.models, 'speaker'),
+  store: new SecretFile({ dir: paths.data, name: 'voiceprint', cipher: keystore }),
+  // Tests: a stand-in worker (PORTABLE_AI_SPEAKER_WORKER), as the native module can't run there.
+  spawn: (script, args) => require('child_process').fork(process.env.PORTABLE_AI_SPEAKER_WORKER || script, args, {
+    execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  }),
+  log: (m) => console.log(m),
+});
+app.on('will-quit', () => speakerId.stop());
+ipcMain.handle('speaker:state', () => speakerId.state());
+ipcMain.handle('speaker:enroll', async (_e, clips) => {
+  try { const r = await speakerId.enroll((clips || []).map((c) => Float32Array.from(c))); publish({ speaker: speakerId.state() }); return r; } catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('speaker:verify', async (_e, samples) => {
+  try { return await speakerId.verify(Float32Array.from(samples || [])); } catch (err) { return { enrolled: Boolean(speakerId.voicePrint()), match: true, error: err.message }; }
+});
+ipcMain.handle('speaker:forget', () => { speakerId.forget(); publish({ speaker: speakerId.state() }); console.log('[speaker] voice print deleted'); return speakerId.state(); });
+
 // The browser pane (lib/browser.js). Computer only: the phone never gets it.
 const browser = new AevaBrowser({
   electron: { WebContentsView, session, shell },
@@ -1287,6 +1310,9 @@ async function boot() {
     // The voice loads after the main model, so the two don't compete for the drive.
     setTimeout(() => { startVoice().catch(() => {}); }, 1500);
     setTimeout(() => { startEmbed().catch(() => {}); }, 4000);
+    // Voice recognition: its state for Settings; the worker starts now if a voice print is set up.
+    publish({ speaker: speakerId.state() });
+    if (speakerId.voicePrint()) setTimeout(() => { speakerId.start().then(() => publish({ speaker: speakerId.state() })).catch(() => {}); }, 8000);
     // Speech-to-text loads in about a second; start it early so the first question isn't slower.
     publish({ stt: stt.state() });
     if (settings.get().speechToText && stt.available) setTimeout(() => { stt.start().catch(() => {}); }, 6000);
@@ -2504,12 +2530,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -2735,6 +2761,20 @@ function selfTestChecks(fromWindow = {}) {
       const ok = Boolean(SearchTags.find(r.text));
       return { ok, detail: ok ? 'wrote a search' : `answered without searching: ${oneLine(r.text)}` };
     }) },
+    { id: 'voice-print', group: 'Voice', name: 'Recognises your voice', run: async () => {
+      // The native module (lib/speaker.js) loads on this computer and makes a voice print.
+      const st0 = speakerId.state();
+      if (!st0.installed) return { ok: true, warn: true, detail: 'not on this drive: run the drive setup again to add it' };
+      if (!(await speakerId.start())) return { ok: false, detail: `the native module didn't start: ${speakerId.state().error}` };
+      const t = Date.now();
+      try {
+        await speakerId.embed(Float32Array.from({ length: 32000 }, (_, i) => Math.sin(i / 8) * 0.2 + Math.sin(i / 3.1) * 0.1));
+      } catch (err) { return { ok: false, detail: `it started but couldn't make a voice print: ${err.message}` }; }
+      const st = speakerId.state();
+      const ms = Date.now() - t;
+      if (!st.enrolled) return { ok: true, warn: true, detail: `works (${ms} ms per check), but your voice isn't set up: Settings → Voice → Set up my voice` };
+      return { ok: true, detail: `works (${ms} ms per check); your voice is set up, match needed ${Math.round(st.threshold * 100)}%; "Only answer my voice" is ${settings.get().voiceOnlyMe !== false ? 'on' : 'off'}` };
+    } },
     { id: 'not-for-aeva', group: 'Voice', name: 'Ignores talk not meant for Aeva', run: needModel(async () => {
       // Picked up without a button: replies after an answer and wake-word triggers (decideFollowUp).
       const last = 'Roles in 3D design include 3D artist and technical artist. What kind of work interests you?';

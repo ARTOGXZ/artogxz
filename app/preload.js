@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('pai', {
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
   send: (id, history, thinking, wake, template, voice, skill, direct) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct) }),
   automations: (name, ...args) => (['list', 'save', 'remove', 'toggle', 'run', 'digest', 'decide', 'understand'].includes(name) ? ipcRenderer.invoke(`automations:${name}`, ...args) : Promise.resolve(null)),
+  speaker: (name, arg) => (['state', 'enroll', 'verify', 'forget'].includes(name) ? ipcRenderer.invoke(`speaker:${name}`, arg) : Promise.resolve(null)),
   sendMail: (to, subject, body) => ipcRenderer.invoke('mail:send', to, subject, body),
   activityLog: (name, arg) => (['list', 'undo', 'clear'].includes(name) ? ipcRenderer.invoke(`activity:${name}`, arg) : Promise.resolve(null)),
   onAutomationsShow: (cb) => ipcRenderer.on('automations:show', (_e, m) => cb(m || {})),

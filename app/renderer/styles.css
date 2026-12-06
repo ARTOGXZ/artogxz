@@ -928,3 +928,4 @@ html.swapping *, html.swapping *::before, html.swapping *::after { transition: n
 .activity-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .message-card .field { margin-top: 6px; }
 .message-card textarea.field { resize: vertical; }
+.speaker-sentence { font-size: 15px; line-height: 1.4; padding: 6px 0; }

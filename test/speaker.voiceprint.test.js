@@ -1,0 +1,65 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { fork } = require('child_process');
+const { SpeakerId, calibrate, cosine, norm } = require('../app/lib/speaker');
+
+const tone = (div, secs = 2.5, amp = 0.3) => Float32Array.from({ length: Math.round(16000 * secs) }, (_, i) => Math.sin(i / div) * amp);
+function setup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-spk-'));
+  fs.mkdirSync(path.join(dir, 'sherpa-onnx-node'));
+  fs.writeFileSync(path.join(dir, 'model.onnx'), 'x');
+  const data = new Map();
+  const store = { get: (k) => data.get(k), set: (k, v) => (v == null ? data.delete(k) : data.set(k, v)) };
+  const worker = path.join(__dirname, 'fixtures', 'mock-speaker-worker.js');
+  const s = new SpeakerId({ dir, store, spawn: (_script, args) => fork(worker, args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
+  return { s, data };
+}
+
+test('voice print: the bar comes from how alike the enrolment recordings were', () => {
+  assert.strictEqual(calibrate([0.8, 0.75, 0.7]), 0.55);
+  assert.strictEqual(calibrate([0.95, 0.9]), 0.6, 'never above 0.6');
+  assert.strictEqual(calibrate([0.4]), 0.3, 'never below 0.3');
+  assert.strictEqual(calibrate([]), 0.45);
+  assert.ok(Math.abs(cosine(norm([1, 2, 3]), norm([1, 2, 3])) - 1) < 1e-9);
+});
+
+test('voice print: learned from three recordings, then the same voice matches and another does not', async () => {
+  const { s, data } = setup();
+  try {
+    assert.strictEqual(s.state().installed, true);
+    assert.deepStrictEqual(await s.verify(tone(8)), { enrolled: false, match: true, score: null }, 'not set up: nothing is blocked');
+    const r = await s.enroll([tone(8), tone(8.1), tone(7.9)]);
+    assert.strictEqual(r.enrolled, true);
+    assert.ok(data.get('voiceprint').v.length === 8, 'kept in the store (encrypted in the app)');
+    const same = await s.verify(tone(8.05));
+    const other = await s.verify(tone(3));
+    assert.strictEqual(same.match, true, JSON.stringify(same));
+    assert.strictEqual(other.match, false, JSON.stringify(other));
+    s.forget();
+    assert.strictEqual(s.state().enrolled, false);
+  } finally { s.stop(); }
+});
+
+test('voice print: too few or too short recordings, and recordings of different people, are refused', async () => {
+  const { s } = setup();
+  try {
+    await assert.rejects(s.enroll([tone(8), tone(8)]), /all three sentences/);
+    await assert.rejects(s.enroll([tone(8, 0.5), tone(8), tone(8)]), /all three sentences/);
+    await assert.rejects(s.enroll([tone(8), tone(3), tone(15)]), /didn't sound like the same person/);
+  } finally { s.stop(); }
+});
+
+test('voice print: when the native part can\'t load, it says why and blocks nothing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-spk-'));
+  fs.mkdirSync(path.join(dir, 'sherpa-onnx-node'));
+  fs.writeFileSync(path.join(dir, 'model.onnx'), 'x');
+  const s = new SpeakerId({ dir, store: { get: () => null, set: () => {} }, spawn: (script, args) => fork(path.join(__dirname, '..', 'app', 'lib', 'speaker-worker.js'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
+  assert.strictEqual(await s.start(), false);
+  assert.match(s.state().error, /Cannot find module|sherpa-onnx/);
+  const missing = new SpeakerId({ dir: path.join(dir, 'nope'), store: { get: () => null, set: () => {} }, spawn: () => { throw new Error('should not start'); } });
+  assert.strictEqual(missing.state().installed, false);
+});

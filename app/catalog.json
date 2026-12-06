@@ -298,5 +298,37 @@
       "sha256": "20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd",
       "size": 158528093
     }
+  },
+  "speaker": {
+    "name": "Voice recognition (sherpa-onnx native, speaker embeddings)",
+    "npm": "sherpa-onnx-node",
+    "version": "2.0.3",
+    "integrity": "sha512-aReA35w32vyoFvX6W1D7nfcN2E7ITOSvs7IU8hjSIN2GaiqIJnjpGhTECC+TwL37DqCTWHqWAMVCQdyBgIC2CA==",
+    "platforms": {
+      "mac-arm64": {
+        "npm": "sherpa-onnx-darwin-arm64",
+        "integrity": "sha512-PuPsSgMvzKYYBG+/CwEZbbtl4kmztravlpN8KmsQy2jWGJ3WjEJ1NkPzUNgEbrq/9s5xnyd20FFlWJXOIcAHoA=="
+      },
+      "mac-x64": {
+        "npm": "sherpa-onnx-darwin-x64",
+        "integrity": "sha512-ZFSsikOf0xrnvEl8Xj5Z8IpG0hqWGFDy3HwLFagwV1apftVgh/SVXbwQ+pIf0xFRBrAr+SaR3asvoCEc6DxOSg=="
+      },
+      "win-x64": {
+        "npm": "sherpa-onnx-win-x64",
+        "integrity": "sha512-UDPUCNmuhWWC0oNMphHjgdRE0M8bVbUFXk9AyyJUuOtubmxhQBLz2sd2v6RWIAXSDh/7GwPbImLqAWI51ITTNQ=="
+      },
+      "linux-x64": {
+        "npm": "sherpa-onnx-linux-x64",
+        "integrity": "sha512-cORrflhfgu/vD22UAfU4DvwCjKC6cSmVGM2o2fXnM6O9meN8Mpu5enqb/afIi+Nwweo9eS6YmaQcvmT+L6ia2A=="
+      }
+    },
+    "model": {
+      "file": "wespeaker_en_voxceleb_CAM++.onnx",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM%2B%2B.onnx",
+      "size": 29281636,
+      "sha256": "7acd352a0372de23ce49379b02864833b7f3f501b4ea25248fc977389f08e5fc"
+    },
+    "sizeGB": 0.17,
+    "license": "Apache-2.0"
   }
 }

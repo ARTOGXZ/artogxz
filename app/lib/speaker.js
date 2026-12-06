@@ -1,0 +1,148 @@
+'use strict';
+// "Only answer my voice" (Settings → Voice). Aeva learns the owner's voice from a few sentences
+// they read (enrolment) and keeps a voice print: the average speaker embedding of those
+// recordings, made by a small model (WeSpeaker CAM++, VoxCeleb) through sherpa-onnx's native
+// module in a separate process (lib/speaker-worker.js). A question picked up without a button
+// (the wake word, a reply after an answer, talking over her) is then compared with it, and
+// dropped when it isn't close enough: someone else, or a TV.
+//
+// The voice print is biometric data: it is kept encrypted with this computer's key store
+// (a SecretFile), never sent anywhere, and "Forget my voice" deletes it. Recordings used for
+// enrolment are not kept.
+
+const path = require('path');
+const fs = require('fs');
+
+function norm(v) {
+  let n = 0;
+  for (const x of v) n += x * x;
+  n = Math.sqrt(n) || 1;
+  return v.map((x) => x / n);
+}
+function cosine(a, b) {
+  let d = 0;
+  for (let i = 0; i < a.length && i < b.length; i++) d += a[i] * b[i];
+  return d; // both normalised
+}
+function mean(vs) {
+  const out = new Array(vs[0].length).fill(0);
+  for (const v of vs) v.forEach((x, i) => { out[i] += x / vs.length; });
+  return norm(out);
+}
+
+// The bar for "this is the owner", from how alike the enrolment recordings were with each other:
+// a little below the least alike pair, never below 0.3 or above 0.6. (With this model the same
+// speaker usually scores 0.6-0.8 and different people under 0.3.)
+function calibrate(selfScores) {
+  if (!selfScores.length) return 0.45;
+  const low = Math.min(...selfScores);
+  return Math.round(Math.min(0.6, Math.max(0.3, low - 0.15)) * 100) / 100;
+}
+
+const MIN_SECONDS = 1.5;
+
+class SpeakerId {
+  // dir: models/speaker on the drive. store: { get(key), set(key, value) } (a SecretFile).
+  // spawn(script, args): the worker (tests give a stand-in). log(text).
+  constructor({ dir, store, spawn, log = () => {}, timeoutMs = 15000 }) {
+    Object.assign(this, { dir, store, spawn, log, timeoutMs });
+    this.child = null;
+    this.ready = false;
+    this.error = '';
+    this.pending = new Map();
+    this.seq = 0;
+  }
+
+  modelPath() {
+    try {
+      const f = fs.readdirSync(this.dir).find((x) => /\.onnx$/i.test(x));
+      return f ? path.join(this.dir, f) : '';
+    } catch { return ''; }
+  }
+
+  // On the drive at all (the package and the model).
+  get installed() { return Boolean(this.dir && fs.existsSync(path.join(this.dir, 'sherpa-onnx-node')) && this.modelPath()); }
+
+  voicePrint() {
+    const p = this.store.get('voiceprint');
+    return p && Array.isArray(p.v) ? p : null;
+  }
+
+  state() {
+    const p = this.voicePrint();
+    return { installed: this.installed, ready: this.ready, error: this.error, enrolled: Boolean(p), threshold: p ? p.threshold : null, at: p ? p.at : null, samples: p ? p.n : 0 };
+  }
+
+  start() {
+    if (this.child || !this.installed) return Promise.resolve(this.ready);
+    if (this.starting) return this.starting;
+    this.starting = new Promise((resolve) => {
+      let child;
+      try { child = this.spawn(path.join(__dirname, 'speaker-worker.js'), [this.dir, this.modelPath()]); } catch (err) { this.error = err.message; resolve(false); return; }
+      this.child = child;
+      const t = setTimeout(() => { this.error = 'voice recognition did not start in time'; resolve(false); }, this.timeoutMs);
+      child.on('message', (m) => {
+        if (m.type === 'ready') { clearTimeout(t); this.ready = true; this.error = ''; this.log(`[speaker] ready (${m.dim} numbers per voice print)`); resolve(true); return; }
+        if (m.type === 'error') { clearTimeout(t); this.error = m.message; this.log(`[speaker] could not start: ${m.message}`); resolve(false); return; }
+        if (m.type === 'embedding') {
+          const p = this.pending.get(m.id);
+          if (!p) return;
+          this.pending.delete(m.id);
+          if (m.error) p.reject(new Error(m.error)); else p.resolve(norm(m.v));
+        }
+      });
+      child.on('exit', (code) => {
+        clearTimeout(t);
+        this.child = null;
+        this.ready = false;
+        if (!this.error) this.error = `voice recognition stopped (code ${code})`;
+        for (const p of this.pending.values()) p.reject(new Error(this.error));
+        this.pending.clear();
+        resolve(false);
+      });
+    }).finally(() => { this.starting = null; });
+    return this.starting;
+  }
+
+  async embed(samples) {
+    if (!(await this.start())) throw new Error(this.error || 'voice recognition is not available');
+    if (!samples || samples.length < MIN_SECONDS * 16000) throw new Error('the recording is too short');
+    const id = ++this.seq;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { this.pending.delete(id); reject(new Error('no answer in time')); }, this.timeoutMs);
+      this.pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+      this.child.send({ type: 'embed', id, samples: Array.from(samples) });
+    });
+  }
+
+  // clips: 3 or more recordings of the owner reading. Returns the state, plus how alike they were.
+  async enroll(clips) {
+    const good = clips.filter((c) => c && c.length >= MIN_SECONDS * 16000);
+    if (good.length < 3) throw new Error('Read all three sentences (each at least 2 seconds).');
+    const vs = [];
+    for (const c of good) vs.push(await this.embed(c));
+    const self = [];
+    for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) self.push(cosine(vs[i], vs[j]));
+    const low = Math.min(...self);
+    if (low < 0.25) throw new Error('The recordings didn\'t sound like the same person (or there was a lot of noise). Try again somewhere quiet.');
+    const p = { v: mean(vs), threshold: calibrate(self), self: Math.round(low * 100) / 100, n: vs.length, at: new Date().toISOString() };
+    this.store.set('voiceprint', p);
+    this.log(`[speaker] voice learned from ${vs.length} recordings (alike: ${p.self}, bar: ${p.threshold})`);
+    return { ...this.state(), self: p.self };
+  }
+
+  // { enrolled, match, score }. Not enrolled: match is true (nothing to compare with).
+  async verify(samples) {
+    const p = this.voicePrint();
+    if (!p) return { enrolled: false, match: true, score: null };
+    const v = await this.embed(samples);
+    const score = Math.round(cosine(v, p.v) * 100) / 100;
+    return { enrolled: true, match: score >= p.threshold, score, threshold: p.threshold };
+  }
+
+  forget() { this.store.set('voiceprint', null); }
+
+  stop() { if (this.child) { try { this.child.kill(); } catch { /* gone */ } } }
+}
+
+module.exports = { SpeakerId, calibrate, cosine, norm, mean, MIN_SECONDS };

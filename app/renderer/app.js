@@ -1,5 +1,5 @@
 'use strict';
-/* global PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -1344,6 +1344,7 @@ const listener = new PaiListen.Listener({
   },
   onQuestion: (samples, info) => {
     if (info.source === 'dictation') { dictationPiece(samples); return; }
+    if (info.source === 'enroll') { if (typeof enrollPiece === 'function') enrollPiece(samples); return; }
     const secs = Math.max(1, Math.round(info.seconds));
     const label = info.source === 'wake' ? `🎤 “Aeva…” · ${secs} s` : `🎤 ${secs} s`;
     // Picked up without a button press (the wake word, listening after an answer, talking
@@ -1399,7 +1400,7 @@ const listener = new PaiListen.Listener({
       return bad ? (bad || { error: 'no answer' }) : { text: rs.map((r) => String(r.text || '').trim()).filter(Boolean).join(' ') };
     });
     showHearing(true);
-    writing.then((r) => {
+    writing.then(async (r) => {
       showHearing(false);
       if (gen !== voiceGen) return; // stopped meanwhile
       if (!r || r.error) {
@@ -1423,6 +1424,18 @@ const listener = new PaiListen.Listener({
         return;
       }
       if (!followUp && level > 0) directLevel = level; // the user's own voice, close to the mic
+      // Only answer my voice (lib/speaker.js): picked up without a button, it must sound like the
+      // owner. If the check can't run, it doesn't block (the other guards still apply).
+      if (mode && settings.voiceOnlyMe !== false && app.speaker && app.speaker.enrolled) {
+        const v = await pai.speaker('verify', Array.from(samples));
+        if (v && v.enrolled && v.match === false) {
+          pai.voiceLog(`not the owner's voice: dropped (match ${Math.round(v.score * 100)}%, needs ${Math.round(v.threshold * 100)}%)`);
+          PaiListen.chime('end');
+          if (followUp) endVoice();
+          return;
+        }
+        if (v && v.error) pai.voiceLog(`voice check didn't run: ${v.error}`);
+      }
       followRun = followUp ? followRun + 1 : 0;
       whenIdle(() => {
         if (gen !== voiceGen) return;
@@ -1790,7 +1803,7 @@ function refreshSettings(passive = false) {
 
 function renderPage(name) {
   if (name === 'device') renderDevice();
-  if (name === 'voice') renderVoiceSetting();
+  if (name === 'voice') { renderVoiceSetting(); if (typeof renderSpeakerBox === 'function') renderSpeakerBox(); }
   if (name === 'templates') renderTemplatesPage();
   if (name === 'skills' && typeof renderSkillsPage === 'function') renderSkillsPage();
   if (name === 'automations' && typeof renderAutomationsPage === 'function') renderAutomationsPage();

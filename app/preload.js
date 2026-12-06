@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('pai', {
   dragEnd: () => ipcRenderer.send('win:dragEnd'),
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
   send: (id, history, thinking, wake, template, voice, skill, direct) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct) }),
+  automations: (name, ...args) => (['list', 'save', 'remove', 'toggle', 'run', 'digest', 'decide', 'understand'].includes(name) ? ipcRenderer.invoke(`automations:${name}`, ...args) : Promise.resolve(null)),
+  onAutomationsShow: (cb) => ipcRenderer.on('automations:show', (_e, m) => cb(m || {})),
   skills: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`skills:${name}`, arg) : Promise.resolve(null)),
   decideDraft: (id, save) => ipcRenderer.invoke('drafts:decide', id, Boolean(save)),
   decideMemory: (id, keep) => ipcRenderer.invoke('memory:decide', String(id || ''), Boolean(keep)),

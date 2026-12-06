@@ -281,7 +281,8 @@ const guard = new NetGuard({
   extra: {
     search: [process.env.PORTABLE_AI_SEARCH_DDG, process.env.PORTABLE_AI_SEARCH_WIKI].filter(Boolean).flatMap(testHost),
     google: [process.env.PORTABLE_AI_GOOGLE_TOKEN_URL, process.env.PORTABLE_AI_GOOGLE_API].filter(Boolean).flatMap(testHost),
-    mail: process.env.PORTABLE_AI_IMAP_HOST ? [process.env.PORTABLE_AI_IMAP_HOST] : [],
+    mail: [process.env.PORTABLE_AI_IMAP_HOST, process.env.PORTABLE_AI_SMTP_HOST].filter(Boolean),
+    research: process.env.PORTABLE_AI_ARXIV ? testHost(process.env.PORTABLE_AI_ARXIV) : [],
   },
 });
 guard.quiet = () => incognito;
@@ -442,6 +443,126 @@ const brief = new MorningBrief({
   imap: imapOptions,
   log: (m) => console.log(m),
   pauseMs: () => (settings.get().coolMode ? 10000 : 0), // Keep it cool: 10 s between model requests
+});
+
+// ---------- Automations (lib/automations.js, lib/automation-runner.js) ----------
+// Digests on topics, scheduled mails and routines. They run while Aeva is running.
+const AutoLib = require('./lib/automations');
+const { AutomationRunner } = require('./lib/automation-runner');
+const Arxiv = require('./lib/arxiv');
+const Smtp = require('./lib/smtp');
+const automations = new AutoLib.Automations({ dataDir: paths.data });
+const smtpOptions = {
+  host: process.env.PORTABLE_AI_SMTP_HOST || 'smtp.gmail.com',
+  port: Number(process.env.PORTABLE_AI_SMTP_PORT) || 465,
+  ...(process.env.PORTABLE_AI_IMAP_CA ? { tlsOptions: { ca: fs.readFileSync(process.env.PORTABLE_AI_IMAP_CA) } } : {}),
+};
+// What they produce, encrypted with this computer's key store (in memory only without one).
+const autoResults = (() => {
+  const file = new SecretFile({ dir: paths.data, name: 'automations', cipher: keystore });
+  let mem = null;
+  return {
+    read: () => mem || file.get('results') || {},
+    write: (r) => { try { file.set('results', r); mem = null; } catch { mem = r; } },
+  };
+})();
+async function modelText(messages, maxTokens) {
+  if (state.phase !== 'ready') throw new Error('the model is not ready');
+  if (thermal.level === 'critical') throw new Error('the computer is too hot');
+  let text = '';
+  for await (const d of engine.chat({ messages, maxTokens, thinking: false, temperature: 0.3 })) text += d.content || '';
+  return text;
+}
+// One step of a routine, carried out without asking: the user set the routine up themselves.
+async function runRoutineStep(a) {
+  const label = DoTags.describe(a);
+  const inAeva = settings.get().linksInAeva !== false;
+  if (a.action === 'open_url' && inAeva) {
+    const r = await browser.perform({ action: 'browser_open', url: a.url }, label);
+    browser.setWorking(false);
+    return { ...r, ok: Boolean(r.ok) };
+  }
+  if (a.action === 'open_app' && inAeva && isBrowserApp(a.name)) return { ok: Boolean(await setBrowserPane(true)), label, message: '' };
+  if (a.action === 'device') return runDevice(a);
+  if (a.action === 'new_chat' || a.action === 'dictate') return { ok: false, label, message: 'not possible in a routine' };
+  const r = await actions.perform(a);
+  if (r.ok) learn(a);
+  return r;
+}
+function autoNotify(title, body, open) {
+  notify(`${title}. ${body}`, 'info');
+  try {
+    if (Notification.isSupported()) {
+      const n = new Notification({ title, body, silent: true });
+      n.on('click', () => { setMode('panel'); if (win) win.webContents.send('automations:show', open || {}); });
+      n.show();
+    }
+  } catch { /* no notifications */ }
+}
+const autoRunner = new AutomationRunner({
+  automations,
+  store: autoResults,
+  lookup: (q, first) => web.lookup(q, { tier: state.plan ? state.plan.tierId : 'standard', first }),
+  papers: (topic) => Arxiv.search(topic, { fetchFn: guard.fetcher('research', privateTransport), max: 3, ...(process.env.PORTABLE_AI_ARXIV ? { api: process.env.PORTABLE_AI_ARXIV } : {}) }),
+  write: modelText,
+  gmail: () => accounts.get('gmail') || null,
+  send: ({ to, subject, text }) => {
+    const g = accounts.get('gmail');
+    if (!g) return Promise.reject(new Error('Gmail is not connected (Settings → Accounts).'));
+    return Smtp.sendMail({ ...smtpOptions, user: g.user, password: g.password, to, subject, text, guard });
+  },
+  perform: runRoutineStep,
+  notify: autoNotify,
+  log: (m) => console.log(m),
+});
+function checkAutomations() {
+  if (state.phase !== 'ready') return;
+  autoRunner.checkDue();
+}
+// The chat's <do action="automation" …/> (asked first) -> what to save.
+const DAY_WORDS = { sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tuesday: 2, wed: 3, wednesday: 3, thu: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6 };
+function automationFromTag(a) {
+  const d = String(a.days || '').toLowerCase();
+  const days = /weekday/.test(d) ? [1, 2, 3, 4, 5] : /weekend/.test(d) ? [0, 6]
+    : (d.match(/[a-z]+/g) || []).map((w) => DAY_WORDS[w]).filter((x) => x != null);
+  return {
+    kind: a.kind, name: a.name, time: a.time, days: days.length ? days : undefined,
+    topics: a.topics, papers: String(a.papers) === 'true', mailMe: String(a.mail_me) === 'true',
+    to: a.to, subject: a.subject, instruction: a.text,
+  };
+}
+function automationSummary(x) {
+  if (x.kind === 'digest') return `${x.name}: ${x.topics.join(', ')}${x.papers ? ', with new research papers' : ''}. ${AutoLib.schedule(x)}${x.mailMe ? ', also mailed to you' : ''}.`;
+  if (x.kind === 'mail') return `Send a mail to ${x.to.join(', ')}, subject “${x.subject}”: ${x.instruction.slice(0, 200)}. ${AutoLib.schedule(x)}. You check the first one before it is sent.`;
+  return `${x.name}. ${AutoLib.schedule(x)}.`;
+}
+ipcMain.handle('automations:list', () => {
+  const r = autoRunner.results();
+  return {
+    items: automations.list().map((a) => ({ ...a, schedule: AutoLib.schedule(a), running: autoRunner.running === a.id })),
+    digests: r.digests.map(({ id, autoId, name, at, sources }) => ({ id, autoId, name, at, sources: sources.length })).reverse(),
+    pending: r.pending.map(({ id, autoId, to, subject, body, at }) => ({ id, autoId, to, subject, body, at })),
+    gmail: Boolean(accounts.get('gmail')),
+  };
+});
+ipcMain.handle('automations:save', (_e, x) => { try { return { item: automations.save(x || {}) }; } catch (err) { return { error: err.message }; } });
+ipcMain.handle('automations:remove', (_e, id) => { automations.remove(String(id)); return true; });
+ipcMain.handle('automations:toggle', (_e, id, on) => { try { return { item: automations.update(String(id), { on: Boolean(on) }) }; } catch (err) { return { error: err.message }; } });
+ipcMain.handle('automations:run', async (_e, id) => (state.phase === 'ready' ? autoRunner.run(String(id), 'asked') : { ok: false, message: 'The model is not ready yet.' }));
+ipcMain.handle('automations:digest', (_e, id) => autoRunner.results().digests.find((d) => d.id === String(id)) || null);
+ipcMain.handle('automations:decide', async (_e, id, send, always, body) => {
+  try { return await autoRunner.decide(String(id), Boolean(send), { always: Boolean(always), body: body == null ? null : String(body) }); } catch (err) { return { ok: false, message: err.message }; }
+});
+// A routine step in the user's words -> the command it will run (shown before saving).
+ipcMain.handle('automations:understand', async (_e, text) => {
+  const say = String(text || '').trim().slice(0, 120);
+  if (!say) return { say, action: null };
+  const digest = /\bdigest\b/i.test(say) && automations.list().find((x) => x.kind === 'digest' && (say.toLowerCase().includes(x.name.toLowerCase().replace(/^digest: /, '')) || x.topics.some((t) => say.toLowerCase().includes(t.toLowerCase()))));
+  if (digest) return { say, action: { action: 'digest', id: digest.id }, label: `Make the digest “${digest.name}”` };
+  if (state.phase !== 'ready') return { say, action: null, error: 'The model is not ready yet.' };
+  const d = await decideFirst(say, [{ role: 'user', parts: [{ type: 'text', text: say }] }], { canAct: true, canSearch: false }, undefined);
+  if (!d.action || ['new_chat', 'dictate'].includes(d.action.action)) return { say, action: null, error: 'Aeva doesn\'t know a command for that.' };
+  return { say, action: d.action, label: DoTags.describe(d.action) };
 });
 
 // What the window may know about the summary without asking: never the mail itself.
@@ -713,8 +834,13 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
     pendingActions.delete(String(confirmId));
     if (Date.now() - p.at > CALENDAR_WAIT_MS) return { ok: false, message: 'This request has expired. Ask again.' };
     if (!yes) return { ok: false, cancelled: true, message: 'Cancelled' };
-    const r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a))
-      : p.a.action === 'device' ? await runDevice(p.a) : await actions.perform(p.a);
+    let r;
+    if (p.a.action === 'automation') {
+      try { const x = automations.save(automationFromTag(p.a)); r = { ok: true, message: `set up (${AutoLib.schedule(x)})` }; } catch (err) { r = { ok: false, message: err.message }; }
+    } else {
+      r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a))
+        : p.a.action === 'device' ? await runDevice(p.a) : await actions.perform(p.a);
+    }
     // The answer has ended, so nothing else will clear "Aeva is working on this page".
     if (p.a.action.startsWith('browser_') && !active.size) browser.setWorking(false);
     console.log(`[actions] confirmed ${p.a.action}: ${r.ok ? 'done' : 'failed'}`);
@@ -1857,6 +1983,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           return browser.perform(a, DoTags.describe(a));
         }
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
+        if (a.action === 'automation') {
+          // Setting up an automation from the chat: checked now, saved only after Confirm.
+          try {
+            const x = AutoLib.validate(automationFromTag(a), { existing: automations.list() });
+            return askFirst(a, DoTags.describe(a), `Set up: ${automationSummary(x)}`);
+          } catch (err) {
+            return { action: a.action, label: DoTags.describe(a), ok: false, message: err.message };
+          }
+        }
         if (ASK_FIRST.includes(a.action)) return prepareAction(a); // opening apps, pages, files; shortcuts
         if (a.action === 'device') {
           // A plain "turn on the light" runs at once. When the answer holds outside content (a
@@ -1948,6 +2083,16 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       timing.judge = Date.now() - judged;
       console.log(`[wake] ${byWake === 'follow' ? 'reply' : 'wake word'} without a button: ${forAeva ? 'for Aeva' : 'not for Aeva, ignored'}`);
       if (!forAeva) { gate = null; send({ type: 'done', ignored: true }); return; }
+    }
+    // A routine's phrase ("good morning"), said or typed: its steps run, and the answer says how
+    // each went. No model needed.
+    const routine = local && !template ? automations.byPhrase(questionText) : null;
+    if (routine) {
+      reply({ type: 'delta', content: `Running “${routine.name}”…\n\n` });
+      const r = await autoRunner.run(routine.id, 'phrase');
+      reply({ type: 'delta', content: (r.steps || [r.message]).map((x) => `- ${x}`).join('\n') });
+      reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
     }
     let preface = ''; // the tags the app wrote at the start of the answer (a page read, a search)
     let prefaceSteps = 0;
@@ -3099,6 +3244,7 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(() => { if (remote.running) refreshTailscale().catch(() => {}); }, 5 * 60 * 1000).unref();
     // The morning summary: checked every 30 s, and soon after the computer wakes up.
     setInterval(checkBrief, 30 * 1000).unref();
+    setInterval(checkAutomations, Number(process.env.PORTABLE_AI_AUTOMATION_TICK_MS) || 30 * 1000).unref(); // tests: shorter
     powerMonitor.on('resume', () => setTimeout(checkBrief, 20 * 1000));
     powerMonitor.on('lock-screen', () => { if (autoLockOn()) lockVault('the computer was locked'); });
     powerMonitor.on('suspend', () => { if (autoLockOn()) lockVault('the computer went to sleep'); });

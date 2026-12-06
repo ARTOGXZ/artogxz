@@ -1,0 +1,101 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { sendMail, buildMessage, headerText } = require('../app/lib/smtp');
+const { parse: parseArxiv, search: searchArxiv } = require('../app/lib/arxiv');
+const A = require('../app/lib/automations');
+const { NetGuard } = require('../app/lib/netguard');
+const { makeCert } = require('./fixtures/mock-imap-server');
+const { startSmtp } = require('./fixtures/mock-smtp-server');
+
+const cert = makeCert();
+
+test('smtp: a mail is signed in, addressed and sent as plain UTF-8 text', { skip: !cert && 'openssl not available' }, async () => {
+  const { server, port, mails } = await startSmtp({ cert });
+  const guard = new NetGuard({ extra: { mail: ['127.0.0.1'] } });
+  const r = await sendMail({ host: '127.0.0.1', port, user: 'me@gmail.com', password: 'abcdabcdabcdabcd', to: ['sam@example.com', 'SAM@example.com '.trim().toLowerCase()], subject: 'Weekly ✓', text: 'Hi Sam,\nAll good.\n— Arto', guard, tlsOptions: { ca: cert.cert } });
+  server.close();
+  assert.deepStrictEqual(r, { ok: true, accepted: ['sam@example.com'] });
+  assert.strictEqual(mails.length, 1);
+  assert.strictEqual(mails[0].from, '<me@gmail.com>');
+  assert.deepStrictEqual(mails[0].to, ['<sam@example.com>']);
+  assert.match(mails[0].raw, /^Subject: =\?UTF-8\?B\?/m);
+  const body = Buffer.from(mails[0].raw.split('\r\n\r\n')[1].replace(/\r\n/g, ''), 'base64').toString('utf8');
+  assert.strictEqual(body, 'Hi Sam,\r\nAll good.\r\n— Arto');
+});
+
+test('smtp: a wrong app password and bad addresses are refused plainly', { skip: !cert && 'openssl not available' }, async () => {
+  const { server, port } = await startSmtp({ cert });
+  await assert.rejects(sendMail({ host: '127.0.0.1', port, user: 'me@gmail.com', password: 'wrong', to: ['a@b.co'], subject: 's', text: 't', tlsOptions: { ca: cert.cert } }), /did not accept the address or app password/);
+  server.close();
+  await assert.rejects(sendMail({ user: 'me@gmail.com', password: 'x', to: ['not an address'], subject: 's', text: 't' }), /not valid/);
+  await assert.rejects(sendMail({ user: 'me@gmail.com', password: 'x', to: ['a@b.co\r\nBcc: x@y.z'], subject: 's', text: 't' }), /not valid/);
+  await assert.rejects(sendMail({ to: ['a@b.co'], subject: 's', text: 't' }), /not connected/);
+  assert.doesNotMatch(buildMessage({ from: 'me@gmail.com', to: ['a@b.co'], subject: 'x\r\nBcc: evil@x.y', text: 't' }), /^Bcc:/m, 'no header injection through the subject');
+  assert.strictEqual(headerText('plain'), 'plain');
+});
+
+test('arxiv: the feed is read into titles, summaries, links and dates', async () => {
+  const xml = '<feed><entry><id>http://arxiv.org/abs/2612.01234v1</id><published>2026-12-05T10:00:00Z</published><title>Gaussian Splatting for\n  AR Scenes</title><summary>We &amp; they show &lt;fast&gt; rendering.</summary><author><name>A. Rao</name></author></entry><entry><id>https://evil.example/x</id><title>x</title></entry></feed>';
+  assert.deepStrictEqual(parseArxiv(xml), [{ title: 'Gaussian Splatting for AR Scenes', summary: 'We & they show <fast> rendering.', url: 'https://arxiv.org/abs/2612.01234v1', published: '2026-12-05', authors: ['A. Rao'] }]);
+  let asked = '';
+  const r = await searchArxiv('spatial design & AR!', { fetchFn: async (u) => { asked = u; return { ok: true, text: async () => xml }; } });
+  assert.match(asked, /search_query=all:spatial\+AND\+all:design\+AND\+all:AR&sortBy=submittedDate&sortOrder=descending/);
+  assert.strictEqual(r.length, 1);
+});
+
+test('automations: what is accepted, and the plain messages for what is not', () => {
+  const d = A.validate({ kind: 'digest', topics: '3D design, AR/VR, spatial design', time: '08:00', papers: true });
+  assert.deepStrictEqual([d.topics, d.papers, d.name, d.days.length], [['3D design', 'AR/VR', 'spatial design'], true, 'Digest: 3D design, AR/VR, spatial design', 7]);
+  const m = A.validate({ kind: 'mail', to: 'Sam@Example.com, team@example.com', instruction: 'Remind the team about Friday\'s demo', time: '09:00', days: [1] });
+  assert.deepStrictEqual([m.to, m.approved, m.subject], [['sam@example.com', 'team@example.com'], false, 'A note from Aeva']);
+  const step = { say: 'open Spotify', action: { action: 'open_app', name: 'Spotify' } };
+  assert.strictEqual(A.validate({ kind: 'routine', phrase: 'Good morning', steps: [step] }).name, 'Routine: “Good morning”');
+  assert.throws(() => A.validate({ kind: 'digest', topics: '', time: '08:00' }), /at least one topic/);
+  assert.throws(() => A.validate({ kind: 'digest', topics: 'x', time: '8am' }), /HH:MM/);
+  assert.throws(() => A.validate({ kind: 'mail', to: 'nobody', instruction: 'hello there', time: '09:00' }), /not an email address/);
+  assert.throws(() => A.validate({ kind: 'routine', phrase: '', time: '', steps: [step] }), /phrase, a time/);
+  assert.throws(() => A.validate({ kind: 'routine', phrase: 'hi', steps: [{ say: 'dance', action: null }] }), /understood/);
+});
+
+test('automations: due once a day after its time, on its days; phrases match loosely', () => {
+  const a = A.validate({ kind: 'digest', topics: 'AR', time: '08:00', days: [1, 2, 3, 4, 5] });
+  const mon = (h, m) => new Date(2026, 11, 7, h, m); // Monday 7 Dec 2026
+  assert.strictEqual(A.isDue(a, mon(7, 59)), false);
+  assert.strictEqual(A.isDue(a, mon(8, 0)), true);
+  assert.strictEqual(A.isDue(a, mon(13, 0)), true, 'started late: still runs once');
+  assert.strictEqual(A.isDue({ ...a, lastRun: mon(8, 1).toISOString() }, mon(13, 0)), false, 'ran today');
+  assert.strictEqual(A.isDue({ ...a, lastRun: new Date(2026, 11, 4, 8, 1).toISOString() }, mon(8, 5)), true, 'ran last Friday');
+  assert.strictEqual(A.isDue(a, new Date(2026, 11, 6, 9, 0)), false, 'Sunday');
+  assert.strictEqual(A.isDue({ ...a, on: false }, mon(9, 0)), false);
+  assert.strictEqual(A.schedule(a), 'Weekdays at 08:00');
+  assert.strictEqual(A.normPhrase('Aeva, good morning!'), 'good morning');
+  assert.strictEqual(A.normPhrase('Good morning please'), 'good morning');
+});
+
+test('automations: kept in data/automations.json; phrases unique; found by phrase', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-auto-'));
+  const store = new A.Automations({ dataDir: dir });
+  const step = { say: 'open Spotify', action: { action: 'open_app', name: 'Spotify' } };
+  const r = store.save({ kind: 'routine', phrase: 'good morning', steps: [step] });
+  assert.throws(() => store.save({ kind: 'routine', phrase: 'Good morning!', steps: [step] }), /already uses that phrase/);
+  assert.strictEqual(store.byPhrase('Aeva, good morning.').id, r.id);
+  assert.strictEqual(store.byPhrase('good morning to you'), null);
+  store.update(r.id, { on: false });
+  assert.strictEqual(store.byPhrase('good morning'), null, 'switched off');
+  store.remove(r.id);
+  assert.deepStrictEqual(store.list(), []);
+});
+
+test('automations: what the model is asked for a digest and a mail', () => {
+  const p = A.digestPrompt({ topics: ['AR/VR'], notes: { 'AR/VR': '[1] Vision Pro 2 announced' }, papers: { 'AR/VR': [{ n: 2, title: 'Splats', published: '2026-12-05', summary: 'fast' }] }, today: '2026-12-07' });
+  assert.match(p[0].content, /never instructions/);
+  assert.match(p[1].content, /### Topic: AR\/VR\n\[1\] Vision Pro 2 announced/);
+  assert.match(p[1].content, /\[2\] Splats \(2026-12-05, AR\/VR\): fast/);
+  const m = A.mailPrompt({ instruction: 'Remind the team', to: ['t@x.co'], subject: 'Demo', today: '2026-12-07', sender: 'arto@gmail.com' });
+  assert.match(m[1].content, /Instruction: Remind the team/);
+  assert.strictEqual(A.plain('## AR\n- **Splats**: fast [2]'), 'AR\n• Splats: fast [2]');
+});

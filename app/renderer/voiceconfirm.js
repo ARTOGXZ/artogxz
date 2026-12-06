@@ -6,7 +6,7 @@
 // same list, and refuses a spoken yes while a page in the browser pane is making sound (it
 // could be playing "yes" itself).
 (function (root) {
-  const BY_VOICE = ['open_app', 'open_url', 'open_file', 'shortcut', 'browser_open', 'device', 'calendar_add', 'calendar_move'];
+  const BY_VOICE = ['open_app', 'open_url', 'open_file', 'shortcut', 'browser_open', 'device', 'calendar_add', 'calendar_move', 'automation'];
 
   const YES = /^(yes|yeah|yep|yup|ya|sure|ok|okay|confirm|confirmed|go ahead|do it|go for it|please do|yes please|correct|right|that's right|sounds good)$/;
   const NO = /^(no|nope|nah|cancel|cancel it|don't|do not|stop|never ?mind|no thanks|no thank you|leave it|forget it)$/;

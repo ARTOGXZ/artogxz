@@ -371,6 +371,17 @@ http.createServer((req, res) => {
       if (/\[The app carried out this command for the user before your answer/.test(said)) {
         text = `Done as decided (${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting for Confirm'}).`;
       }
+      // Automations (lib/automations.js): a digest from the results, a scheduled mail's body.
+      if (/^You write a short daily digest/.test(r.messages[0].content)) {
+        const nums = [...said.matchAll(/^\[(\d+)\] /gm)].map((m) => m[1]);
+        const paper = (said.match(/### New papers\n\[(\d+)\] ([^(]+)\(/) || []);
+        text = `## ${(said.match(/### Topic: ([^\n]+)/) || [])[1] || 'Topic'}\n- Something new happened [${nums[0] || 1}].${paper[1] ? `\n\n## New research papers\n- **${paper[2].trim()}**: it is faster [${paper[1]}].` : ''}`;
+      }
+      if (/^You write the body of one email/.test(r.messages[0].content)) text = `Hi team,\n\n${(said.match(/Instruction: (.*)$/m) || [])[1] || ''}\n\nThanks`;
+      // Setting up a digest from the chat.
+      if (/<do action="automation"/.test(r.messages[0].content) && /give me a daily digest on/i.test(asked)) {
+        text = 'Here it is to confirm. <do action="automation" kind="digest" topics="AR/VR, spatial design" time="08:00" days="weekdays" papers="true"/>';
+      }
       // Earlier chats added to the question (lib/memory.js pastChatsBlock).
       if (/\[From earlier chats saved in the vault/.test(said)) text += ` (earlier chats: ${(said.match(/^### \d{4}-\d{2}-\d{2} [^\n]*/gm) || []).join(' | ')})`;
       // A "where is ..." question about a screenshot gets an answer that points.

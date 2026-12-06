@@ -11,7 +11,7 @@
   const OPEN_END = /<do\b[^>]*$/i;               // a tag opened but not finished yet
 
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
-    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device',
+    'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'automation',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
     'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
   const LOOKUPS = ['find_file', 'calendar_list'];
@@ -52,7 +52,7 @@
   const REQUIRED = { open_app: ['name'], open_url: ['url'], open_file: ['path'], find_file: ['query'], remind: ['at'], media: ['command'],
     shortcut: ['name'], copy: ['text'], wifi: ['on'], dark_mode: ['mode'], device: ['device', 'command'],
     calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'],
-    browser_open: ['url'], browser_click: ['n'], browser_type: ['n'], browser_select: ['n', 'option'] };
+    automation: ['kind'], browser_open: ['url'], browser_click: ['n'], browser_type: ['n'], browser_select: ['n', 'option'] };
   const RAW = /<do\b[^>]*>/gi;
   function malformed(text) {
     const out = [];
@@ -107,6 +107,7 @@
       case 'lock_screen': return 'Lock the screen';
       case 'dictate': return 'Take a note';
       case 'new_chat': return 'Start a new chat';
+      case 'automation': return a.kind === 'mail' ? `Set up a scheduled mail${a.time ? ` at ${a.time}` : ''}` : a.kind === 'digest' ? `Set up a digest${a.time ? ` at ${a.time}` : ''}` : 'Set up an automation';
       case 'browser_open': return `Open ${String(a.url || '').replace(/^https?:\/\//, '').slice(0, 60)} in the browser`;
       case 'browser_read': return 'Read the page';
       case 'browser_click': return `Click number ${a.n || '?'}${a.label ? ` (${String(a.label).slice(0, 40)})` : ''}`;
@@ -122,7 +123,7 @@
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
     browser_open: '🧭', browser_read: '🧭', browser_click: '👆', browser_type: '⌨️', browser_select: '🧭', browser_scroll: '🧭', browser_back: '🧭',
-    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺' };
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺', automation: '⏰' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

@@ -916,3 +916,12 @@ body.browser-dragging, body.browser-dragging * { cursor: col-resize !important; 
 /* Orb <-> panel: nothing is drawn while the window changes size (main.js whileHidden). */
 html.swapping { opacity: 0 !important; }
 html.swapping *, html.swapping *::before, html.swapping *::after { transition: none !important; }
+
+/* Settings → Automations */
+.auto-row { gap: 4px; }
+.auto-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.auto-days { display: flex; flex-wrap: wrap; gap: 4px; }
+.auto-days .pill.on { background: var(--accent); color: var(--on-accent); }
+.auto-add { margin: 8px 0 4px; flex-wrap: wrap; }
+.digest-body h2 { font-size: 14px; margin: 10px 0 4px; }
+.digest-body ul { margin: 0 0 6px; padding-left: 18px; }

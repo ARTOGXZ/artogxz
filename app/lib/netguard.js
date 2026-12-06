@@ -22,7 +22,8 @@ const HOSTS = {
   live: ['get.geojs.io', 'ipapi.co', 'api.open-meteo.com', 'geocoding-api.open-meteo.com'],
   search: ['html.duckduckgo.com', 'en.wikipedia.org'],
   google: ['oauth2.googleapis.com', 'www.googleapis.com'],
-  mail: ['imap.gmail.com'],
+  mail: ['imap.gmail.com', 'smtp.gmail.com'],
+  research: ['export.arxiv.org'], // new papers for digest automations (lib/arxiv.js)
 };
 
 // Literal addresses that point inside this computer or the home network.

@@ -644,6 +644,8 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes) => {
     if (!yes) return { ok: false, cancelled: true, message: 'Cancelled' };
     const r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a))
       : p.a.action === 'device' ? await runDevice(p.a) : await actions.perform(p.a);
+    // The answer has ended, so nothing else will clear "Aeva is working on this page".
+    if (p.a.action.startsWith('browser_') && !active.size) browser.setWorking(false);
     console.log(`[actions] confirmed ${p.a.action}: ${r.ok ? 'done' : 'failed'}`);
     return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.message}` : `Didn't work: ${r.message}` };
   }

@@ -180,6 +180,19 @@ http.createServer((req, res) => {
           const q = (said.match(/The user now asks: (.*)$/s) || [])[1] || '';
           text = /capital|price|ceo/i.test(q) ? JSON.stringify({ search: true, query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' ') }) : '{"search":false,"query":""}';
         }
+        // The decision before an answer (lib/decide.js): answer, search or a command.
+        if (/You decide what an assistant called Aeva does first/.test(r.messages[0].content)) {
+          const sys = r.messages[0].content;
+          const q = (said.match(/The user's latest message: (.*)$/s) || [])[1] || '';
+          const none = { action: 'none' };
+          let d = { next: 'answer', query: '', action: none };
+          if (/capital|price|ceo/i.test(q) && /next="search"/.test(sys)) d = { next: 'search', query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' '), action: none };
+          const t = q.match(/^set a timer for (\d+) minutes/i);
+          if (t && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'timer', minutes: Number(t[1]), label: 'Tea' } };
+          if (/^launch spotify/i.test(q) && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'open_app', name: 'Spotify' } };
+          if (/^how do i open spotify/i.test(q)) d = { next: 'answer', query: '', action: none };
+          text = JSON.stringify(d);
+        }
         // The wake word (main.js decideFollowUp, kind wake): TV talk that only sounded like "Aeva".
         if (/Decide whether someone is talking to Aeva/.test(r.messages[0].content)) {
           text = JSON.stringify({ to_aeva: !(process.env.MOCK_WAKE_IGNORE || /bus was late|on the news tonight/i.test(said)) });
@@ -344,6 +357,10 @@ http.createServer((req, res) => {
       // Results the app looked up before the answer (lib/factcheck.js): answer from them.
       if (/\[Web search results added by the app/.test(said) && !/latest/i.test(said)) {
         text = `From the web: checked [1]. (results: ${(said.match(/^\[\d+\] /gm) || []).length})`;
+      }
+      // After the app carried out the decided command: say what happened, briefly.
+      if (/\[The app carried out this command for the user before your answer/.test(said)) {
+        text = `Done as decided (${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting for Confirm'}).`;
       }
       // A "where is ..." question about a screenshot gets an answer that points.
       if (kinds.includes('image_url') && /where/i.test(said) && /<point/.test(r.messages[0].content)) {

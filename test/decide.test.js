@@ -1,0 +1,41 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const D = require('../app/lib/decide');
+
+test('decision: commands come back as the app\'s own actions', () => {
+  const p = (o) => D.parse(JSON.stringify(o));
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'open_app', name: 'Spotify' } }).action, { action: 'open_app', name: 'Spotify' });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'timer', minutes: 10, label: 'Tea' } }).action, { action: 'timer', minutes: 10, label: 'Tea' });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'media', media: 'pause' } }).action, { action: 'media', command: 'pause' });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'volume', level: 40 } }).action, { action: 'volume', level: 40 });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'open_url', url: 'youtube.com' } }).action, { action: 'open_url', url: 'https://youtube.com' });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'device', device: 'Living room', device_command: 'Power', value: 'on' } }).action, { action: 'device', device: 'Living room', command: 'power', value: 'on' });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'remind', at: '17:30', text: 'Call Sam' } }).action, { action: 'remind', at: '17:30', text: 'Call Sam' });
+  assert.deepStrictEqual(p({ next: 'action', query: '', action: { action: 'new_chat' } }).action, { action: 'new_chat' });
+});
+
+test('decision: unusable or not allowed commands fall back to answering', () => {
+  for (const a of [{ action: 'timer' }, { action: 'open_app', name: '' }, { action: 'open_url', url: 'javascript:alert(1)' }, { action: 'copy', text: 'x' },
+    { action: 'browser_click', n: 3 }, { action: 'find_file', query: 'tax' }, { action: 'none' }])
+    assert.deepStrictEqual(D.parse(JSON.stringify({ next: 'action', query: '', action: a })), { next: 'answer', query: '', action: null }, JSON.stringify(a));
+  assert.deepStrictEqual(D.parse('not json'), { next: 'answer', query: '', action: null });
+  // Not allowed in this answer (computer actions off / web search off).
+  assert.strictEqual(D.parse(JSON.stringify({ next: 'action', query: '', action: { action: 'lock_screen' } }), { canAct: false }).action, null);
+  assert.strictEqual(D.parse(JSON.stringify({ next: 'search', query: 'OpenAI CEO', action: { action: 'none' } }), { canSearch: false }).next, 'answer');
+  assert.deepStrictEqual(D.parse(JSON.stringify({ next: 'search', query: 'OpenAI CEO 2026', action: { action: 'none' } })), { next: 'search', query: 'OpenAI CEO 2026', action: null });
+});
+
+test('decision: the format only offers what is allowed, and the prompt carries the context', () => {
+  assert.deepStrictEqual(D.schema({ canAct: false, canSearch: true }).properties.next.enum, ['answer', 'search']);
+  assert.deepStrictEqual(D.schema({ canAct: true, canSearch: false }).properties.next.enum, ['answer', 'action']);
+  assert.ok(!D.schema({ canAct: true }).properties.action.properties.action.enum.includes('copy'));
+  const m = D.prompt('turn on the lights', [{ role: 'assistant', text: 'Hi' }], { today: '2026-12-06', time: '19:31', canAct: true, canSearch: true, linksInAeva: true,
+    shortcuts: ['Focus'], devices: [{ name: 'Living room', label: 'Philips Hue', commands: ['power', 'brightness'] }], browser: { url: 'https://www.google.com/maps', title: 'Maps' } });
+  assert.match(m[0].content, /Now: 2026-12-06 19:31/);
+  assert.match(m[0].content, /"Living room" \(Philips Hue: power, brightness\)/);
+  assert.match(m[0].content, /"Focus"/);
+  assert.match(m[0].content, /Aeva's own browser/);
+  assert.match(m[0].content, /currently shows "Maps"/);
+  assert.match(m[1].content, /Aeva: Hi\n\nThe user's latest message: turn on the lights/);
+});

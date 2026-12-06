@@ -221,9 +221,25 @@ async function ask(win, text) {
   assert.match(b5.actions[0].confirmText, /youtube\.com\/? in Safari/);
   ok('"open Safari" and "open youtube in safari": Safari itself, after Confirm');
 
+  // The decision before the answer (lib/decide.js): the command runs before the model answers,
+  // even though this stand-in model would write no tag at all.
+  const d1 = await ask(win, 'set a timer for 3 minutes');
+  assert.deepStrictEqual(d1.actions.map((x) => [x.action, x.ok]), [['timer', true]], JSON.stringify(d1.actions));
+  assert.match(d1.text, /<do action="timer"[^>]*minutes="3"/);
+  assert.match(d1.text, /Done as decided \(done\)/);
+  ok('"set a timer for 3 minutes": decided first, the timer was set before the answer');
+  const d2 = await ask(win, 'launch spotify');
+  assert.deepStrictEqual(d2.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_app', true]], JSON.stringify(d2.actions));
+  assert.match(d2.text, /Done as decided \(waiting for Confirm\)/);
+  ok('"launch spotify": decided first, Open Spotify waits for Confirm as usual');
+  const d3 = await ask(win, 'how do I open spotify?');
+  assert.strictEqual(d3.actions.length, 0);
+  ok('"how do I open spotify?": no command, only an answer');
+  await win.evaluate(() => pai.cancelTimers && pai.cancelTimers());
+
   // A question that isn't a command gets no action.
   const r3 = await ask(win, 'what does inflation mean');
-  assert.strictEqual(r3.actions.length, 0);
+  assert.strictEqual(r3.actions.length, 0, JSON.stringify(r3.actions) + r3.text);
   ok('an ordinary question gets no action');
   await app.close();
   server.close();

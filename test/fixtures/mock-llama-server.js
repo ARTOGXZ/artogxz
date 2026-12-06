@@ -175,6 +175,11 @@ http.createServer((req, res) => {
       if (r.response_format) {
         const nm = said.match(/meant to write: [^\n]*name="(\w+)"/);
         text = nm ? JSON.stringify({ action: 'open_app', name: nm[1] }) : '{"action":"none"}';
+        // Check the web first? (lib/factcheck.js) Facts about capitals and prices: yes.
+        if (/You decide whether answering the user needs a check on the web/.test(r.messages[0].content)) {
+          const q = (said.match(/The user now asks: (.*)$/s) || [])[1] || '';
+          text = /capital|price|ceo/i.test(q) ? JSON.stringify({ search: true, query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' ') }) : '{"search":false,"query":""}';
+        }
         // A command said but not written (main.js missedAction): restate it from the question.
         if (/did not write the command/.test(r.messages[0].content)) {
           const app = said.match(/The user asked: (?:please )?open (\w+)/i);
@@ -209,7 +214,7 @@ http.createServer((req, res) => {
         const open = asked.match(/^open (\w+)/i);
         if (open) text = `Opening ${open[1]}. <do action="open_app" name="${open[1]}"/>`;
         // Like Gemma 4 E4B in the self-test: says it, writes no tag.
-        const said2 = asked.match(/^please open (\w+)/i);
+        const said2 = asked.replace(/^\[Spoken question:[^\]]*\]\s*/, '').match(/^please open (\w+)/i);
         if (said2) text = `Opening ${said2[1]}. Here it is to confirm.`;
         if (/^start a new chat/i.test(asked)) text = 'Starting a new chat. <do action="new_chat"/>';
         if (/^new chat please/i.test(asked)) text = 'Starting a new chat.';
@@ -291,6 +296,10 @@ http.createServer((req, res) => {
         if (results) text = `The latest release is b9999 [1]. (results: ${(said.match(/^\[\d+\] /gm) || []).length}; pages: ${(said.match(/From the page:/g) || []).length})`;
         else if (failed) text = 'I could not check the web just now.';
         else text = 'Let me check. <search>latest llama.cpp release</search> THIS TEXT MUST BE CUT OFF';
+      }
+      // Results the app looked up before the answer (lib/factcheck.js): answer from them.
+      if (/\[Web search results added by the app/.test(said) && !/latest/i.test(said)) {
+        text = `From the web: checked [1]. (results: ${(said.match(/^\[\d+\] /gm) || []).length})`;
       }
       // A "where is ..." question about a screenshot gets an answer that points.
       if (kinds.includes('image_url') && /where/i.test(said) && /<point/.test(r.messages[0].content)) {

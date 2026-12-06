@@ -222,6 +222,7 @@
           <p class="footnote" id="thinking-note">Better answers to hard questions, but slower. Available in Full mode.</p>
           <div class="group">
             <label class="cell"><span class="label">Search the web when needed</span><input id="set-websearch" type="checkbox" class="switch"></label>
+            <label class="cell"><span class="label">Check the web before answering facts</span><input id="set-factcheck" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Hide my IP address (Tor)</span><input id="set-hideip" type="checkbox" class="switch"></label>
           </div>
           <p class="footnote" id="tor-note"></p>
@@ -230,7 +231,7 @@
             <label class="cell"><span class="label">Open links in Aeva&rsquo;s browser</span><input id="set-links-aeva" type="checkbox" class="switch"></label>
           </div>
           <p class="footnote">Open apps, web pages and files in your home folder, find files by name, set timers and reminders, play or pause music and change the volume. Web pages and the links in the chat open in Aeva&rsquo;s browser next to the chat; switch that off to use your default browser. Nothing else: Aeva can't run other commands, delete or change files, or send anything. Each action is shown in the answer. Timers last while Aeva is running.</p>
-          <p class="footnote">For news, prices and other current facts, the AI can look things up. Only the search words go to DuckDuckGo (or Wikipedia), and the top pages are opened to read them. Your chats, files and memories stay on the drive. Each search is shown in the answer, with its sources.</p>
+          <p class="footnote">For news, prices and other current facts, the AI can look things up. Only the search words go to DuckDuckGo (or Wikipedia), and the top pages are opened to read them. Your chats, files and memories stay on the drive. Each search is shown in the answer, with its sources. With &ldquo;Check the web before answering facts&rdquo;, a question about names, numbers, prices, dates, news or anything that may have changed is checked on the web before Aeva answers, instead of trusting the model&rsquo;s memory (a few seconds more; a spoken answer says &ldquo;Let me check.&rdquo;).</p>
           <p class="group-title">Your preferences</p>
           <div class="group">
             <div class="cell stack"><textarea id="set-prefs" class="field prefs" rows="7" maxlength="2000" spellcheck="true" aria-label="Your preferences"></textarea></div>
@@ -311,6 +312,7 @@
   <script src="dotags.js"></script>
   <script src="drafttags.js"></script>
   <script src="speech.js"></script>
+  <script src="voiceconfirm.js"></script>
   <script src="listen.js"></script>
   <script src="app.js"></script>
   <script src="vault-ui.js"></script>

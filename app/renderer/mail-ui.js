@@ -334,9 +334,11 @@ function calendarCards(wrap, msg) {
     const row = el('div', 'confirm-actions');
     const yes = el('button', 'btn', 'Confirm');
     const no = el('button', 'btn ghost', 'Cancel');
-    const decide = async (ok) => {
+    const decide = async (ok, how = '') => {
+      if (yes.disabled) return { ok: false, message: 'already answered' };
       yes.disabled = true; no.disabled = true;
-      const res = await pai.confirmCalendar(r.confirmId, ok);
+      const res = await pai.confirmCalendar(r.confirmId, ok, how);
+      if (res.screenOnly) { yes.disabled = false; no.disabled = false; return res; } // a spoken yes wasn't enough: the card stays
       r.pending = false;
       r.ok = Boolean(res.ok);
       r.message = res.message;
@@ -344,7 +346,12 @@ function calendarCards(wrap, msg) {
       const bubble = wrap.querySelector('.bubble');
       if (bubble && typeof window.answerHtml === 'function') bubble.innerHTML = window.answerHtml(msg.display ? msg.display.text : '', msg.screen, msg.sources, false, msg.actions, msg.viaTor, msg.memory).html;
       try { pai.saveChat(history); } catch { /* not saved */ }
+      return res;
     };
+    // For a spoken "yes" / "no" (app.js voiceDecision).
+    card.classList.add('action-confirm');
+    card.dataset.action = act;
+    card.aevaDecide = decide;
     yes.onclick = () => decide(true);
     no.onclick = () => decide(false);
     row.append(yes, no);

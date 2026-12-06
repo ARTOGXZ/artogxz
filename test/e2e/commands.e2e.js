@@ -22,10 +22,17 @@ const dataDir = path.join(root, 'Aeva System', 'data');
 
 const page = fs.readFileSync(path.join(REPO, 'test/fixtures/browser-form.html'));
 const downloads = path.join(root, 'Downloads');
+const searched = [];
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/download')) { // a file the page offers as a download
     res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="report.txt"', 'Content-Length': 11 });
     res.end('hello world');
+    return;
+  }
+  if (req.url.startsWith('/ddg')) { // a stand-in for DuckDuckGo's results page
+    searched.push(new URL(req.url, 'http://x').searchParams.get('q'));
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    res.end('<div class="result"><h2 class="result__title"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FParis">Paris - Wikipedia</a></h2><a class="result__snippet">Paris is the capital of France.</a></div>');
     return;
   }
   res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(page);
@@ -71,7 +78,28 @@ async function ask(win, text) {
 }
 
 (async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  process.env.PORTABLE_AI_SEARCH_DDG = `http://127.0.0.1:${server.address().port}/ddg`;
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false })); // no Tor here
   const { app, win } = await launch();
+
+  // Check the web first: a fact question is searched before the model answers, even though the
+  // stand-in model would answer from memory; small talk is not.
+  const f = await ask(win, 'What is the capital of France?');
+  assert.deepStrictEqual(searched, ['the capital of France'], `searched: ${JSON.stringify(searched)}`);
+  assert.match(f.text, /<search>the capital of France<\/search>/);
+  assert.match(f.text, /From the web: checked \[1\]\. \(results: 1\)/);
+  await ask(win, 'thanks');
+  await ask(win, 'tell me a joke');
+  assert.strictEqual(searched.length, 1, 'no search for small talk or a joke');
+  ok('a fact question was checked on the web before the answer; small talk and a joke were not');
+  await win.evaluate(() => saveSetting({ factCheck: false }));
+  await ask(win, 'What is the capital of Spain?');
+  assert.strictEqual(searched.length, 1, 'setting off: no check first');
+  await win.evaluate(() => saveSetting({ factCheck: true }));
+  ok('with "Check the web before answering facts" off, it does not check first');
+  await win.evaluate(() => document.getElementById('btn-new').click());
+  await win.waitForTimeout(300);
   const users = () => win.evaluate(() => history.filter((m) => m.role === 'user').length);
   const waitIdle = async () => { for (let i = 0; i < 120 && await win.evaluate(() => Boolean(current)); i++) await win.waitForTimeout(250); };
 
@@ -79,7 +107,7 @@ async function ask(win, text) {
   // goes in as if the microphone had heard it, with the model able to hear (Gemma 4 E4B).
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler('stt:transcribe');
-    ipcMain.handle('stt:transcribe', () => ({ text: 'What is the capital of France?' }));
+    ipcMain.handle('stt:transcribe', () => ({ text: 'Give me a short pep talk.' }));
   });
   await win.evaluate(() => {
     app.stt = { ...(app.stt || {}), available: true, kind: 'accurate' };
@@ -91,8 +119,8 @@ async function ask(win, text) {
   await waitIdle();
   const q = await win.evaluate(() => { const m = history.find((x) => x.role === 'user'); return { kinds: m.parts.map((p) => p.type), text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' '), answer: history[history.length - 1].display.text }; });
   assert.ok(!q.kinds.includes('audio'), `no recording sent (parts: ${q.kinds})`);
-  assert.match(q.text, /What is the capital of France\?/);
-  assert.match(q.answer, /What is the capital of France\?\*\* \(parts: text;/);
+  assert.match(q.text, /Give me a short pep talk\./);
+  assert.match(q.answer, /Give me a short pep talk\.\*\* \(parts: text;/);
   ok('a spoken question sends the speech-to-text words to the model, not the recording');
 
   // The fast speech-to-text (Moonshine): the recording goes too, with the words.
@@ -125,6 +153,43 @@ async function ask(win, text) {
   assert.ok(r2.actions[0].pending, 'waits for Confirm');
   assert.match(r2.actions[0].confirmText, /Safari/);
   ok('"Opening Safari." with no tag: Open Safari is offered for Confirm');
+
+  // Voice: "please open Safari" said out loud, then "yes": the card is answered, nothing sent.
+  const say = (words) => app.evaluate(({ ipcMain }, w) => {
+    ipcMain.removeHandler('stt:transcribe');
+    ipcMain.handle('stt:transcribe', () => ({ text: w }));
+  }, words);
+  // The app refreshes app.stt from the main process; the stand-in must look available each time.
+  const speak = () => win.evaluate(() => (app.stt = { ...app.stt, available: true, kind: 'accurate' }) && listener.h.onQuestion(new Float32Array(16000).map((_, i) => Math.sin(i / 8) * 0.3), { source: 'button' }));
+  await win.evaluate(() => document.getElementById('btn-new').click());
+  await win.waitForTimeout(300);
+  await win.evaluate(() => { app.stt = { ...app.stt, available: true, kind: 'accurate' }; });
+  await say('please open Safari');
+  await speak();
+  for (let i = 0; i < 40 && (await win.evaluate(() => history.length)) < 2; i++) await win.waitForTimeout(250);
+  await waitIdle();
+  if (!(await win.evaluate(() => Boolean(document.querySelector('.msg:last-child .confirm-card.action-confirm button:not([disabled])'))))) {
+    console.log(await win.evaluate(() => JSON.stringify({ h: history.map((m) => [m.role, m.display && m.display.text, m.actions]), last: messagesEl.lastElementChild.className })));
+  }
+  assert.ok(await win.evaluate(() => Boolean(document.querySelector('.msg:last-child .confirm-card.action-confirm button:not([disabled])'))), 'a Confirm card is waiting');
+  await say('Yes, please.');
+  await speak();
+  for (let i = 0; i < 40 && (await win.evaluate(() => Boolean(document.querySelector('.msg:last-child .confirm-card button')))); i++) await win.waitForTimeout(250);
+  const after = await win.evaluate(() => ({ n: history.length, card: document.querySelector('.msg:last-child .confirm-card').textContent }));
+  assert.strictEqual(after.n, 2, '"yes" was not sent as a question');
+  assert.doesNotMatch(after.card, /Confirm|Cancel/, `the card was answered: ${after.card}`);
+  console.log(`   card after "yes": ${after.card}`);
+  ok('a spoken "yes" answered the Confirm card (Open Safari) and was not sent as a question');
+  await say('please open Safari');
+  await speak();
+  for (let i = 0; i < 40 && (await win.evaluate(() => history.length)) < 4; i++) await win.waitForTimeout(250);
+  await waitIdle();
+  await say('no');
+  await speak();
+  for (let i = 0; i < 40 && (await win.evaluate(() => Boolean(document.querySelector('.msg:last-child .confirm-card button')))); i++) await win.waitForTimeout(250);
+  assert.match(await win.evaluate(() => document.querySelector('.msg:last-child .confirm-card').textContent), /Cancelled/);
+  assert.strictEqual(await win.evaluate(() => history.length), 4);
+  ok('a spoken "no" cancelled it');
 
   // A question that isn't a command gets no action.
   const r3 = await ask(win, 'what does inflation mean');

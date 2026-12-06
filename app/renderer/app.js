@@ -1,5 +1,5 @@
 'use strict';
-/* global renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -1185,6 +1185,9 @@ pai.onChat((ev) => {
     return;
   }
   if (ev.type === 'privacy') { c.viaTor = Boolean(ev.viaTor); return; }
+  // The app is checking the web before the answer (lib/factcheck.js): a spoken answer says so,
+  // so the wait isn't silent.
+  if (ev.type === 'checking') { if (c.speak && !c.text) speaker.enqueue('Let me check.'); return; }
   if (ev.type === 'skill') {
     c.skill = ev.skill;
     if (ev.skill && !c.wrap.querySelector('.skill-note')) c.wrap.insertBefore(skillNote(ev.skill), c.wrap.firstChild);
@@ -1262,7 +1265,11 @@ pai.onChat((ev) => {
     else if (c.speak) speaker.stop();
     // Say it when an action didn't work, since the answer may have said "Opening…".
     if (c.speak && !ev.stopped && notDone.length) speaker.enqueue(`That didn't work: ${notDone[0].message}.`);
-    else if (c.speak && !ev.stopped && msg.actions.some((x) => x.pending)) speaker.enqueue('Press Confirm on the screen to go ahead.');
+    else if (c.speak && !ev.stopped && msg.actions.some((x) => x.pending)) {
+      // Asked by voice: she asks out loud, and "yes" or "no" answers it (voiceDecision).
+      const p = msg.actions.find((x) => x.pending);
+      speaker.enqueue(c.byVoice && PaiVoiceConfirm.BY_VOICE.includes(p.action) ? PaiVoiceConfirm.spoken(p.confirmText) : 'Press Confirm on the screen to go ahead.');
+    }
     // "Take a note": once Aeva has said "Go ahead", write down what is said next.
     const dictate = !ev.stopped && msg.actions.some((x) => x.action === 'dictate' && x.ok);
     if (dictate) afterSpeech(startDictation);
@@ -1382,6 +1389,9 @@ const listener = new PaiListen.Listener({
         return;
       }
       const text = String(r.text || '').trim();
+      // "Yes" / "no" to the Confirm card of the last answer: pressed, not sent as a question.
+      const vd = voiceDecision(text);
+      if (vd) { answerByVoice(vd); return; }
       const why = dropReason(text);
       if (why) { dropped(why); return; }
       whenIdle(() => {
@@ -1470,6 +1480,27 @@ async function endDictation(d, keep = true) {
     d.head.textContent = '📝 Nothing was said, so no note was saved.';
   }
   listener.refresh().catch(() => {});
+}
+
+// A spoken "yes" or "no" that answers the Confirm card of the latest answer, or null.
+function voiceDecision(text) {
+  const said = PaiVoiceConfirm.answer(text);
+  if (!said) return null;
+  // Only the latest answer's card: the last message in the chat is that answer.
+  const last = history[history.length - 1];
+  const wrap = messagesEl.lastElementChild;
+  if (current || !last || last.role !== 'assistant' || !wrap || !wrap.classList.contains('assistant')) return null;
+  const card = [...wrap.querySelectorAll('.confirm-card.action-confirm')].find((x) => x.aevaDecide && x.querySelector('button:not([disabled])'));
+  return card ? { card, yes: said === 'yes' } : null;
+}
+async function answerByVoice({ card, yes }) {
+  PaiListen.chime('end');
+  const res = yes && !PaiVoiceConfirm.BY_VOICE.includes(card.dataset.action)
+    ? { ok: false, screenOnly: true, message: 'Press Confirm on the screen for this one.' }
+    : await card.aevaDecide(yes, 'voice');
+  const say = res.ok ? 'Done.' : res.cancelled ? 'Cancelled.' : String(res.message || 'That didn\'t work.');
+  if (settings.speakVoiceReplies !== false) speaker.enqueue(say);
+  else toast(say, res.ok ? 'ok' : 'info', 3000);
 }
 
 function sttOn() {
@@ -1704,6 +1735,8 @@ function renderPage(name) {
     $('#set-thinking').disabled = !f.thinking;
     $('#thinking-note').textContent = f.thinking ? 'Better answers to hard questions, but slower.' : 'Available in Full mode, on a more capable computer.';
     $('#set-websearch').checked = settings.webSearch !== false;
+    $('#set-factcheck').checked = settings.factCheck !== false;
+    $('#set-factcheck').disabled = settings.webSearch === false;
     renderTorSetting();
     $('#set-actions').checked = settings.computerActions !== false;
     $('#set-links-aeva').checked = settings.linksInAeva !== false;
@@ -2398,7 +2431,8 @@ $('#btn-voice-test').onclick = async () => {
 };
 $('#set-thinking').onchange = (e) => saveSetting({ thinking: e.target.checked });
 $('#set-remote').onchange = async (e) => { await saveSetting({ remoteAccess: e.target.checked }); setTimeout(renderRemoteSetting, 400); };
-$('#set-websearch').onchange = (e) => saveSetting({ webSearch: e.target.checked });
+$('#set-websearch').onchange = (e) => { saveSetting({ webSearch: e.target.checked }); $('#set-factcheck').disabled = !e.target.checked; };
+$('#set-factcheck').onchange = (e) => saveSetting({ factCheck: e.target.checked });
 $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
 $('#set-links-aeva').onchange = (e) => saveSetting({ linksInAeva: e.target.checked });

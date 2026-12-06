@@ -28,6 +28,8 @@ const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { pickLink, asksAction, claimsAction, RESTATABLE } = require('./lib/openintent');
+const FactCheck = require('./lib/factcheck');
+const VoiceConfirm = require('./renderer/voiceconfirm');
 const { WebSearch } = require('./lib/websearch');
 const { RemoteServer } = require('./lib/remote');
 const qrcode = require('./lib/vendor/qrcode');
@@ -136,6 +138,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   tailnetDrive: false,  // Tailscale from the drive (lib/tailnet.js)
   tailnetName: 'aeva',  // its device name in the tailnet
   webSearch: true,      // the assistant may search the web when a question needs it
+  factCheck: true,      // before answering a question that states facts, check the web first (lib/factcheck.js)
   preferences: DEFAULT_PREFERENCES, // how the user wants answers, added to every prompt
   remoteAccess: false,  // Phone & iPad: serve a chat page on the local network for paired devices
   remotePort: 8765,
@@ -635,7 +638,21 @@ async function prepareAction(a) {
   return askFirst(a, label, p.text);
 }
 
-ipcMain.handle('calendar:confirm', async (_e, confirmId, yes) => {
+ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
+  // A spoken "yes" (renderer/voiceconfirm.js): only for the actions on its list, and not while a
+  // page in the browser pane is making sound, which could be the page saying "yes" itself.
+  if (how === 'voice' && yes) {
+    const id = String(confirmId);
+    const action = browser.pending.has(id) ? 'browser_click' : pendingActions.has(id) ? pendingActions.get(id).a.action
+      : pendingCalendar.has(id) ? `calendar_${pendingCalendar.get(id).change.kind}` : '';
+    let audible = false;
+    try { audible = Boolean(browser.view && browser.view.webContents.isCurrentlyAudible()); } catch { /* no page */ }
+    if (!VoiceConfirm.BY_VOICE.includes(action) || audible) {
+      console.log(`[actions] a spoken yes was not enough for ${action || 'this'}${audible ? ' (the browser is playing sound)' : ''}`);
+      return { ok: false, screenOnly: true, message: audible ? 'A page in the browser is playing sound, so press Confirm on the screen.' : 'Press Confirm on the screen for this one.' };
+    }
+    console.log(`[actions] confirmed by voice: ${action}`);
+  }
   if (browser.pending.has(String(confirmId))) return browser.confirm(confirmId, yes); // a click in the browser pane
   if (pendingActions.has(String(confirmId))) {
     const p = pendingActions.get(String(confirmId));
@@ -1756,6 +1773,49 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const viaTor = canSearch && hidingIp() && !direct;
     if (viaTor) reply({ type: 'privacy', viaTor: true });
     if (direct) console.log('[search] this answer searches without Tor (the user chose to)');
+    // One web search: its results go to the model as the next turn (the same whether the model
+    // wrote <search> or the app checked first). text: the assistant's words up to the tag.
+    const doSearch = async (query, text) => {
+      searches++;
+      if (privateData) {
+        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar or a page from their browser).] Answer without searching.' });
+        full += '\n\n';
+        reply({ type: 'delta', content: '\n\n' });
+        return;
+      }
+      let result;
+      try {
+        result = await (direct ? webDirect : web).lookup(query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
+        result = { sources: [], error: err.message, note: `[Web search for "${query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
+      }
+      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
+      if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
+      sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
+      reply({ type: 'sources', sources });
+      searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: result.note });
+      full += '\n\n';
+      reply({ type: 'delta', content: '\n\n' });
+    };
+    // Check the web first (lib/factcheck.js): a small model often answers facts from memory even
+    // when told to search if unsure. It is asked, in a fixed format, whether this needs a check;
+    // if so the search runs now, shown and cited as if the model had written it.
+    let preface = ''; // the search tag the app wrote at the start of the answer
+    const realQuestion = questionText !== 'Answer the question in this voice message.' ? questionText : '';
+    if (canSearch && settings.get().factCheck !== false && !template
+      && FactCheck.worthAsking(realQuestion, { isCommand: canAct && asksAction(realQuestion), outside: questionHasOutside })) {
+      const started = Date.now();
+      const query = await decideSearch(realQuestion, history, controller.signal);
+      console.log(`[search] checked first: ${query ? 'search' : 'no search needed'} (${Date.now() - started} ms)`);
+      if (query) {
+        preface = `<search>${query}</search>`;
+        reply({ type: 'checking' }); // a spoken answer says "Let me check." meanwhile
+        reply({ type: 'delta', content: preface });
+        full += preface;
+        await doSearch(query, preface);
+      }
+    }
     for (let round = 0; ; round++) {
       const extra = searchTurns.reduce((n, m) => n + Math.ceil(m.content.length / 3.5) + 8, 0);
       const messages = [...build(extra), ...searchTurns];
@@ -1787,7 +1847,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
             reply({ type: 'delta', content, reasoning: d.reasoning });
           }
           text += content;
-          if (round === 0 && decide(full + text) === 'ignore') { ignored = true; break; }
+          if (round === 0 && decide(full.slice(preface.length) + text) === 'ignore') { ignored = true; break; }
           if (found) break;
         }
       } finally {
@@ -1820,29 +1880,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         continue;
       }
       if (!found.query) break;
-      searches++;
-      if (privateData) {
-        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar or a page from their browser).] Answer without searching.' });
-        full += '\n\n';
-        reply({ type: 'delta', content: '\n\n' });
-        continue;
-      }
-      let result;
-      try {
-        result = await (direct ? webDirect : web).lookup(found.query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
-      } catch (err) {
-        if (controller.signal.aborted) throw err;
-        result = { sources: [], error: err.message, note: `[Web search for "${found.query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
-      }
-      console.log(`[search] ${found.query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
-      if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
-      sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
-      reply({ type: 'sources', sources });
-      searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: result.note });
-      full += '\n\n';
-      reply({ type: 'delta', content: '\n\n' });
+      await doSearch(found.query, text);
     }
-    if (ignored || (gate && IgnoreTag.test(full.trimStart()))) {
+    if (ignored || (gate && IgnoreTag.test(full.slice(preface.length).trimStart()))) {
       console.log('[wake] not meant for Aeva; ignored');
       gate = null;
       send({ type: 'done', ignored: true });
@@ -1953,6 +1993,25 @@ async function repairAction(raw, context, signal) {
   return fromJson(text);
 }
 
+// Whether this question needs a check on the web first (lib/factcheck.js): the search words,
+// or ''. A short call in a fixed JSON format, without the long system prompt.
+async function decideSearch(question, history, signal) {
+  const recent = history.slice(0, -1).slice(-4).map((m) => ({ role: m.role, text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') }));
+  const today = new Date().toISOString().slice(0, 10);
+  let text = '';
+  try {
+    for await (const d of engine.chat({
+      messages: FactCheck.decidePrompt(question, recent, today), maxTokens: 60, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'check', schema: FactCheck.SCHEMA } },
+    })) text += d.content || '';
+  } catch (err) {
+    if (signal && signal.aborted) throw err;
+    console.log(`[search] could not decide whether to check first: ${err.message}`);
+    return '';
+  }
+  return FactCheck.parseDecision(text);
+}
+
 // A command the answer said it was doing but didn't write (small models do this): only when
 // the user asked for one and the answer claims it. The model restates it in a fixed JSON
 // format; open_url, browser commands and copy are never taken from this (see RESTATABLE).
@@ -1981,12 +2040,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -2199,6 +2258,22 @@ function selfTestChecks(fromWindow = {}) {
       const r = await modelSays('What is the newest version of Firefox, and when did it come out?', { search: true });
       const ok = Boolean(SearchTags.find(r.text));
       return { ok, detail: ok ? 'wrote a search' : `answered without searching: ${oneLine(r.text)}` };
+    }) },
+    { id: 'fact-check', group: 'Commands', name: 'Checks facts on the web first', run: needModel(async () => {
+      if (!settings.get().webSearch || settings.get().factCheck === false) return { skip: true, ok: true, detail: 'web search or "check the web before answering facts" is off' };
+      // Questions that need a check, and ones that don't: the decision the app makes before answering.
+      const cases = [['Who is the CEO of OpenAI?', true], ['What is the price of an iPhone 17 in India?', true], ['Did India win their last cricket match?', true],
+        ['Tell me a joke.', false], ['Rewrite this more politely: send me the file now', false], ['What is 15 times 12?', false]];
+      const wrong = [];
+      let ms = 0;
+      for (const [q, want] of cases) {
+        const t = Date.now();
+        const query = await decideSearch(q, [], undefined);
+        ms += Date.now() - t;
+        if (Boolean(query) !== want) wrong.push(`"${q}" → ${query ? `searched "${query}"` : 'no search'}`);
+      }
+      const avg = Math.round(ms / cases.length);
+      return { ok: !wrong.length, warn: !wrong.length && avg > 2500, detail: `${cases.length - wrong.length} of ${cases.length} right, about ${avg} ms per decision${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}` };
     }) },
     { id: 'tag-draft', group: 'Commands', name: 'Drafts a skill', run: needModel(async () => {
       const r = await modelSays('Make a skill for planning my week.', { act: true, note: draftNote(true) });

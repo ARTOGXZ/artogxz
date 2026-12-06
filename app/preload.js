@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('pai', {
   runBrief: () => ipcRenderer.invoke('brief:run'),
   openInGmail: (url) => ipcRenderer.invoke('brief:open', url),
   onBriefShow: on('brief:show'),
-  confirmCalendar: (id, yes) => ipcRenderer.invoke('calendar:confirm', id, Boolean(yes)),
+  // how: 'voice' when the user said yes or no out loud (main.js allows that for fewer actions).
+  confirmCalendar: (id, yes, how) => ipcRenderer.invoke('calendar:confirm', id, Boolean(yes), how === 'voice' ? 'voice' : ''),
   networkLog: () => ipcRenderer.invoke('net:recent'),
 });

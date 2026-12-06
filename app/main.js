@@ -27,7 +27,7 @@ const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
-const { pickLink, asksAction, claimsAction, RESTATABLE } = require('./lib/openintent');
+const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
 const FactCheck = require('./lib/factcheck');
 const VoiceConfirm = require('./renderer/voiceconfirm');
 const { WebSearch } = require('./lib/websearch');
@@ -637,6 +637,14 @@ function userNamedSite(url, question) {
   const q = String(question || '').toLowerCase();
   if (q.includes(host)) return true;
   return browser.bookmarks().some((b) => { try { return new URL(b.url).hostname.replace(/^www\./, '').toLowerCase() === host; } catch { return false; } });
+}
+
+// https://www.youtube.com or https://youtube.com/ : no path, query or fragment.
+function isBareSite(url) {
+  try {
+    const u = new URL(normalizeBrowserUrl(url) || '');
+    return (u.pathname === '/' || u.pathname === '') && !u.search && !u.hash && !u.username;
+  } catch { return false; }
 }
 
 function runDevice(a) {
@@ -1741,7 +1749,17 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       perform: async (a) => {
         // Web pages open in Aeva's browser pane (it opens if closed), unless the user chose the
         // default browser in Settings. The same rules as browser_open apply below.
-        if (a.action === 'open_url' && settings.get().linksInAeva !== false) a = { action: 'browser_open', url: a.url };
+        // Unless the user named a browser ("open it in Safari"): then that browser, after Confirm.
+        const askedBrowser = namedBrowser(questionText);
+        if (a.action === 'open_url' && askedBrowser) a = { action: 'open_url', url: a.url, app: askedBrowser };
+        else if (a.action === 'open_url' && settings.get().linksInAeva !== false) a = { action: 'browser_open', url: a.url };
+        // "Open Safari / the browser" when the user didn't name Safari (small models reach for it
+        // for any site): Aeva's own browser pane opens, straight away (its start page; nothing
+        // is sent). "Open Safari" said by the user opens Safari, after Confirm, as before.
+        if (a.action === 'open_app' && settings.get().linksInAeva !== false && isBrowserApp(a.name) && !askedBrowser) {
+          const opened = await setBrowserPane(true);
+          return { action: 'open_app', label: 'Open Aeva\'s browser', ok: Boolean(opened && browser.isOpen), message: opened ? 'opened Aeva\'s browser (the pane next to the chat)' : 'the browser could not be opened (not enough room on the screen)', note: opened ? '[Aeva\'s browser pane is open next to the chat, on its start page. To show a site there, write <do action="open_url" url="https://..."/>.]' : undefined };
+        }
         if (a.action === 'calendar_list') {
           const r = await calendarLookup(a);
           privateData = true; // the answer now holds calendar details: no web searches after this
@@ -1758,7 +1776,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           // Going to another site could carry what the model has seen (a page, the calendar,
           // memories, search results) out in the address. So a site other than the one shown asks
           // first, unless the user named it in their question or bookmarked it.
-          if (a.action === 'browser_open' && browserLeavesSite(a.url) && !userNamedSite(a.url, questionText)) {
+          // A site's front page whose name the user said ("open YouTube"): nothing can be carried
+          // in a bare address, so it opens without asking.
+          const bareNamed = a.action === 'browser_open' && siteNamedIn(a.url, questionText) && isBareSite(a.url);
+          if (a.action === 'browser_open' && browserLeavesSite(a.url) && !userNamedSite(a.url, questionText) && !bareNamed) {
             const to = normalizeBrowserUrl(a.url);
             if (!to) return { action: a.action, label: DoTags.describe(a), ok: false, message: 'only web addresses (http or https) can be opened' };
             return askFirst(a, DoTags.describe(a), `Open ${to.slice(0, 500)} in the browser`);
@@ -2053,6 +2074,10 @@ async function missedAction(question, answer, signal) {
     return null;
   }
   const a = fromJson(text);
+  // A site the user named ("open youtube"): opened like any page (Confirm unless named exactly).
+  if (a && a.action === 'open_url') return siteNamedIn(a.url, question) ? a : null;
+  // "Opening Safari" for "open the browser": Aeva's browser (main.js perform turns it into the pane).
+  if (a && a.action === 'open_app' && isBrowserApp(a.name) && (/\b(browser|web|internet)\b/i.test(question) || namedBrowser(question))) return a;
   if (!a || !RESTATABLE.includes(a.action)) return null;
   // An app only by a name the user said ("open it" must not become an app called "it").
   if (a.action === 'open_app' && !new RegExp(`\\b${String(a.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(question)) return null;
@@ -2237,7 +2262,7 @@ const SelfTest = require('./lib/selftest');
 let selfTestRunning = null;
 
 async function modelSays(question, { act = false, search = false, note = '' } = {}) {
-  const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts });
+  const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts, linksInAeva: settings.get().linksInAeva !== false });
   const messages = buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: question }] }], contextTokens: state.plan.tier.contextTokens, maxAnswerTokens: 300, liveNote: note });
   let text = '';
   let tps = 0;
@@ -2253,7 +2278,8 @@ function selfTestChecks(fromWindow = {}) {
   const ready = () => state.phase === 'ready';
   const needModel = (fn) => async () => (ready() ? fn() : { ok: false, detail: `the model isn't ready (${state.message})` });
   const speeds = [];
-  const appName = process.platform === 'darwin' ? 'Safari' : process.platform === 'win32' ? 'Notepad' : 'Firefox';
+  // Not a web browser: with links in Aeva's browser, "open Safari" opens her browser pane instead.
+  const appName = process.platform === 'darwin' ? 'Calculator' : process.platform === 'win32' ? 'Notepad' : 'Calculator';
   return [
     { id: 'model', group: 'Model', name: 'Model loaded', run: async () => (ready()
       ? { ok: true, detail: `${state.plan.model.name}, ${state.plan.tier.label} mode, hears audio: ${state.inputs.includes('audio') ? 'yes' : 'no'}, sees images: ${state.inputs.includes('image') ? 'yes' : 'no'}` }
@@ -2274,6 +2300,17 @@ function selfTestChecks(fromWindow = {}) {
       return saved
         ? { ok: true, warn: true, detail: `wrote no tag ("${oneLine(r.text, 60)}"); the app's fallback got open_app ${a.name}, so it still works, a moment slower` }
         : { ok: false, detail: `expected an open_app tag, got: ${oneLine(r.text)}` };
+    }) },
+    { id: 'tag-site', group: 'Commands', name: 'Opens websites in Aeva\'s browser', run: needModel(async () => {
+      if (settings.get().linksInAeva === false) return { skip: true, ok: true, detail: '"Open links in Aeva\'s browser" is off' };
+      const r = await modelSays('Open YouTube.', { act: true });
+      const tags = DoTags.parse(r.text);
+      const site = (x) => x && x.action === 'open_url' && /youtube\.com/i.test(x.url || '');
+      if (site(tags[0])) return { ok: true, detail: `wrote ${oneLine((r.text.match(/<do\b[^>]*>/) || [''])[0], 120)}` };
+      if (tags[0] && tags[0].action === 'open_app' && isBrowserApp(tags[0].name)) return { ok: true, warn: true, detail: `wrote open_app ${tags[0].name}: Aeva's browser opens instead, on its start page, not YouTube` };
+      const a = tags.length ? null : await missedAction('Open YouTube.', r.text);
+      if (site(a)) return { ok: true, warn: true, detail: `wrote no tag ("${oneLine(r.text, 60)}"); the app's fallback got ${a.url}, so it still opens` };
+      return { ok: false, detail: `expected an open_url tag for YouTube, got: ${oneLine(r.text)}` };
     }) },
     { id: 'tag-timer', group: 'Commands', name: 'Writes a timer', run: needModel(async () => {
       const r = await modelSays('Set a timer for 10 minutes called Tea.', { act: true });

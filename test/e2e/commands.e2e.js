@@ -1,8 +1,8 @@
 'use strict';
 // End-to-end test of commands in the real app (not part of `npm test`). Run like
 // test/e2e/browser.e2e.js. Checks: a spoken question sends the speech-to-text words, not the
-// recording; "start a new chat" (with the tag, or said without it) starts a new chat; "Opening
-// Safari." with no tag still offers Open Safari for Confirm.
+// recording; "start a new chat" starts a new chat; commands said without a tag still happen;
+// "the browser" and named sites open in Aeva's browser, and Safari only when the user names it.
 const { _electron } = require('playwright');
 const assert = require('assert');
 const fs = require('fs');
@@ -147,14 +147,14 @@ async function ask(win, text) {
   ok('"new chat please" answered without the tag: the app still started a new chat');
 
   // "Opening Safari. Here it is to confirm." with no tag: Open Safari waits for Confirm.
-  const r2 = await ask(win, 'please open Safari');
+  const r2 = await ask(win, 'please open Calculator');
   assert.strictEqual(r2.actions.length, 1, JSON.stringify(r2.actions));
   assert.strictEqual(r2.actions[0].action, 'open_app');
   assert.ok(r2.actions[0].pending, 'waits for Confirm');
-  assert.match(r2.actions[0].confirmText, /Safari/);
-  ok('"Opening Safari." with no tag: Open Safari is offered for Confirm');
+  assert.match(r2.actions[0].confirmText, /Calculator/);
+  ok('"Opening Calculator." with no tag: Open Calculator is offered for Confirm');
 
-  // Voice: "please open Safari" said out loud, then "yes": the card is answered, nothing sent.
+  // Voice: "please open Calculator" said out loud, then "yes": the card is answered, nothing sent.
   const say = (words) => app.evaluate(({ ipcMain }, w) => {
     ipcMain.removeHandler('stt:transcribe');
     ipcMain.handle('stt:transcribe', () => ({ text: w }));
@@ -164,7 +164,7 @@ async function ask(win, text) {
   await win.evaluate(() => document.getElementById('btn-new').click());
   await win.waitForTimeout(300);
   await win.evaluate(() => { app.stt = { ...app.stt, available: true, kind: 'accurate' }; });
-  await say('please open Safari');
+  await say('please open Calculator');
   await speak();
   for (let i = 0; i < 40 && (await win.evaluate(() => history.length)) < 2; i++) await win.waitForTimeout(250);
   await waitIdle();
@@ -179,8 +179,8 @@ async function ask(win, text) {
   assert.strictEqual(after.n, 2, '"yes" was not sent as a question');
   assert.doesNotMatch(after.card, /Confirm|Cancel/, `the card was answered: ${after.card}`);
   console.log(`   card after "yes": ${after.card}`);
-  ok('a spoken "yes" answered the Confirm card (Open Safari) and was not sent as a question');
-  await say('please open Safari');
+  ok('a spoken "yes" answered the Confirm card (Open Calculator) and was not sent as a question');
+  await say('please open Calculator');
   await speak();
   for (let i = 0; i < 40 && (await win.evaluate(() => history.length)) < 4; i++) await win.waitForTimeout(250);
   await waitIdle();
@@ -190,6 +190,36 @@ async function ask(win, text) {
   assert.match(await win.evaluate(() => document.querySelector('.msg:last-child .confirm-card').textContent), /Cancelled/);
   assert.strictEqual(await win.evaluate(() => history.length), 4);
   ok('a spoken "no" cancelled it');
+
+  // "Open the browser" answered with open_app Safari: Aeva's own browser pane opens, no Confirm.
+  const paneOpen = () => win.evaluate(() => Boolean(pai.browserState && app && document.body)).then(() => win.evaluate(() => pai.browserState())).then((st) => Boolean(st && st.open));
+  assert.strictEqual(await paneOpen(), false);
+  const b1 = await ask(win, 'open the browser');
+  assert.deepStrictEqual(b1.actions.map((x) => [x.action, x.ok, Boolean(x.pending)]), [['open_app', true, false]], JSON.stringify(b1.actions));
+  assert.strictEqual(await paneOpen(), true, 'the browser pane is open');
+  ok('"open the browser" answered with open_app Safari: Aeva\'s browser opened instead, without asking');
+  await win.evaluate(() => pai.browserToggle && pai.browserToggle(false));
+  await win.waitForTimeout(800);
+  // Said without the tag ("Opening Safari for you."): the same.
+  const b2 = await ask(win, 'show me the browser');
+  assert.deepStrictEqual(b2.actions.map((x) => [x.action, x.ok]), [['open_app', true]], JSON.stringify(b2.actions));
+  ok('"Opening Safari for you." with no tag: Aeva\'s browser opened');
+  // "Please open YouTube" answered "Opening youtube." with no tag: YouTube in the pane, at once
+  // (the user named it, and a bare front page carries nothing).
+  const b3 = await ask(win, 'please open youtube');
+  assert.deepStrictEqual(b3.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_url', false]], JSON.stringify(b3.actions));
+  for (let i = 0; i < 20 && !/youtube/.test((await win.evaluate(() => pai.browserState())).url || ''); i++) await win.waitForTimeout(250);
+  assert.match((await win.evaluate(() => pai.browserState())).url || '', /youtube\.com/);
+  ok('"open youtube" with no tag: www.youtube.com opened in Aeva\'s browser, without asking');
+
+  // Named by the user: Safari it is (after Confirm), not Aeva's browser.
+  const b4 = await ask(win, 'please open Safari');
+  assert.deepStrictEqual(b4.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_app', true]], JSON.stringify(b4.actions));
+  assert.match(b4.actions[0].confirmText, /Open the app “Safari”/);
+  const b5 = await ask(win, 'open youtube in safari');
+  assert.deepStrictEqual(b5.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_url', true]], JSON.stringify(b5.actions));
+  assert.match(b5.actions[0].confirmText, /youtube\.com\/? in Safari/);
+  ok('"open Safari" and "open youtube in safari": Safari itself, after Confirm');
 
   // A question that isn't a command gets no action.
   const r3 = await ask(win, 'what does inflation mean');

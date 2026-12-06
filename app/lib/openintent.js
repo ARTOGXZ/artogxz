@@ -53,12 +53,12 @@ function pickLink(question, texts) {
 }
 
 // A command asked for in so many words ("open Safari", "set a timer", "new chat")...
-const ASKS = /\b(open|launch|start|run|play|pause|resume|skip|next song|previous song|set|turn|switch|mute|unmute|lock|remind|cancel|volume|louder|quieter|dark mode|light mode|wi-?fi|new chat|clear the chat|start over|take a note|note down)\b/i;
+const ASKS = /\b(open|launch|start|run|show me|bring up|pull up|go to|play|pause|resume|skip|next song|previous song|set|turn|switch|mute|unmute|lock|remind|cancel|volume|louder|quieter|dark mode|light mode|wi-?fi|new chat|clear the chat|start over|take a note|note down)\b/i;
 function asksAction(question) {
   return ASKS.test(String(question || ''));
 }
 // ...and an answer that says it is being done ("Opening Safari. Here it is to confirm").
-const CLAIMS = /\b(?:opening|launching|starting|playing|pausing|resuming|skipping|setting|turning|switching|muting|unmuting|locking|cancell?ing|here it is to confirm|timer (?:is )?set|reminder (?:is )?set|i(?:'ve| have) (?:opened|set|started|turned|switched|locked|muted|paused))\b|\bgo ahead\.?\s*$/im;
+const CLAIMS = /\b(?:opening|launching|starting|playing|pausing|resuming|skipping|setting|turning|switching|muting|unmuting|locking|cancell?ing|here it is to confirm|timer (?:is )?set|reminder (?:is )?set|i(?:'ve| have) (?:opened|set|started|turned|switched|locked|muted|paused)|(?:i'll|i will|let me) (?:open|launch|start|set|play|turn|pull up|bring up))\b|\bgo ahead\.?\s*$/im;
 function claimsAction(answer) {
   return CLAIMS.test(String(answer || ''));
 }
@@ -67,4 +67,34 @@ function claimsAction(answer) {
 // only takes addresses already in the conversation).
 const RESTATABLE = ['open_app', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device'];
 
-module.exports = { wantsToOpen, linksIn, pickLink, asksAction, claimsAction, RESTATABLE };
+// Web browser apps: with "Open links in Aeva's browser" on, asking for one opens Aeva's own
+// browser pane instead (main.js), and "the browser" means that pane.
+const BROWSER_APP = /^(safari|google chrome|chrome|chromium|firefox|mozilla firefox|microsoft edge|edge|brave|brave browser|arc|opera|vivaldi|(?:the |a |my |web |internet )?browser|web browser|internet)$/i;
+function isBrowserApp(name) {
+  return BROWSER_APP.test(String(name || '').trim());
+}
+// The browser app the user named ("open it in Safari", "launch Chrome"), or ''. Only then is a
+// browser app used; otherwise pages open in Aeva's own browser.
+// Words that are also ordinary words (edge, opera, arc, brave) count only with "browser" after them.
+const NAMED_BROWSER = /\b(safari|google chrome|chrome|chromium|firefox|microsoft edge|edge browser|brave browser|arc browser|opera browser|vivaldi)\b/i;
+const BROWSER_NAMES = { safari: 'Safari', 'google chrome': 'Google Chrome', chrome: 'Google Chrome', chromium: 'Chromium', firefox: 'Firefox', 'microsoft edge': 'Microsoft Edge',
+  'edge browser': 'Microsoft Edge', 'brave browser': 'Brave Browser', 'arc browser': 'Arc', 'opera browser': 'Opera', vivaldi: 'Vivaldi' };
+function namedBrowser(question) {
+  const m = String(question || '').match(NAMED_BROWSER);
+  return m ? BROWSER_NAMES[m[1].toLowerCase()] : '';
+}
+// A web address the model restated from "open youtube": only when the site's name is a word
+// the user said (so it can't make up an address the user didn't ask for).
+function siteNamedIn(url, question) {
+  let host = '';
+  try { host = new URL(/^https?:/i.test(url) ? url : `https://${url}`).hostname.replace(/^www\./, '').toLowerCase(); } catch { return false; }
+  // The site's own name: "youtube" in www.youtube.com, "google" in mail.google.com, "bbc" in
+  // www.bbc.co.uk. Not a subdomain ("news" in news.example.org is not that site's name).
+  const parts = host.split('.');
+  const second = parts.length >= 3 && parts[parts.length - 1].length === 2 && /^(co|com|org|net|gov|ac|edu)$/.test(parts[parts.length - 2]);
+  const name = parts[parts.length - (second ? 3 : 2)] || '';
+  const q = String(question || '').toLowerCase().replace(/[^a-z0-9.\s-]/g, ' ');
+  return name.length >= 3 && new RegExp(`\\b${name.replace(/[-]/g, '[- ]?')}\\b`).test(q);
+}
+
+module.exports = { wantsToOpen, linksIn, pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser };

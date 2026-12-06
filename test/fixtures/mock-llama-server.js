@@ -184,6 +184,10 @@ http.createServer((req, res) => {
         if (/did not write the command/.test(r.messages[0].content)) {
           const app = said.match(/The user asked: (?:please )?open (\w+)/i);
           text = app ? JSON.stringify({ action: 'open_app', name: app[1] }) : /new chat/i.test(said) ? '{"action":"new_chat"}' : '{"action":"none"}';
+          // A website the user named: its address (as Gemma restates "open youtube").
+          if (app && /^(youtube|gmail)$/i.test(app[1])) text = JSON.stringify({ action: 'open_url', url: `https://www.${app[1].toLowerCase()}.com` });
+          // "Opening Safari." for "show me the browser".
+          if (/The user asked: show me the browser/i.test(said)) text = JSON.stringify({ action: 'open_app', name: 'Safari' });
         }
       }
       // Morning summary (lib/brief.js): JSON in the shape the schema asks for.
@@ -217,6 +221,11 @@ http.createServer((req, res) => {
         const said2 = asked.replace(/^\[Spoken question:[^\]]*\]\s*/, '').match(/^please open (\w+)/i);
         if (said2) text = `Opening ${said2[1]}. Here it is to confirm.`;
         if (/^start a new chat/i.test(asked)) text = 'Starting a new chat. <do action="new_chat"/>';
+        // Like Gemma: Safari for "the browser", with the tag, or only said.
+        if (/^open the browser/i.test(asked)) text = 'Opening Safari. <do action="open_app" name="Safari"/>';
+        if (/^show me the browser/i.test(asked)) text = 'Opening Safari for you.';
+        // The user names Safari: the app is Safari (real Safari, after Confirm).
+        if (/^open youtube in safari/i.test(asked)) text = 'Opening YouTube in Safari. <do action="open_url" url="https://www.youtube.com"/>';
         if (/^new chat please/i.test(asked)) text = 'Starting a new chat.';
         const broken = asked.match(/^open broken (\w+)/i);
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;

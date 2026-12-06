@@ -64,9 +64,11 @@ function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false
   ].filter(Boolean);
   return [
     `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries out each one as soon as you write it, stops your answer there and tells you the result; then you continue. For a task with several steps, write one tag, wait for its result, then write the next (at most 6 per answer; the same command is never done twice). Only these exist:`,
-    '<do action="open_app" name="Safari"/>  open an app by its name, or switch to it if it is already open',
     linksInAeva
-      ? '<do action="open_url" url="https://example.com"/>  open a web page in your browser pane next to the chat (use it when the user asks to open a link or a site, including one you gave earlier: write the tag, don\'t only say you are opening it)'
+      ? '<do action="open_app" name="Spotify"/>  open an app by its name, or switch to it if it is already open (a web browser only when the user names it: see open_url)'
+      : '<do action="open_app" name="Safari"/>  open an app by its name, or switch to it if it is already open',
+    linksInAeva
+      ? '<do action="open_url" url="https://example.com"/>  open a web page in your own browser, the pane next to the chat (use it when the user asks to open a link, a site such as YouTube or Gmail, a search, or "the browser": then use https://duckduckgo.com). Don\'t open Safari, Chrome or another browser app unless the user names that app; when they do ("open YouTube in Safari", "open Safari"), the app opens it there. Write the tag; don\'t only say you are opening it.'
       : '<do action="open_url" url="https://example.com"/>  open a web page in the browser',
     '<do action="find_file" query="budget"/>  find files whose name contains the words; write it and nothing after it: the app gives you the list, then continue',
     '<do action="open_file" path="/full/path/from/the/list"/>  open a file or folder from the file list',

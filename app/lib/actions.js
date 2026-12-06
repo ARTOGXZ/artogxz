@@ -205,7 +205,7 @@ class Actions extends EventEmitter {
         const u = this.webUrl(a.url);
         if (typeof u === 'string') return no(u);
         // The whole address, so anything carried in it is visible before it is sent.
-        return { ok: true, text: `Open ${u.toString().slice(0, 500)} in your web browser` };
+        return { ok: true, text: `Open ${u.toString().slice(0, 500)} in ${a.app ? String(a.app).slice(0, 40) : 'your web browser'}` };
       }
       if (a.action === 'open_file') {
         const f = this.checkFile(a.path);
@@ -229,7 +229,7 @@ class Actions extends EventEmitter {
     try {
       switch (a.action) {
         case 'open_app': return done(...await this.openApp(a.name));
-        case 'open_url': return done(...await this.openUrl(a.url));
+        case 'open_url': return done(...await this.openUrl(a.url, a.app));
         case 'open_file': return done(...await this.openFile(a.path));
         case 'timer': return done(...this.addTimer(a));
         case 'remind': return done(...this.addReminder(a));
@@ -308,9 +308,15 @@ class Actions extends EventEmitter {
     return u;
   }
 
-  async openUrl(url) {
+  // app: a browser the user named ("in Safari"); on a Mac it opens there, elsewhere in the
+  // default browser.
+  async openUrl(url, app = '') {
     const u = this.webUrl(url);
     if (typeof u === 'string') return [false, u];
+    if (app && this.platform === 'darwin' && APP_NAME.test(app)) {
+      const r = await this.run('open', ['-a', app, u.toString()], { timeout: 15000 });
+      return r.code === 0 ? [true, `opened ${u.host} in ${app}`] : [false, `couldn't open it in ${app}`];
+    }
     await this.openExternal(u.toString());
     return [true, `opened ${u.host}`];
   }
@@ -611,7 +617,7 @@ function missedPrompt(question, answer) {
       role: 'system',
       content: 'You restate one computer action as JSON. Actions: open_app (name), open_file (path), timer (hours, minutes, seconds, label), '
         + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute), '
-        + 'shortcut (name), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat, device (device, command, value). '
+        + 'shortcut (name), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat, device (device, command, value), open_url (url: a website the user named, such as https://www.youtube.com). '
         + 'The assistant said it would do something but did not write the command. Give the action the user asked for and the assistant said it was doing. '
         + 'If it is not clearly one of these actions, use {"action": "none"}.',
     },

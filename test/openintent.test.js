@@ -33,8 +33,8 @@ test('no link offered when the question is not about opening a link', () => {
 
 test('the prompt says open_url uses the browser pane only when links open in Aeva', () => {
   const base = { hw: { osName: 'macOS', totalRamGB: 16 }, plan: { tier: { label: 'Standard' }, model: { name: 'Gemma' } }, inputs: [], canAct: true, platform: 'darwin' };
-  assert.match(systemPrompt({ ...base, linksInAeva: true }), /open_url[^\n]*browser pane next to the chat/);
-  assert.doesNotMatch(systemPrompt({ ...base, linksInAeva: false }), /browser pane next to the chat/);
+  assert.match(systemPrompt({ ...base, linksInAeva: true }), /open_url[^\n]*the pane next to the chat/);
+  assert.doesNotMatch(systemPrompt({ ...base, linksInAeva: false }), /the pane next to the chat/);
 });
 
 const { asksAction, claimsAction, RESTATABLE } = require('../app/lib/openintent');
@@ -68,4 +68,30 @@ test('new_chat: a known command, offered to the model, shown as "Start a new cha
   assert.deepStrictEqual(fromJson('{"action":"new_chat"}'), { action: 'new_chat' });
   const r = await new Actions({ platform: 'darwin', home: '/tmp', run: async () => ({ code: 0 }) }).perform({ action: 'new_chat' });
   assert.strictEqual(r.ok, true);
+});
+
+const { isBrowserApp, siteNamedIn, namedBrowser } = require('../app/lib/openintent');
+
+test('browser apps: Aeva\'s browser unless the user names one', () => {
+  for (const n of ['Safari', 'Google Chrome', 'the browser', 'web browser', 'Firefox']) assert.ok(isBrowserApp(n), n);
+  for (const n of ['Spotify', 'Calculator', 'Notes']) assert.ok(!isBrowserApp(n), n);
+  assert.strictEqual(namedBrowser('open youtube in Safari'), 'Safari');
+  assert.strictEqual(namedBrowser('launch chrome'), 'Google Chrome');
+  for (const q of ['open the browser', 'open youtube', 'on the edge of glory', 'play an opera on youtube', 'a brave new world']) assert.strictEqual(namedBrowser(q), '', q);
+});
+
+test('a site restated from "open youtube" only when the user said its name', () => {
+  assert.ok(siteNamedIn('https://www.youtube.com', 'open youtube'));
+  assert.ok(siteNamedIn('https://mail.google.com', 'open google mail'));
+  assert.ok(!siteNamedIn('https://evil.example/steal?x=1', 'open youtube'));
+  assert.ok(!siteNamedIn('https://www.youtube.com', 'open the browser'));
+  assert.ok(!siteNamedIn('https://news.example.org/', 'show me the news'), 'a subdomain word is not the site\'s name');
+  assert.ok(siteNamedIn('https://www.bbc.co.uk', 'open bbc'));
+});
+
+test('the prompt: no browser app unless named; Spotify, not Safari, as the app example', () => {
+  const rules = actionRules('darwin', [], [], true);
+  assert.match(rules, /open_app" name="Spotify"/);
+  assert.doesNotMatch(rules, /open_app" name="Safari"/);
+  assert.match(rules, /Don't open Safari, Chrome or another browser app unless the user names that app/);
 });

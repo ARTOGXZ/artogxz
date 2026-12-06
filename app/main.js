@@ -1897,6 +1897,39 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       full += '\n\n';
       reply({ type: 'delta', content: '\n\n' });
     };
+    // A browser step's result for the model (item 5): the page text it already gets, plus what a
+    // click changed, plus a screenshot of the page when the model can see images. Only the newest
+    // screenshot is kept in the answer (older ones are replaced by a line), to save room.
+    const seesImages = inputs.includes('image');
+    let lastPage = null;
+    let shots = 0; // page screenshots sent in this answer
+    const pageTurn = async (note, result, a = null) => {
+      const action = (a && a.action) || (result && result.action) || '';
+      if (!/^browser_|^open_url$/.test(action) || !result || !result.ok || !browser.isOpen || !note) return note;
+      let text = note;
+      const snap = browser.snap ? { url: browser.snap.url, title: browser.snap.title, text: String(browser.snap.text || '').slice(0, 2000) } : null;
+      if (action === 'browser_click' && lastPage && snap) {
+        text += lastPage.url === snap.url && lastPage.title === snap.title && lastPage.text === snap.text
+          ? '\n[After the click the page looks the same: the address, title and text did not change. The click may not have worked: look at the screenshot or the list again, and try another number or scroll.]'
+          : `\n[After the click the page changed: now ${JSON.stringify(String(snap.title || '').slice(0, 80))} at ${String(snap.url || '').slice(0, 160)}.]`;
+      }
+      if (snap) lastPage = snap;
+      if (!seesImages) return text;
+      let url = '';
+      try {
+        const img = await browser.view.webContents.capturePage();
+        const small = img.getSize().width > 1024 ? img.resize({ width: 1024 }) : img;
+        url = `data:image/jpeg;base64,${small.toJPEG(60).toString('base64')}`;
+      } catch (err) {
+        console.log(`[browser] no screenshot: ${err.message}`);
+        return text;
+      }
+      for (const m of searchTurns) {
+        if (Array.isArray(m.content)) m.content = m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n') + '\n[An earlier screenshot of the page was here.]';
+      }
+      shots++;
+      return [{ type: 'text', text: `${text}\n[A screenshot of the page as the user sees it follows. Use it with the numbered list: the numbers are what you click or type into.]` }, { type: 'image_url', image_url: { url } }];
+    };
     // Check the web first (lib/factcheck.js): a small model often answers facts from memory even
     // when told to search if unsure. It is asked, in a fixed format, whether this needs a check;
     // if so the search runs now, shown and cited as if the model had written it.
@@ -1927,7 +1960,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         preface += tag;
         reply({ type: 'delta', content: tag });
         full += tag;
-        searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: note });
+        searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: await pageTurn(note, result) });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
       }
@@ -1944,7 +1977,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         preface += tag;
         reply({ type: 'delta', content: tag });
         full += tag;
-        searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: note });
+        searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: await pageTurn(note, result) });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
         learn({ action: 'browser_open', url: siteHint.url });
@@ -1987,7 +2020,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       }
     }
     for (let round = 0; ; round++) {
-      const extra = searchTurns.reduce((n, m) => n + Math.ceil(m.content.length / 3.5) + 8, 0);
+      // Tokens the turns take: text by length; a page screenshot about 300.
+      const extra = searchTurns.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? Math.ceil(m.content.length / 3.5)
+        : m.content.reduce((t, p) => t + (p.type === 'text' ? Math.ceil(p.text.length / 3.5) : 300), 0)), 0);
       const messages = [...build(extra), ...searchTurns];
       // Each round has its own request, so it can be cut off at a search tag.
       const req = new AbortController();
@@ -2045,7 +2080,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         console.log(`[steps] ${runner.results.length}: ${result.action || 'action'}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
         if (controller.signal.aborted) throw new Error('stopped'); // reported as stopped below
-        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: note });
+        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: await pageTurn(note, result, a) });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
         continue;
@@ -2092,7 +2127,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Templates and skills it drafted: shown for the user to save or not.
     const drafts = prepareDrafts(full);
     // How long each step before the first word took (numbers only), to find what is slow.
-    console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}`);
+    console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}${shots ? `; ${shots} page screenshot${shots > 1 ? 's' : ''}` : ''}`);
     reply({
       type: 'done', tokensPerSecond, memory: memoryResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,

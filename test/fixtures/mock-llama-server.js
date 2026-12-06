@@ -292,9 +292,18 @@ http.createServer((req, res) => {
         const cq = current.trim().split(/\n\n|\]\s+/).pop(); // the question: the app's notes come before it
         if (/^play (.+) on youtube/i.test(cq)) {
           const first = page && page[2].match(/\[(\d+)\] link "[^"]*Video[^"]*"/);
-          if (page && step && /Playing/.test(page[1])) text = `Now playing: ${page[1]}.`;
+          // What the model was given with the page: a screenshot, and what the click changed.
+          const shot = r.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url' && /^data:image\/jpeg;base64,/.test(p.image_url.url)));
+          const changed = (said.match(/\[After the click the page (changed|looks the same)/) || [])[1] || 'n/a';
+          if (page && step && /Playing/.test(page[1])) text = `Now playing: ${page[1]}. (screenshot: ${shot ? 'yes' : 'no'}; after the click: ${changed})`;
           else if (first) text = `Playing it. <do action="browser_click" n="${first[1]}"/>`;
           else text = `No page to play from (step: ${step ? step[1] : 'none'}).`;
+        }
+        if (/^click the do-nothing button/i.test(cq)) {
+          const btn = page && page[2].match(/\[(\d+)\] button "Nothing"/);
+          const changed = (said.match(/\[After the click the page (changed|looks the same)/) || [])[1] || 'n/a';
+          text = step && /click/i.test(said.slice(0, 200)) && !/^\[Step 1 result[^\]]*browser_read/.test(said) && /After the click/.test(said) ? `Clicked (after the click: ${changed}).`
+            : btn ? `Clicking. <do action="browser_click" n="${btn[1]}"/>` : 'No button.';
         }
         if (/^what site am i on/i.test(cq)) {
           const shown = all.match(/\[Browser: the pane next to the chat shows "([^"]*)"/);

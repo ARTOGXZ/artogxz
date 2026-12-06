@@ -22,7 +22,7 @@ const dataDir = path.join(root, 'Aeva System', 'data');
 
 const page = fs.readFileSync(path.join(REPO, 'test/fixtures/browser-form.html'));
 const downloads = path.join(root, 'Downloads');
-const site = (title, links = []) => `<!doctype html><title>${title}</title><h1>${title}</h1>${links.map(([t, h]) => `<p><a href="${h}">${t}</a></p>`).join('')}<p>Some text about ${title}.</p>`;
+const site = (title, links = []) => `<!doctype html><title>${title}</title><h1>${title}</h1>${links.map(([t, h]) => `<p><a href="${h}">${t}</a></p>`).join('')}<p>Some text about ${title}.</p><button>Nothing</button>`;
 const server = http.createServer((req, res) => {
   if (req.url.startsWith('/results')) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(site('Results for lofi beats', [['Lofi Video 1', '/watch?v=1'], ['Lofi Video 2', '/watch?v=2']])); return; }
   if (req.url.startsWith('/watch')) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(site(`Playing Lofi Video ${req.url.slice(-1)}`)); return; }
@@ -91,8 +91,9 @@ async function ask(win, text) {
   const p = await ask(win, 'play lofi beats on youtube');
   assert.deepStrictEqual(p.actions.map((x) => [x.action, x.ok, Boolean(x.pending)]), [['browser_open', true, false], ['browser_click', true, false]], JSON.stringify(p.actions));
   assert.match(await paneUrl(), /\/watch\?v=1$/);
-  assert.match(p.text, /Now playing: Playing Lofi Video 1\./);
+  assert.match(p.text, /Now playing: Playing Lofi Video 1\. \(screenshot: yes; after the click: changed\)/);
   ok('"play lofi beats on youtube": the search opened, the first video was clicked, no Confirm');
+  ok('the model got a screenshot of the page with the step, and was told the click changed the page');
 
   // The next question knows what is on screen, without being told.
   const c1 = await ask(win, 'what site am I on?');
@@ -110,6 +111,13 @@ async function ask(win, text) {
   const c2 = await ask(win, 'what site am I on?');
   assert.match(c2.text, /You are on: Moon landing, 1969\./);
   ok('and the following answer knows the new page');
+  // A click that changes nothing is reported as such (item 5: check each click).
+  const n = await ask(win, 'click the do-nothing button');
+  assert.deepStrictEqual(n.actions.map((x) => x.action), ['browser_read', 'browser_click'], JSON.stringify(n.actions));
+  assert.match(n.text, /Clicked \(after the click: looks the same\)/);
+  ok('a click that changed nothing was reported to the model as "the page looks the same"');
+  const log = fs.readFileSync(path.join(root, 'Aeva System', 'data', 'logs', 'aeva.log'), 'utf8');
+  assert.match(log, /\[timing\][^\n]*page screenshot/);
   fs.writeFileSync(path.join(root, 'context.png'), await win.screenshot());
   await app.close();
   server.close();

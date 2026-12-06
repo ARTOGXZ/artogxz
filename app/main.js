@@ -166,6 +166,41 @@ let incognito = false;
 const { Habits } = require('./lib/habits');
 const habits = new Habits({ vault, enabled: () => settings.get().learnHabits !== false && !incognito });
 const learn = (a) => habits.record(a).catch((err) => console.log(`[habits] not kept: ${err.message}`));
+// Everything Aeva did, with Undo where it's clear (lib/activity.js). Encrypted; not in Incognito.
+const Activity = require('./lib/activity');
+const activity = new Activity.Activity({
+  store: (() => {
+    let mem = null;
+    let file = null;
+    const f = () => file || (file = new SecretFile({ dir: paths.data, name: 'activity', cipher: keystore }));
+    return { read: () => mem || f().get('list') || [], write: (l) => { try { f().set('list', l); mem = null; } catch { mem = l; } } };
+  })(),
+  enabled: () => !incognito,
+});
+const QUIET = ['browser_read', 'browser_scroll', 'find_file', 'calendar_list'];
+// An action finished: learn the habit (if it worked) and add it to the activity list.
+function did(a, result, source, extra = {}) {
+  if (!a || !result || QUIET.includes(a.action)) return;
+  if (result.ok) learn(a);
+  const more = { ...extra };
+  if (result.ok && (a.action === 'timer' || a.action === 'remind')) more.timerId = actions.nextId - 1;
+  if (a.action === 'open_url' || a.action === 'browser_open') more.inPane = settings.get().linksInAeva !== false;
+  try { activity.record(a, { ...result, label: result.label || DoTags.describe(a) }, source, more); } catch (err) { console.log(`[activity] not kept: ${err.message}`); }
+}
+async function runUndo(u) {
+  if (u.kind === 'cancel-timer') return actions.cancelId(u.id) ? { ok: true } : { ok: false, message: 'it already went off or was cancelled' };
+  if (u.kind === 'browser-back') {
+    if (!browser.isOpen) return { ok: false, message: 'the browser is closed' };
+    browser.nav('back');
+    return { ok: true };
+  }
+  if (u.kind === 'automation-remove') { automations.remove(u.id); return { ok: true }; }
+  if (u.kind === 'action') return routineStepInner(u.action);
+  return { ok: false, message: 'unknown' };
+}
+ipcMain.handle('activity:list', () => activity.list().slice().reverse());
+ipcMain.handle('activity:undo', (_e, id) => activity.undo(String(id), runUndo));
+ipcMain.handle('activity:clear', () => { activity.clear(); return true; });
 const CURRENT_CHAT = '.app/current-chat.json';
 let lastActivity = Date.now();
 const engine = new Engine(paths.logs);
@@ -475,6 +510,11 @@ async function modelText(messages, maxTokens) {
 }
 // One step of a routine, carried out without asking: the user set the routine up themselves.
 async function runRoutineStep(a) {
+  const r = await routineStepInner(a);
+  did(a, r, 'routine');
+  return r;
+}
+async function routineStepInner(a) {
   const label = DoTags.describe(a);
   const inAeva = settings.get().linksInAeva !== false;
   if (a.action === 'open_url' && inAeva) {
@@ -485,9 +525,7 @@ async function runRoutineStep(a) {
   if (a.action === 'open_app' && inAeva && isBrowserApp(a.name)) return { ok: Boolean(await setBrowserPane(true)), label, message: '' };
   if (a.action === 'device') return runDevice(a);
   if (a.action === 'new_chat' || a.action === 'dictate') return { ok: false, label, message: 'not possible in a routine' };
-  const r = await actions.perform(a);
-  if (r.ok) learn(a);
-  return r;
+  return actions.perform(a);
 }
 function autoNotify(title, body, open) {
   notify(`${title}. ${body}`, 'info');
@@ -836,7 +874,7 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
     if (!yes) return { ok: false, cancelled: true, message: 'Cancelled' };
     let r;
     if (p.a.action === 'automation') {
-      try { const x = automations.save(automationFromTag(p.a)); r = { ok: true, message: `set up (${AutoLib.schedule(x)})` }; } catch (err) { r = { ok: false, message: err.message }; }
+      try { const x = automations.save(automationFromTag(p.a)); r = { ok: true, message: `set up (${AutoLib.schedule(x)})`, automationId: x.id, label: DoTags.describe(p.a) }; } catch (err) { r = { ok: false, message: err.message }; }
     } else {
       r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a))
         : p.a.action === 'device' ? await runDevice(p.a) : await actions.perform(p.a);
@@ -844,7 +882,7 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
     // The answer has ended, so nothing else will clear "Aeva is working on this page".
     if (p.a.action.startsWith('browser_') && !active.size) browser.setWorking(false);
     console.log(`[actions] confirmed ${p.a.action}: ${r.ok ? 'done' : 'failed'}`);
-    if (r.ok) learn(p.a);
+    did(p.a, r, 'confirm', p.a.action === 'automation' && r.ok ? { automationId: r.automationId } : {});
     return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.message}` : `Didn't work: ${r.message}` };
   }
   const p = pendingCalendar.get(String(confirmId));
@@ -1406,7 +1444,7 @@ async function setBrowserPane(open) {
 async function openLinkClicked(url) {
   if (settings.get().linksInAeva !== false) {
     try {
-      if (await setBrowserPane(true) && browser.isOpen) { browser.nav('go', url); learn({ action: 'browser_open', url }); return; }
+      if (await setBrowserPane(true) && browser.isOpen) { browser.nav('go', url); did({ action: 'browser_open', url }, { ok: true, label: `Open ${(() => { try { return new URL(url).hostname; } catch { return 'a link'; } })()} in the browser` }, 'link'); return; }
     } catch (err) {
       console.error(`[browser] link: ${err.message}`);
     }
@@ -2086,6 +2124,14 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     // A routine's phrase ("good morning"), said or typed: its steps run, and the answer says how
     // each went. No model needed.
+    // "Undo that": the newest thing that can be undone, undone (lib/activity.js). No model needed.
+    if (local && !template && Activity.isUndoPhrase(questionText)) {
+      const e = activity.lastUndoable();
+      const r = e ? await activity.undo(e.id, runUndo) : { ok: false, message: 'There is nothing I can undo. Settings → Activity shows what I did.' };
+      reply({ type: 'delta', content: e ? `${r.message} (it was: ${e.label}).` : r.message });
+      reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
+    }
     const routine = local && !template ? automations.byPhrase(questionText) : null;
     if (routine) {
       reply({ type: 'delta', content: `Running “${routine.name}”…\n\n` });
@@ -2128,7 +2174,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: await pageTurn(note, result) });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
-        learn({ action: 'browser_open', url: siteHint.url });
+        did({ action: 'browser_open', url: siteHint.url }, result, 'chat');
       }
       console.log(`[browser] opened the ${siteHint.site} search first (${result.ok ? 'ok' : result.pending ? 'waiting for Confirm' : 'failed'})`);
     }
@@ -2148,7 +2194,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         const { result, note } = await runner.step(d.action, { signal: controller.signal });
         prefaceSteps++;
         reply({ type: 'step', index: runner.results.length - 1, result });
-        if (local && result.ok && !result.pending) learn(d.action);
+        if (local && !result.pending) did(d.action, result, 'chat');
         preface += tag;
         reply({ type: 'delta', content: tag });
         full += tag;
@@ -2223,7 +2269,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           console.log(`[actions] repaired a broken tag -> ${a ? a.action : 'nothing usable'}`);
         }
         const { result, note } = await runner.step(a, { signal: controller.signal });
-        if (local && a && result.ok && !result.pending) learn(a);
+        if (local && a && !result.pending) did(a, result, 'chat');
         // The action's name, not its label: labels carry what was typed, titles, addresses.
         console.log(`[steps] ${runner.results.length}: ${result.action || 'action'}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
@@ -2259,7 +2305,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const a = url ? { action: 'open_url', url } : missed;
       if (a) {
         const { result } = await runner.step(a, { signal: controller.signal });
-        if (local && result.ok && !result.pending) learn(a);
+        if (local && !result.pending) did(a, result, 'chat');
         console.log(`[actions] the answer wrote no command; the app did it from ${url ? 'the link' : 'the answer'}: ${a.action}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
         reply({ type: 'step', index: runner.results.length - 1, result });
       }

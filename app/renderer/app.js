@@ -1,5 +1,5 @@
 'use strict';
-/* global renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -1793,6 +1793,7 @@ function renderPage(name) {
   if (name === 'templates') renderTemplatesPage();
   if (name === 'skills' && typeof renderSkillsPage === 'function') renderSkillsPage();
   if (name === 'automations' && typeof renderAutomationsPage === 'function') renderAutomationsPage();
+  if (name === 'activity' && typeof renderActivityPage === 'function') renderActivityPage();
   if (name === 'selftest' && typeof renderSelfTestPage === 'function') renderSelfTestPage();
   if (name === 'backup' && typeof renderBackupPage === 'function') renderBackupPage();
   if (name === 'devices' && typeof renderDevicesPage === 'function') renderDevicesPage();

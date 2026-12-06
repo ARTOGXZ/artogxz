@@ -925,3 +925,4 @@ html.swapping *, html.swapping *::before, html.swapping *::after { transition: n
 .auto-add { margin: 8px 0 4px; flex-wrap: wrap; }
 .digest-body h2 { font-size: 14px; margin: 10px 0 4px; }
 .digest-body ul { margin: 0 0 6px; padding-left: 18px; }
+.activity-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

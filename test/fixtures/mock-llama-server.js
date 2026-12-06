@@ -279,6 +279,19 @@ http.createServer((req, res) => {
           const shown = all.match(/\[Browser: the pane next to the chat shows "([^"]*)"/);
           text = shown ? `You are on: ${shown[1]}.` : 'The browser is closed.'; // no [Browser] note: closed
         }
+        // Screenshot 2: "open the web browser" -> DuckDuckGo (a well-known site: no Confirm).
+        if (/^open the web browser/i.test(cq)) text = step ? 'The browser is open.' : 'Opening the browser. <do action="open_url" url="https://duckduckgo.com/"/>';
+        // A page that waits for Confirm, then (wrongly) typing into it straight away.
+        if (/^open the shop and search/i.test(cq)) {
+          text = step ? 'Typing. <do action="browser_type" n="1" text="Google Maps"/>' : 'Opening it. <do action="open_url" url="https://shop.example.org/"/>';
+          if (step && /Step 2 result/.test(said)) text = `Stopped (step 2: ${/press(es)? Confirm: stop here/.test(said) ? 'told to wait for Confirm' : 'other'}).`;
+        }
+        // Screenshot 1: a place from earlier in the chat, shown in Google Maps (not a web search).
+        if (/For a place, an address or directions, show it in Google Maps/.test(all) && !step) {
+          const place = (all.match(/ARN Residency/) || [])[0];
+          if (place) text = `Showing it in Maps. <do action="open_url" url="https://www.google.com/maps/search/${encodeURIComponent(place + ' Bangalore')}"/>`;
+        }
+        if (/For a place, an address or directions/.test(all) && step) text = `Shown in Google Maps (step ${step[1]}).`;
         if (/^summari[sz]e this page/i.test(cq)) text = page ? `This page is "${page[1]}" (read by the app first).` : 'I cannot see the page.';
         if (/put jane in the name field/i.test(current)) {
           const n = step ? Number(step[1]) : 0;

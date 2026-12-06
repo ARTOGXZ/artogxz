@@ -45,9 +45,28 @@ const PATTERNS = [
   // "youtube lofi beats" said on its own is too vague: not matched.
 ];
 
-// { site, query, url } or null.
+// Places: "where is ARN Residency", "directions to the airport", "show Indiranagar on the map".
+const PLACE = [
+  /\b(?:where is|where's|location of|locate|directions to|how (?:do|can) i get to|navigate to|take me to|route to)\s+(.+)$/i,
+  /\bshow (?:me )?(.+?) on (?:the |a )?map\b/i,
+  /\bfind (.+?) on (?:the |a )?map\b/i,
+];
+const MAPS = 'https://www.google.com/maps/search/{q}';
+// "Where is my tax document / the settings button": a file or something on screen, not a place.
+function notPlace(q) {
+  return /\b(file|files|document|folder|pdf|photo|picture|screenshot|e-?mail|mail|setting|settings|button|option|menu|tab|page|icon|app|password|download|phone|keys|charger)s?\b/i.test(String(q || ''));
+}
+
+// { site, query, url, play } or null.
 function siteSearch(question) {
   const q = String(question || '').replace(/^\s*(hey |ok |okay )?(aeva|eva)[,!.]?\s+/i, '').trim().replace(/[.?!]+$/, '');
+  for (const re of notPlace(q) ? [] : PLACE) {
+    const m = q.match(re);
+    if (!m) continue;
+    const place = m[1].replace(/^(the )?(location|address) of /i, '').replace(/\s+(please|for me|now)$/i, '').trim();
+    if (!place || place.length > 100 || /^(it|this|that|here|there|me|you)$/i.test(place)) break;
+    return { site: 'google maps', query: place, url: MAPS.replace('{q}', encodeURIComponent(place)), play: false };
+  }
   for (let i = 0; i < PATTERNS.length; i++) {
     const m = q.match(PATTERNS[i]);
     if (!m) continue;
@@ -63,10 +82,39 @@ function siteSearch(question) {
   return null;
 }
 
+// Well-known sites: opening them (without an address hidden in the query) carries nothing to a
+// stranger, so Aeva opens them in her browser without a Confirm. Hosts, without "www.".
+const KNOWN = new Set(['google.com', 'maps.google.com', 'mail.google.com', 'news.google.com', 'duckduckgo.com', 'html.duckduckgo.com', 'youtube.com', 'm.youtube.com', 'music.youtube.com',
+  'amazon.in', 'amazon.com', 'flipkart.com', 'github.com', 'reddit.com', 'open.spotify.com', 'gmail.com', 'bing.com', 'wikipedia.org', 'en.wikipedia.org', 'en.m.wikipedia.org',
+  'maps.apple.com', 'openstreetmap.org', 'netflix.com', 'primevideo.com', 'hotstar.com', 'swiggy.com', 'zomato.com', 'makemytrip.com', 'irctc.co.in', 'linkedin.com', 'x.com', 'instagram.com']);
+function isKnownSite(url) {
+  let u;
+  try { u = new URL(url); } catch { return false; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return false;
+  const host = u.hostname.replace(/^www\./, '').toLowerCase();
+  if (!KNOWN.has(host) && !/^[a-z]{2,3}(\.m)?\.wikipedia\.org$/.test(host)) return false;
+  // Not a redirect onward ("?url=https://elsewhere"): that could carry something to a stranger.
+  const rest = decodeURIComponent(`${u.pathname}${u.search}${u.hash}`.replace(/\+/g, ' '));
+  if (/(https?:|\/\/|%2f%2f)/i.test(rest.replace(/^\/+/, '')) || /[?&](url|u|q_url|redirect|redirect_uri|continue|next|dest|target)=/i.test(u.search)) return false;
+  return true;
+}
+// The searchable site the pane is on, for the model ("search Maps there"), or null.
+function siteOf(url) {
+  let host = '';
+  try { const u = new URL(url); host = `${u.hostname.replace(/^www\./, '')}${u.pathname.startsWith('/maps') ? '/maps' : ''}`; } catch { return null; }
+  const hit = SITES.concat([{ names: ['google maps'], url: MAPS }]).find((s) => {
+    try { const t = new URL(s.url.replace('{q}', 'x')); return `${t.hostname.replace(/^www\./, '')}${t.pathname.startsWith('/maps') ? '/maps' : ''}` === host; } catch { return false; }
+  });
+  return hit ? { site: hit.names[0], template: hit.url } : null;
+}
+function placeQuestion(question) {
+  return !notPlace(question) && /\b(where|location|address|directions?|route|map|near me|nearby|how far|distance)\b/i.test(String(question || ''));
+}
+
 // The same address (ignoring "www." and a trailing slash).
 function sameAddress(a, b) {
   const n = (u) => { try { const x = new URL(u); return `${x.hostname.replace(/^www\./, '')}${x.pathname.replace(/\/$/, '')}${x.search}`; } catch { return String(u || ''); } };
   return Boolean(a && b) && n(a) === n(b);
 }
 
-module.exports = { refersToPage, siteSearch, sameAddress, SITES };
+module.exports = { refersToPage, siteSearch, sameAddress, isKnownSite, siteOf, placeQuestion, SITES };

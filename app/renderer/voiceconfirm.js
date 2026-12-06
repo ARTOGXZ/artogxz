@@ -14,6 +14,7 @@
   // "Yes, please.", "Aeva, yes", "okay go ahead" -> 'yes'; "no thanks" -> 'no'; else ''.
   function answer(text) {
     let t = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim()
+      .replace(/^((uh+|um+|uhm+|hmm+|ah+|oh|er+|mm+|well|so) )+/, '')
       .replace(/^(hey |ok |okay )?(aeva|eva) /, '').replace(/ (aeva|eva)$/, '').replace(/ (please|thanks|thank you)$/, '');
     if (YES.test(t)) return 'yes';
     if (/^(ok|okay|yes|yeah|sure) (go ahead|do it|confirm|open it|please)$/.test(t)) return 'yes';

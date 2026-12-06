@@ -28,7 +28,24 @@
     return `${t.replace(/[.?!]+$/, '')}? Say yes or no.`;
   }
 
-  const api = { BY_VOICE, answer, spoken };
+  // The level of the speech in a recording: the loud end (90th percentile) of 30 ms frames.
+  function speechLevel(samples) {
+    const n = 480;
+    const frames = [];
+    for (let i = 0; i + n <= (samples ? samples.length : 0); i += n) {
+      let s = 0;
+      for (let j = i; j < i + n; j++) s += samples[j] * samples[j];
+      frames.push(Math.sqrt(s / n));
+    }
+    if (!frames.length) return 0;
+    frames.sort((a, b) => a - b);
+    return frames[Math.min(frames.length - 1, Math.floor(frames.length * 0.9))];
+  }
+  const dbBelow = (level, ref) => (level > 0 && ref > 0 ? Math.round(20 * Math.log10(ref / level)) : 0);
+  // 9 dB or more below the user's own question (about a third of the loudness).
+  const tooFar = (level, ref) => ref > 0 && level > 0 && dbBelow(level, ref) >= 9;
+
+  const api = { BY_VOICE, answer, spoken, speechLevel, dbBelow, tooFar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiVoiceConfirm = api;
 })(typeof self !== 'undefined' ? self : this);

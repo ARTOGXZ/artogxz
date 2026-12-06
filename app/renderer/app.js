@@ -1226,7 +1226,9 @@ pai.onChat((ev) => {
   document.body.classList.remove('busy');
   if (c.timing && !c.speak) logVoiceTiming(c.timing); // no voice: logged when the answer is done
   if (ev.ignored) {
-    // The wake word fired, but nobody was talking to Aeva: leave no trace.
+    // The wake word fired, but nobody was talking to Aeva: leave no trace. A reply that wasn't
+    // one ends the voice chat, so other people's talk can't keep it going.
+    if (c.byWake === 'follow') endVoice();
     speaker.stop();
     history.pop();
     c.wrap.remove();
@@ -1284,7 +1286,10 @@ pai.onChat((ev) => {
     // "Open a new chat": once the answer has been spoken, the same as the new-chat button.
     else if (!ev.stopped && msg.actions.some((x) => x.action === 'new_chat' && x.ok)) afterSpeech(() => $('#btn-new').onclick());
     // Conversation mode: after a spoken answer to a spoken question, listen for the reply.
-    else if (c.byVoice && !ev.stopped && settings.conversation !== false) afterSpeech(() => listenFor('conversation'));
+    // At most MAX_FOLLOW_UPS replies in a row without a button or the wake word: then she stops
+    // listening by herself, so talk around her can never keep a chat going on its own.
+    else if (c.byVoice && !ev.stopped && settings.conversation !== false && followRun < MAX_FOLLOW_UPS) afterSpeech(() => listenFor('conversation'));
+    else if (c.byVoice && !ev.stopped && followRun >= MAX_FOLLOW_UPS) pai.voiceLog(`voice chat ended after ${followRun} replies without a button`);
     if (msg.memory.some((x) => x.ok)) {
       renderVault();
       const saved = msg.memory.filter((x) => x.ok && x.kind === 'save').length;
@@ -1345,6 +1350,9 @@ const listener = new PaiListen.Listener({
     // to another person (nothing is shown then).
     const followUp = info.source === 'conversation' || info.source === 'interrupt';
     const mode = info.source === 'wake' ? 'wake' : followUp ? 'follow' : false;
+    // How loud the speech was. A reply after an answer should be about as loud as the user's own
+    // question was; people talking in another room or a TV are much quieter at the microphone.
+    const level = PaiVoiceConfirm.speechLevel(samples);
     const hears = Boolean(app.features && app.features.voice);
     const gen = voiceGen;
     const timing = { spokeEnd: info.speechEndAt, closed: performance.now() };
@@ -1360,7 +1368,9 @@ const listener = new PaiListen.Listener({
     // the language.
     let withAudio = false;
     const sendNow = (text) => {
-      withAudio = hears && (!text || (app.stt && app.stt.kind) === 'fast');
+      // Picked up without a button (the wake word, a reply): the recording goes too, so the model
+      // can hear whether it is the user talking to her or other people or a TV.
+      withAudio = hears && (!text || (app.stt && app.stt.kind) === 'fast' || Boolean(mode));
       const sent = withAudio ? send([...note, ...recording()], label, true, mode, text || undefined) : send(note.length ? note : null, label, true, mode, text);
       if (sent) { timing.sent = performance.now(); current.timing = timing; voiceTiming = timing; }
       return sent;
@@ -1402,6 +1412,17 @@ const listener = new PaiListen.Listener({
       if (vd) { answerByVoice(vd); return; }
       const why = dropReason(text);
       if (why) { dropped(why); return; }
+      // Picked up while listening for a reply or talking over her, but far quieter than the user's
+      // own voice (9 dB or more): someone else, another room, a TV. Not sent; the voice chat ends.
+      if (followUp && PaiVoiceConfirm.tooFar(level, directLevel)) {
+        pai.voiceLog(`a reply was dropped: ${PaiVoiceConfirm.dbBelow(level, directLevel)} dB quieter than the user's question`);
+        PaiListen.chime('end');
+        endVoice();
+        toast('Voice chat ended: what I heard sounded far away (someone else, or a TV).', 'info', 3500);
+        return;
+      }
+      if (!followUp && level > 0) directLevel = level; // the user's own voice, close to the mic
+      followRun = followUp ? followRun + 1 : 0;
       whenIdle(() => {
         if (gen !== voiceGen) return;
         const sent = sendNow(text);
@@ -1595,6 +1616,11 @@ function micHelp(e) {
 // written down, is dropped.
 let voiceGen = 0;
 function endVoice() { voiceGen++; }
+// The speech level of the user's last question asked with the button or the wake word.
+let directLevel = 0;
+// Replies in a row picked up without a button or the wake word (reset by either).
+let followRun = 0;
+const MAX_FOLLOW_UPS = 4;
 let interruption = null; // { heard, at }: the answer the user just talked over
 
 // How quickly a spoken question was answered, from when the user stopped talking: logged

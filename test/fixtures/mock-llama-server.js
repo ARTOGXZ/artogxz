@@ -180,6 +180,14 @@ http.createServer((req, res) => {
           const q = (said.match(/The user now asks: (.*)$/s) || [])[1] || '';
           text = /capital|price|ceo/i.test(q) ? JSON.stringify({ search: true, query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' ') }) : '{"search":false,"query":""}';
         }
+        // The wake word (main.js decideFollowUp, kind wake): TV talk that only sounded like "Aeva".
+        if (/Decide whether someone is talking to Aeva/.test(r.messages[0].content)) {
+          text = JSON.stringify({ to_aeva: !(process.env.MOCK_WAKE_IGNORE || /bus was late|on the news tonight/i.test(said)) });
+        }
+        // A reply picked up without a button (main.js decideFollowUp): other people's talk is not for Aeva.
+        if (/Decide whether the words are meant for Aeva/.test(r.messages[0].content)) {
+          text = JSON.stringify({ to_aeva: !(process.env.MOCK_FOLLOW_IGNORE || /wouldn't tell them|hope in a cool job|my wife/i.test(said)) });
+        }
         // A command said but not written (main.js missedAction): restate it from the question.
         if (/did not write the command/.test(r.messages[0].content)) {
           const app = said.match(/The user asked: (?:please )?open (\w+)/i);

@@ -41,3 +41,15 @@ test('voice confirm: what she asks, and which actions a spoken yes may confirm',
   for (const a of ['open_app', 'browser_open', 'calendar_add']) assert.ok(VC.BY_VOICE.includes(a), a);
   for (const a of ['browser_click', 'browser_type', 'calendar_delete']) assert.ok(!VC.BY_VOICE.includes(a), a);
 });
+
+test('voice: speech far quieter than the user\'s own question counts as far away', () => {
+  const tone = (amp, secs = 1) => Float32Array.from({ length: 16000 * secs }, (_, i) => Math.sin(i / 8) * amp);
+  const near = VC.speechLevel(tone(0.3));
+  const far = VC.speechLevel(tone(0.05));
+  assert.ok(Math.abs(near - 0.3 / Math.SQRT2) < 0.01, `near ${near}`);
+  assert.strictEqual(VC.dbBelow(far, near), 16);
+  assert.ok(VC.tooFar(far, near), 'another room / TV: 16 dB down');
+  assert.ok(!VC.tooFar(VC.speechLevel(tone(0.18)), near), 'the user a little further away: 4 dB down is fine');
+  assert.ok(!VC.tooFar(far, 0), 'no reference yet: not judged');
+  assert.strictEqual(VC.speechLevel(new Float32Array(0)), 0);
+});

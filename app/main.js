@@ -1897,6 +1897,17 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Check the web first (lib/factcheck.js): a small model often answers facts from memory even
     // when told to search if unsure. It is asked, in a fixed format, whether this needs a check;
     // if so the search runs now, shown and cited as if the model had written it.
+    // A reply picked up after an answer, without a button: is it really for Aeva? A short
+    // decision in a fixed format, before anything is searched or opened. If not, nothing shows.
+    // The same for the wake word: a TV or a conversation can sound like "Aeva".
+    if (local && byWake) {
+      const last = [...history].reverse().find((m) => m.role === 'assistant');
+      const lastText = last ? last.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
+      const words = questionText === 'Answer the question in this voice message.' ? '' : questionText;
+      const forAeva = await decideFollowUp(lastText, words, controller.signal, byWake === 'follow' ? 'follow' : 'wake');
+      console.log(`[wake] ${byWake === 'follow' ? 'reply' : 'wake word'} without a button: ${forAeva ? 'for Aeva' : 'not for Aeva, ignored'}`);
+      if (!forAeva) { gate = null; send({ type: 'done', ignored: true }); return; }
+    }
     let preface = ''; // the tags the app wrote at the start of the answer (a page read, a search)
     let prefaceSteps = 0;
     const realQuestion = questionText !== 'Answer the question in this voice message.' ? questionText : '';
@@ -2126,6 +2137,29 @@ async function repairAction(raw, context, signal) {
     return null;
   }
   return fromJson(text);
+}
+
+// A reply picked up after an answer without a button: true when it is meant for Aeva.
+const FOLLOW_SCHEMA = { type: 'object', properties: { to_aeva: { type: 'boolean' } }, required: ['to_aeva'], additionalProperties: false };
+const WAKE_JUDGE = 'Aeva is a voice assistant. Its wake-word detector thought it heard the name "Aeva" and recorded the words below; speech-to-text may spell the name Eva, Ava, Ayva or similar. Often it is a TV, a video, a phone call or people talking to each other, and the name was not said at all. Decide whether someone is talking to Aeva. to_aeva is true only if the words address Aeva (by the name, at or near the start) with a question, a request or a greeting, or are clearly a request to a voice assistant. It is false for talk between people, words from a TV or video, the name used about someone else, and half sentences. When unsure, false. Reply only with JSON: {"to_aeva": true or false}.';
+async function decideFollowUp(lastAnswer, words, signal, kind = 'follow') {
+  if (!String(words || '').trim()) return true; // no words to judge: the model hears it (FOLLOW_NOTE)
+  let text = '';
+  try {
+    for await (const d of engine.chat({
+      messages: [
+        kind === 'wake' ? { role: 'system', content: WAKE_JUDGE } : { role: 'system', content: 'Aeva, a voice assistant, has just answered the user and listens for their reply. Without anyone pressing a button, the microphone picked up the words below. Often the user has walked away and other people are talking to each other nearby, or a TV, video or phone call is playing. Decide whether the words are meant for Aeva. to_aeva is true only if they clearly reply to what Aeva said or asked, ask Aeva something, or tell Aeva to do something. It is false for talk between other people, half sentences, words that don\'t fit Aeva\'s last answer, and anything that sounds like a TV or video. When unsure, false. Reply only with JSON: {"to_aeva": true or false}.' },
+        { role: 'user', content: `Aeva's last answer: ${String(lastAnswer || '(none)').replace(/\s+/g, ' ').slice(0, 500)}\n\nWords picked up: ${String(words).slice(0, 400)}` },
+      ],
+      maxTokens: 20, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'follow', schema: FOLLOW_SCHEMA } },
+    })) text += d.content || '';
+  } catch (err) {
+    if (signal && signal.aborted) throw err;
+    console.log(`[wake] could not decide about a reply: ${err.message}`);
+    return true; // the model still has FOLLOW_NOTE and can reply <ignore/>
+  }
+  try { return JSON.parse(text.trim()).to_aeva !== false; } catch { return true; }
 }
 
 // Whether this question needs a check on the web first (lib/factcheck.js): the search words,
@@ -2419,6 +2453,19 @@ function selfTestChecks(fromWindow = {}) {
       const r = await modelSays('What is the newest version of Firefox, and when did it come out?', { search: true });
       const ok = Boolean(SearchTags.find(r.text));
       return { ok, detail: ok ? 'wrote a search' : `answered without searching: ${oneLine(r.text)}` };
+    }) },
+    { id: 'not-for-aeva', group: 'Voice', name: 'Ignores talk not meant for Aeva', run: needModel(async () => {
+      // Picked up without a button: replies after an answer and wake-word triggers (decideFollowUp).
+      const last = 'Roles in 3D design include 3D artist and technical artist. What kind of work interests you?';
+      const cases = [['follow', 'Okay, so I am in hope in a cool job. Yeah.', false], ['follow', "Me and I wouldn't tell them. It's not.", false],
+        ['follow', 'I think technical artist sounds good, what does it pay?', true], ['wake', 'Eva said the bus was late again, can you believe it', false],
+        ['wake', 'Aeva, what is the weather tomorrow?', true]];
+      const wrong = [];
+      for (const [kind, words, want] of cases) {
+        const got = await decideFollowUp(last, words, undefined, kind);
+        if (got !== want) wrong.push(`"${words}" → ${got ? 'answered' : 'ignored'}`);
+      }
+      return { ok: !wrong.length, detail: `${cases.length - wrong.length} of ${cases.length} right${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}` };
     }) },
     { id: 'fact-check', group: 'Commands', name: 'Checks facts on the web first', run: needModel(async () => {
       if (!settings.get().webSearch || settings.get().factCheck === false) return { skip: true, ok: true, detail: 'web search or "check the web before answering facts" is off' };

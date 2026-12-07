@@ -38,6 +38,7 @@ function undoFor(a, extra = {}) {
     case 'browser_back':
       return a.action === 'browser_back' ? null : { kind: 'browser-back', label: 'Go back in the browser' };
     case 'open_url':
+    case 'open_app': // an "app" that is a website, opened in Aeva's browser (main.js)
       return extra.inPane ? { kind: 'browser-back', label: 'Go back in the browser' } : null;
     case 'automation':
       return extra.automationId ? { kind: 'automation-remove', id: extra.automationId, label: 'Remove the automation' } : null;

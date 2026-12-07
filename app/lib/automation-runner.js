@@ -135,10 +135,18 @@ class AutomationRunner {
     const r = this.results();
     const p = r.pending.find((x) => x.id === pendingId);
     if (!p) return { ok: false, message: 'That mail is no longer waiting.' };
-    this.keep({ pending: r.pending.filter((x) => x.id !== pendingId) });
-    if (!send) return { ok: true, message: 'Not sent' };
+    const drop = () => this.keep({ pending: this.results().pending.filter((x) => x.id !== pendingId) });
+    if (!send) { drop(); return { ok: true, message: 'Not sent' }; }
     const text = body != null ? String(body).slice(0, 20000) : p.body;
-    await this.send({ to: p.to, subject: p.subject, text });
+    // Sent first, then taken off the list: if sending fails, the mail (with the user's edits)
+    // stays there to try again.
+    try {
+      await this.send({ to: p.to, subject: p.subject, text });
+    } catch (err) {
+      if (body != null) this.keep({ pending: this.results().pending.map((x) => (x.id === pendingId ? { ...x, body: text } : x)) });
+      return { ok: false, message: err.message || String(err) };
+    }
+    drop();
     if (always) { try { this.automations.update(p.autoId, { approved: true }); } catch { /* removed */ } }
     this.log(`[automations] a checked mail was sent${always ? '; later ones will be sent by themselves' : ''}`);
     return { ok: true, message: `Sent to ${p.to.join(', ')}` };

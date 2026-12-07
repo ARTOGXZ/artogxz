@@ -10,6 +10,9 @@ test('undo: the opposite of each action that has a clear one', () => {
   assert.deepStrictEqual(undoFor({ action: 'dark_mode', mode: 'on' }).action, { action: 'dark_mode', mode: 'off' });
   assert.deepStrictEqual(undoFor({ action: 'wifi', on: true }).action, { action: 'wifi', on: false });
   assert.deepStrictEqual(undoFor({ action: 'media', command: 'play' }).action, { action: 'media', command: 'pause' });
+  assert.strictEqual(undoFor({ action: 'open_app', name: 'YouTube' }, { inPane: true }).kind, 'browser-back');
+  assert.strictEqual(undoFor({ action: 'open_app', name: 'Spotify' }), null);
+  assert.strictEqual(undoFor({ action: 'open_url', url: 'https://x.com', app: 'Safari' }, { inPane: false }), null);
   assert.deepStrictEqual(undoFor({ action: 'volume', mute: true }).action, { action: 'volume', mute: false });
   assert.deepStrictEqual(undoFor({ action: 'volume', change: 'up' }).action, { action: 'volume', change: 'down' });
   assert.deepStrictEqual(undoFor({ action: 'device', device: 'Lamp', command: 'power', value: 'on' }).action, { action: 'device', device: 'Lamp', command: 'power', value: 'off' });

@@ -99,3 +99,23 @@ test('automations: what the model is asked for a digest and a mail', () => {
   assert.match(m[1].content, /Instruction: Remind the team/);
   assert.strictEqual(A.plain('## AR\n- **Splats**: fast [2]'), 'AR\n• Splats: fast [2]');
 });
+
+test('automations: a checked mail that fails to send stays waiting, with the user\'s edits', async () => {
+  const { AutomationRunner } = require('../app/lib/automation-runner');
+  let saved = { digests: [], pending: [{ id: 'p1', autoId: 'abcdefabcdef', to: ['sam@example.com'], subject: 'Hi', body: 'draft', at: '2026-12-07T08:00:00Z' }] };
+  let fail = true;
+  const sent = [];
+  const r = new AutomationRunner({
+    automations: { update: () => {} }, store: { read: () => saved, write: (x) => { saved = x; } },
+    send: async (m) => { if (fail) throw new Error('Could not reach Gmail: offline'); sent.push(m); },
+  });
+  const a = await r.decide('p1', true, { body: 'edited' });
+  assert.deepStrictEqual(a, { ok: false, message: 'Could not reach Gmail: offline' });
+  assert.strictEqual(saved.pending.length, 1);
+  assert.strictEqual(saved.pending[0].body, 'edited');
+  fail = false;
+  const b = await r.decide('p1', true);
+  assert.strictEqual(b.ok, true);
+  assert.strictEqual(sent[0].text, 'edited');
+  assert.strictEqual(saved.pending.length, 0);
+});

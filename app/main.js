@@ -28,7 +28,6 @@ const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
-const FactCheck = require('./lib/factcheck');
 const Decide = require('./lib/decide');
 const Benchmark = require('./lib/benchmark');
 const BrowserIntent = require('./lib/browserintent');
@@ -185,7 +184,11 @@ function did(a, result, source, extra = {}) {
   if (result.ok) learn(a);
   const more = { ...extra };
   if (result.ok && (a.action === 'timer' || a.action === 'remind')) more.timerId = actions.nextId - 1;
-  if (a.action === 'open_url' || a.action === 'browser_open') more.inPane = settings.get().linksInAeva !== false;
+  // In Aeva's browser (so "back" undoes it): not a page opened in a browser the user named.
+  const inAeva = settings.get().linksInAeva !== false;
+  if (a.action === 'browser_open') more.inPane = true;
+  if (a.action === 'open_url') more.inPane = inAeva && !a.app;
+  if (a.action === 'open_app' && inAeva && BrowserIntent.websiteForApp(a.name)) more.inPane = true;
   try { activity.record(a, { ...result, label: result.label || DoTags.describe(a) }, source, more); } catch (err) { console.log(`[activity] not kept: ${err.message}`); }
 }
 async function runUndo(u) {

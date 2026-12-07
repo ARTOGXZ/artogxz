@@ -15,7 +15,7 @@ function setup() {
   const data = new Map();
   const store = { get: (k) => data.get(k), set: (k, v) => (v == null ? data.delete(k) : data.set(k, v)) };
   const worker = path.join(__dirname, 'fixtures', 'mock-speaker-worker.js');
-  const s = new SpeakerId({ dir, store, spawn: (_script, args) => fork(worker, args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
+  const s = new SpeakerId({ dir, store, allowSmall: true, spawn: (_script, args) => fork(worker, args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
   return { s, data };
 }
 
@@ -57,7 +57,7 @@ test('voice print: when the native part can\'t load, it says why and blocks noth
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-spk-'));
   fs.mkdirSync(path.join(dir, 'sherpa-onnx-node'));
   fs.writeFileSync(path.join(dir, 'model.onnx'), 'x');
-  const s = new SpeakerId({ dir, store: { get: () => null, set: () => {} }, spawn: (script, args) => fork(path.join(__dirname, '..', 'app', 'lib', 'speaker-worker.js'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
+  const s = new SpeakerId({ dir, allowSmall: true, store: { get: () => null, set: () => {} }, spawn: (script, args) => fork(path.join(__dirname, '..', 'app', 'lib', 'speaker-worker.js'), args, { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] }) });
   assert.strictEqual(await s.start(), false);
   assert.match(s.state().error, /Cannot find module|sherpa-onnx/);
   const missing = new SpeakerId({ dir: path.join(dir, 'nope'), store: { get: () => null, set: () => {} }, spawn: () => { throw new Error('should not start'); } });
@@ -73,4 +73,18 @@ test('voice print: the quiet before and after the speech is cut off', () => {
   assert.ok(t.length < s.length && t.length >= 16000 * 2.5 && t.length <= 16000 * 2.7, `${t.length / 16000} s`);
   const short = Float32Array.from({ length: 16000 * 2 }, (_, i) => (i > 16000 && i < 20000 ? 0.3 : 0.001));
   assert.strictEqual(trimSilence(short), short, 'too little left: nothing is cut');
+});
+
+test('voice print: the macOS "._" file on an exFAT drive is never taken for the model (the Mac bug)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-spk-'));
+  fs.mkdirSync(path.join(dir, 'sherpa-onnx-node'));
+  const name = 'wespeaker_en_voxceleb_CAM++.onnx';
+  fs.writeFileSync(path.join(dir, `._${name}`), Buffer.alloc(4096)); // what macOS writes on exFAT
+  const only = new SpeakerId({ dir, store: { get: () => null, set: () => {} }, spawn: () => null, modelFile: name });
+  assert.strictEqual(only.modelPath(), '', 'only the "._" file: no model');
+  assert.strictEqual(only.state().installed, false);
+  fs.writeFileSync(path.join(dir, name), Buffer.alloc(2 * 1024 * 1024));
+  assert.strictEqual(path.basename(only.modelPath()), name, 'by its catalog name');
+  const any = new SpeakerId({ dir, store: { get: () => null, set: () => {} }, spawn: () => null });
+  assert.strictEqual(path.basename(any.modelPath()), name, 'without the name: the largest real .onnx');
 });

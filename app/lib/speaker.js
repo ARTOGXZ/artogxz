@@ -68,8 +68,9 @@ function trimSilence(samples) {
 class SpeakerId {
   // dir: models/speaker on the drive. store: { get(key), set(key, value) } (a SecretFile).
   // spawn(script, args): the worker (tests give a stand-in). log(text).
-  constructor({ dir, store, spawn, log = () => {}, timeoutMs = 15000 }) {
-    Object.assign(this, { dir, store, spawn, log, timeoutMs });
+  // modelFile: the model's file name (app/catalog.json). allowSmall: tests' stand-in models.
+  constructor({ dir, store, spawn, log = () => {}, timeoutMs = 15000, modelFile = '', allowSmall = false }) {
+    Object.assign(this, { dir, store, spawn, log, timeoutMs, modelFile, allowSmall });
     this.child = null;
     this.ready = false;
     this.error = '';
@@ -77,10 +78,17 @@ class SpeakerId {
     this.seq = 0;
   }
 
+  // The model file: the catalog's name if it is there, else the largest .onnx. Never a file whose
+  // name starts with "." : on an exFAT or FAT drive macOS adds "._name.onnx" files (4 KB of
+  // metadata) next to each file, and one of those was handed to sherpa-onnx as the model
+  // ("Please check your config!").
   modelPath() {
     try {
-      const f = fs.readdirSync(this.dir).find((x) => /\.onnx$/i.test(x));
-      return f ? path.join(this.dir, f) : '';
+      if (this.modelFile && fs.existsSync(path.join(this.dir, this.modelFile))) return path.join(this.dir, this.modelFile);
+      const files = fs.readdirSync(this.dir).filter((x) => /\.onnx$/i.test(x) && !x.startsWith('.'))
+        .map((x) => ({ x, size: fs.statSync(path.join(this.dir, x)).size })).filter((f) => f.size > 1024 * 1024 || this.allowSmall)
+        .sort((a, b) => b.size - a.size);
+      return files.length ? path.join(this.dir, files[0].x) : '';
     } catch { return ''; }
   }
 
@@ -111,7 +119,18 @@ class SpeakerId {
       const t = setTimeout(() => { this.error = 'voice recognition did not start in time'; resolve(false); }, this.timeoutMs);
       child.on('message', (m) => {
         if (m.type === 'ready') { clearTimeout(t); this.ready = true; this.error = ''; this.log(`[speaker] ready (${m.dim} numbers per voice print)`); resolve(true); return; }
-        if (m.type === 'error') { clearTimeout(t); this.error = m.message; this.log(`[speaker] could not start: ${m.message}`); resolve(false); return; }
+        if (m.type === 'error') {
+          clearTimeout(t);
+          this.error = m.message; // at once: the worker exits right after, and that mustn't hide it
+          // sherpa-onnx writes what is wrong with the config to stderr just before: add it.
+          setTimeout(() => {
+            const why = said.split('\n').map((x) => x.trim()).filter((x) => x && !/^\s*at /.test(x)).slice(-2).join(' | ').slice(0, 300);
+            if (why && !this.error.includes(why.slice(0, 40))) this.error = `${m.message} (${why})`;
+            this.log(`[speaker] could not start: ${this.error}; model ${path.basename(this.modelPath()) || 'none'}`);
+            resolve(false);
+          }, 300);
+          return;
+        }
         if (m.type === 'log') { this.log(`[speaker] ${String(m.text).slice(0, 300)}`); return; }
         if (m.type === 'embedding') {
           const p = this.pending.get(m.id);

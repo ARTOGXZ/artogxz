@@ -437,6 +437,8 @@ const accounts = new SecretFile({ dir: paths.data, name: 'accounts', cipher: key
 const { SpeakerId } = require('./lib/speaker');
 const speakerId = new SpeakerId({
   dir: process.env.PORTABLE_AI_SPEAKER_DIR || path.join(paths.models, 'speaker'),
+  modelFile: catalog.speaker ? catalog.speaker.model.file : '',
+  allowSmall: Boolean(process.env.PORTABLE_AI_SPEAKER_DIR), // tests: a stand-in model file
   store: new SecretFile({ dir: paths.data, name: 'voiceprint', cipher: keystore }),
   // Tests: a stand-in worker (PORTABLE_AI_SPEAKER_WORKER), as the native module can't run there.
   spawn: (script, args) => require('child_process').fork(process.env.PORTABLE_AI_SPEAKER_WORKER || script, args, {

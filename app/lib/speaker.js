@@ -40,6 +40,7 @@ function calibrate(selfScores) {
 }
 
 const MIN_SECONDS = 1.5;
+const MAX_SECONDS = 10;
 
 // Only the speech: the quiet before and after (the microphone's pre-roll and the pause that ends
 // a recording) is cut off, so room noise doesn't go into the voice print. 30 ms frames; quiet =
@@ -178,7 +179,8 @@ class SpeakerId {
   async embed(samples) {
     if (!(await this.start())) throw new Error(this.error || 'voice recognition is not available');
     if (!samples || samples.length < MIN_SECONDS * 16000) throw new Error('the recording is too short');
-    samples = trimSilence(samples);
+    // A voice print needs a few seconds; a long question would only make the check slower.
+    samples = trimSilence(samples).subarray(0, MAX_SECONDS * 16000);
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => { this.pending.delete(id); reject(new Error('no answer in time')); }, this.timeoutMs);

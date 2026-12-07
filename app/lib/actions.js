@@ -116,7 +116,12 @@ function bool(v) {
 function parseWhen(at, now) {
   const s = String(at || '').trim().toLowerCase();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ t](\d{1,2}):(\d{2})$/);
-  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  if (m) {
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+    // Not a day that doesn't exist (2026-02-31 would become 3 March) or a time past 23:59.
+    if (Number(m[4]) > 23 || Number(m[5]) > 59 || d.getMonth() !== Number(m[2]) - 1 || d.getDate() !== Number(m[3])) return null;
+    return d;
+  }
   m = s.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?$/);
   if (!m) return null;
   let h = Number(m[1]);
@@ -494,6 +499,15 @@ class Actions extends EventEmitter {
     if (t.handle.unref) t.handle.unref();
     this.timers.set(t.id, t);
     this.emit('change', this.list());
+  }
+
+  // After the computer slept: a countdown (setTimeout) stops while a Mac sleeps, so each timer
+  // and reminder is set again from the clock. One that came due during sleep goes off now.
+  resync() {
+    for (const t of this.timers.values()) {
+      clearTimeout(t.handle);
+      this.schedule(t);
+    }
   }
 
   addTimer(a) {

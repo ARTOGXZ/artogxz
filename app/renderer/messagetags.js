@@ -62,16 +62,27 @@
     const q = new URLSearchParams({ view: 'cm', fs: '1', to: d.to || '', su: d.subject || '', body: d.body || '' });
     return `https://mail.google.com/mail/?${q}`;
   }
+  // Only a number with its country code: "+91 98765 43210", "0091…", or 11+ digits. Without one
+  // ("98765 43210") WhatsApp would read the first digits as a country code (98 is Iran) and
+  // open a stranger's chat, so it isn't used (localNumber says why).
   function whatsappNumber(to) {
-    const digits = String(to || '').replace(/[^\d+]/g, '');
-    return /^\+?\d{8,15}$/.test(digits) ? digits.replace(/^\+/, '') : '';
+    let digits = String(to || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
+    if (!/^\+?\d{8,15}$/.test(digits)) return '';
+    if (!digits.startsWith('+') && digits.length < 11) return '';
+    digits = digits.replace(/^\+/, '');
+    return digits;
+  }
+  // A phone number without its country code, e.g. "98765 43210".
+  function localNumber(to) {
+    const t = String(to || '').trim();
+    return Boolean(t) && !whatsappNumber(t) && /^[\d\s()-]{6,}$/.test(t);
   }
   function whatsappLink(d) {
     const n = whatsappNumber(d.to);
     return n ? `https://web.whatsapp.com/send?${new URLSearchParams({ phone: n, text: d.body })}` : 'https://web.whatsapp.com/';
   }
 
-  const api = { parse, display, strip, gmailCompose, whatsappLink, whatsappNumber, MAX };
+  const api = { parse, display, strip, gmailCompose, whatsappLink, whatsappNumber, localNumber, MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiMessageTags = api;
 })(typeof self !== 'undefined' ? self : this);

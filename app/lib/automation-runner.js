@@ -19,12 +19,15 @@ const A = require('./automations');
 const pad = (n) => String(n).padStart(2, '0');
 const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const KEEP = 30;
+const RETRIES = 2;
+const RETRY_MS = 10 * 60 * 1000;
 
 class AutomationRunner {
   constructor(deps) {
     Object.assign(this, { log: () => {}, now: () => new Date(), notify: () => {} }, deps);
     this.queue = Promise.resolve();
     this.running = null;
+    this.retries = new Map(); // id -> { n, at }: a scheduled run that failed, tried again later
   }
 
   results() {
@@ -63,6 +66,13 @@ class AutomationRunner {
     }
     // Saved even when it failed, so a failing automation doesn't run again every minute today.
     try { this.automations.update(a.id, { lastRun: this.now().toISOString(), lastResult: out.ok ? 'ok' : out.message }); } catch { /* removed meanwhile */ }
+    // A scheduled run that failed (often the network isn't back yet after the computer woke):
+    // tried again 10 minutes later, twice at most. Not a mail waiting for approval.
+    if (reason === 'scheduled' || reason === 'retry') {
+      const r = this.retries.get(a.id) || { n: 0 };
+      if (!out.ok && r.n < RETRIES) this.retries.set(a.id, { n: r.n + 1, at: this.now().getTime() + RETRY_MS });
+      else this.retries.delete(a.id);
+    }
     this.log(`[automations] ${a.kind} (${reason}): ${out.ok ? 'done' : `didn't work: ${out.message}`} in ${Math.round((Date.now() - started) / 1000)} s`);
     return out;
   }
@@ -171,6 +181,12 @@ class AutomationRunner {
 
   // Everything due now; called every 30 s by main.js.
   checkDue() {
+    for (const [id, r] of this.retries) {
+      if (r.at > this.now().getTime() || this.running === id) continue;
+      r.at = Infinity; // not started twice before it ends
+      if (!this.automations.get(id)) { this.retries.delete(id); continue; }
+      this.run(id, 'retry');
+    }
     for (const a of this.automations.due(this.now())) {
       if (this.running === a.id) continue;
       // Marked at once so the next check doesn't start it again while it runs.

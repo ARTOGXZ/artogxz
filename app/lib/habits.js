@@ -77,7 +77,15 @@ class Habits {
   }
 
   // One action that was carried out. Returns true when it was kept.
-  async record(a) {
+  // One at a time: two actions at once (a routine's steps) would each read the list and the
+  // second write would drop the first.
+  record(a) {
+    const job = (this.writing || Promise.resolve()).catch(() => {}).then(() => this.recordNow(a));
+    this.writing = job;
+    return job;
+  }
+
+  async recordNow(a) {
     if (!a || !this.enabled() || !this.available) return false;
     const k = keyOf(a);
     if (!k) return false;

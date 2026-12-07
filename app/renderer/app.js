@@ -1430,7 +1430,8 @@ const listener = new PaiListen.Listener({
       // Only answer my voice (lib/speaker.js): picked up without a button, it must sound like the
       // owner. If the check can't run, it doesn't block (the other guards still apply).
       if (mode && settings.voiceOnlyMe !== false && app.speaker && app.speaker.enrolled) {
-        const v = await pai.speaker('verify', Array.from(samples));
+        // The first 20 s is plenty (the check uses up to 10 s of speech); less to send.
+        const v = await pai.speaker('verify', Array.from(samples.subarray(0, 16000 * 20)));
         if (v && v.enrolled && v.match === false) {
           pai.voiceLog(`not the owner's voice: dropped (match ${Math.round(v.score * 100)}%, needs ${Math.round(v.threshold * 100)}%)`);
           PaiListen.chime('end');

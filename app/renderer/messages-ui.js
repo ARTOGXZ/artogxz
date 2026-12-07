@@ -54,6 +54,7 @@ function messageCards(wrap, m) {
       const wa = el('button', 'btn', 'Open in WhatsApp');
       wa.onclick = async () => {
         keep();
+        if (PaiMessageTags.localNumber(to.value)) { toast('Add the country code to the number, e.g. +91 98765 43210.', 'error', 4500); to.focus(); return; }
         if (!PaiMessageTags.whatsappNumber(to.value)) {
           // No number: WhatsApp opens, the text is copied, and the user picks the chat and pastes.
           try { await navigator.clipboard.writeText(body.value); } catch { /* not copied */ }

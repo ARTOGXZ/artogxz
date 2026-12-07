@@ -32,6 +32,12 @@ test('the Gmail and WhatsApp addresses for the buttons', () => {
   assert.deepStrictEqual([u.hostname, u.pathname, u.searchParams.get('phone'), u.searchParams.get('text')], ['web.whatsapp.com', '/send', '919876543210', 'Running 10 minutes late!']);
   assert.strictEqual(M.whatsappLink({ to: 'Mom', body: 'hi' }), 'https://web.whatsapp.com/');
   assert.strictEqual(M.whatsappNumber('12'), '');
+  // Without the country code: not used (98 would be read as Iran's code); said so instead.
+  assert.strictEqual(M.whatsappNumber('98765 43210'), '');
+  assert.strictEqual(M.localNumber('98765 43210'), true);
+  assert.strictEqual(M.whatsappNumber('0091 98765 43210'), '919876543210');
+  assert.strictEqual(M.whatsappNumber('919876543210'), '919876543210');
+  assert.strictEqual(M.localNumber('Mom'), false);
 });
 
 test('the model is told how to draft, and never to say it was sent', () => {

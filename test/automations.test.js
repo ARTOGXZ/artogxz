@@ -35,6 +35,7 @@ test('smtp: a wrong app password and bad addresses are refused plainly', { skip:
   await assert.rejects(sendMail({ user: 'me@gmail.com', password: 'x', to: ['a@b.co\r\nBcc: x@y.z'], subject: 's', text: 't' }), /not valid/);
   await assert.rejects(sendMail({ to: ['a@b.co'], subject: 's', text: 't' }), /not connected/);
   assert.doesNotMatch(buildMessage({ from: 'me@gmail.com', to: ['a@b.co'], subject: 'x\r\nBcc: evil@x.y', text: 't' }), /^Bcc:/m, 'no header injection through the subject');
+  assert.match(buildMessage({ from: 'me@gmail.com', to: ['a@b.co'], subject: 'x', text: 't' }), /^From: me@gmail\.com\r$/m, 'sent as the user, not as "Aeva"');
   assert.strictEqual(headerText('plain'), 'plain');
 });
 
@@ -118,4 +119,33 @@ test('automations: a checked mail that fails to send stays waiting, with the use
   assert.strictEqual(b.ok, true);
   assert.strictEqual(sent[0].text, 'edited');
   assert.strictEqual(saved.pending.length, 0);
+});
+
+test('automations: a scheduled run that failed is tried again 10 minutes later, twice at most', async () => {
+  const { AutomationRunner } = require('../app/lib/automation-runner');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-retry-'));
+  const store = new A.Automations({ dataDir: dir });
+  const a = store.save({ kind: 'digest', topics: ['AR/VR'], time: '08:00' });
+  let clock = new Date(2026, 11, 7, 8, 1).getTime();
+  let calls = 0;
+  let online = false;
+  let saved = {};
+  const r = new AutomationRunner({
+    automations: store, store: { read: () => saved, write: (x) => { saved = x; } }, now: () => new Date(clock),
+    lookup: async () => { calls++; if (!online) throw new Error('offline'); return { note: 'n', sources: [{ n: 1, title: 't', url: 'https://x.y' }] }; },
+    papers: async () => [], write: async () => '## AR/VR\n- new [1]', gmail: () => null,
+  });
+  const settle = async () => { await r.queue; await new Promise((x) => setImmediate(x)); };
+  r.checkDue(); await settle();
+  assert.strictEqual(calls, 1);
+  r.checkDue(); await settle();
+  assert.strictEqual(calls, 1, 'not again at once');
+  clock += 10 * 60 * 1000; r.checkDue(); await settle();
+  assert.strictEqual(calls, 2, 'tried again after 10 minutes');
+  online = true;
+  clock += 10 * 60 * 1000; r.checkDue(); await settle();
+  assert.strictEqual(calls, 3);
+  assert.strictEqual(store.get(a.id).lastResult, 'ok');
+  clock += 10 * 60 * 1000; r.checkDue(); await settle();
+  assert.strictEqual(calls, 3, 'done for today once it worked');
 });

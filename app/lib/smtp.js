@@ -18,7 +18,7 @@ function headerText(s) {
 function buildMessage({ from, to, subject, text, date = new Date() }) {
   const body = Buffer.from(String(text || '').replace(/\r?\n/g, '\r\n'), 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
   return [
-    `From: Aeva <${from}>`,
+    `From: ${from}`, // the address alone: Gmail shows the account's own name (it is the user's mail, not Aeva's)
     `To: ${to.join(', ')}`,
     `Subject: ${headerText(subject)}`,
     `Date: ${date.toUTCString().replace('GMT', '+0000')}`,

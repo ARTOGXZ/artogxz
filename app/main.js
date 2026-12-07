@@ -206,7 +206,8 @@ async function runUndo(u) {
 ipcMain.handle('mail:send', async (_e, to, subject, body) => {
   const g = accounts.get('gmail');
   if (!g) return { ok: false, message: 'Gmail is not connected (Settings → Mail & Calendar).' };
-  const list = String(to || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  // The addresses in it: "sam@x.com, Lee <lee@y.com>" -> both (a name before an address is fine).
+  const list = [...new Set((String(to || '').match(/[^\s<>,;"'()]+@[^\s<>,;"'()]+/g) || []).map((x) => x.toLowerCase()))];
   const label = `Send an email to ${list.join(', ') || '(nobody)'}: ${String(subject || '').slice(0, 80)}`;
   try {
     await Smtp.sendMail({ ...smtpOptions, user: g.user, password: g.password, to: list, subject: String(subject || '').slice(0, 200) || '(no subject)', text: String(body || '').slice(0, 20000), guard });
@@ -1332,8 +1333,21 @@ async function boot() {
 }
 
 engine.on('loading', (s) => publish({ loadSeconds: s }));
+// The engine stopped by itself (not stopped by Aeva): started again once, at most once every
+// 10 minutes, so a crash (e.g. after the Mac wakes) doesn't need the Retry button; one that
+// keeps crashing shows the error.
+let lastAutoRestart = 0;
 engine.on('exit', (why) => {
-  if (state.phase === 'ready') publish({ phase: 'error', message: 'The AI engine stopped', error: `${why}\n${engine.logTail.slice(-6).join('\n')}` });
+  if (state.phase !== 'ready') return;
+  const tail = engine.logTail.slice(-6).join('\n');
+  if (Date.now() - lastAutoRestart > 10 * 60 * 1000) {
+    lastAutoRestart = Date.now();
+    console.log(`[engine] stopped by itself (${why}); starting it again`);
+    publish({ phase: 'starting', message: 'The AI engine stopped; starting it again…' });
+    useModel(settings.get().modelOverride || null).catch((err) => publish({ phase: 'error', message: 'The AI engine stopped', error: `${why}\n${err.message}` }));
+    return;
+  }
+  publish({ phase: 'error', message: 'The AI engine stopped', error: `${why}\n${tail}` });
 });
 
 // ---------- window ----------
@@ -3377,6 +3391,8 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(checkBrief, 30 * 1000).unref();
     setInterval(checkAutomations, Number(process.env.PORTABLE_AI_AUTOMATION_TICK_MS) || 30 * 1000).unref(); // tests: shorter
     powerMonitor.on('resume', () => setTimeout(checkBrief, 20 * 1000));
+    // Timers and reminders count by the clock, not by the time the computer was awake.
+    for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => actions.resync());
     powerMonitor.on('lock-screen', () => { if (autoLockOn()) lockVault('the computer was locked'); });
     powerMonitor.on('suspend', () => { if (autoLockOn()) lockVault('the computer went to sleep'); });
     thermal.pm = powerMonitor;

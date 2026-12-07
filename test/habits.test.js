@@ -73,3 +73,12 @@ test('incognito: browser visits and searches are not written to network.log; ref
   g.record('browser', 'example.com', true);
   assert.strictEqual(g.recent.length, 2);
 });
+
+test('habits: actions recorded at the same moment are all kept', async () => {
+  const { Habits } = require('../app/lib/habits');
+  let stored = '[]';
+  const vault = { unlocked: true, readText: async () => { await new Promise((r) => setTimeout(r, 5)); return stored; }, writeText: async (_f, t) => { await new Promise((r) => setTimeout(r, 5)); stored = t; } };
+  const h = new Habits({ vault, enabled: () => true });
+  await Promise.all([h.record({ action: 'open_app', name: 'Spotify' }), h.record({ action: 'open_app', name: 'Notes' }), h.record({ action: 'dark_mode', mode: 'on' })]);
+  assert.strictEqual(JSON.parse(stored).length, 3);
+});

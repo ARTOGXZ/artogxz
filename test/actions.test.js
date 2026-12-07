@@ -236,6 +236,8 @@ test('reminder times: 24-hour, am/pm, dates, and the next such moment', () => {
   assert.strictEqual(parseWhen('5:30 pm', now).getTime(), new Date(2026, 10, 28, 17, 30).getTime());
   assert.strictEqual(parseWhen('12 am', now).getTime(), new Date(2026, 10, 29, 0, 0).getTime());
   assert.strictEqual(parseWhen('2026-12-01 09:15', now).getTime(), new Date(2026, 11, 1, 9, 15).getTime());
+  assert.strictEqual(parseWhen('2026-02-31 09:00', now), null); // no such day (not 3 March)
+  assert.strictEqual(parseWhen('2026-12-01 24:10', now), null);
   assert.strictEqual(parseWhen('13 pm', now), null);
   assert.strictEqual(parseWhen('soon', now), null);
 });
@@ -341,4 +343,20 @@ test('the new actions are parsed, described and offered only where they work', (
   assert.doesNotMatch(actionRules('darwin', []), /action="shortcut"/);
   assert.doesNotMatch(actionRules('win32', ['x']), /action="shortcut"|action="wifi"/);
   assert.match(actionRules('win32'), /action="lock_screen"/);
+});
+
+test('timers count by the clock: after the computer slept, they are set again from it', async () => {
+  // A stand-in clock that jumps ahead, as after an hour of sleep (setTimeout doesn't count it).
+  let clock = Date.now();
+  const a = new Actions({ platform: 'linux', run: async () => ({ code: 0, stdout: '', stderr: '' }), openPath: async () => '', openExternal: async () => {}, now: () => clock });
+  const fired = [];
+  a.on('timer', (t) => fired.push(t.label));
+  await a.perform({ action: 'timer', minutes: '30', label: 'Slept through' });
+  await a.perform({ action: 'timer', minutes: '90', label: 'Later' });
+  clock += 3600 * 1000;
+  a.resync();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepStrictEqual(fired, ['Slept through']);
+  assert.deepStrictEqual(a.list().map((t) => t.label), ['Later']);
+  a.stopAll();
 });

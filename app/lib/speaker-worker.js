@@ -7,6 +7,8 @@
 const path = require('path');
 
 let extractor = null;
+// Which build is loaded, for aeva.log when something goes wrong on a computer.
+process.send({ type: 'log', text: `worker: ${process.platform}-${process.arch}, node ${process.versions.node}, napi ${process.versions.napi || '?'}` });
 try {
   const sherpa = require(path.join(process.argv[2], 'sherpa-onnx-node'));
   extractor = new sherpa.SpeakerEmbeddingExtractor({ model: process.argv[3], numThreads: 2, debug: false, provider: 'cpu' });

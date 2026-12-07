@@ -41,6 +41,30 @@ function calibrate(selfScores) {
 
 const MIN_SECONDS = 1.5;
 
+// Only the speech: the quiet before and after (the microphone's pre-roll and the pause that ends
+// a recording) is cut off, so room noise doesn't go into the voice print. 30 ms frames; quiet =
+// under a tenth of the loudest frame. Nothing is cut when that would leave too little.
+function trimSilence(samples) {
+  const n = 480;
+  const frames = Math.floor(samples.length / n);
+  if (frames < 4) return samples;
+  const rms = new Float32Array(frames);
+  let max = 0;
+  for (let f = 0; f < frames; f++) {
+    let s = 0;
+    for (let i = f * n; i < (f + 1) * n; i++) s += samples[i] * samples[i];
+    rms[f] = Math.sqrt(s / n);
+    if (rms[f] > max) max = rms[f];
+  }
+  const bar = max * 0.1;
+  let a = 0;
+  let b = frames - 1;
+  while (a < b && rms[a] < bar) a++;
+  while (b > a && rms[b] < bar) b--;
+  const out = samples.subarray(Math.max(0, (a - 3) * n), Math.min(samples.length, (b + 4) * n)); // a little margin
+  return out.length >= MIN_SECONDS * 16000 ? out : samples;
+}
+
 class SpeakerId {
   // dir: models/speaker on the drive. store: { get(key), set(key, value) } (a SecretFile).
   // spawn(script, args): the worker (tests give a stand-in). log(text).
@@ -80,10 +104,15 @@ class SpeakerId {
       let child;
       try { child = this.spawn(path.join(__dirname, 'speaker-worker.js'), [this.dir, this.modelPath()]); } catch (err) { this.error = err.message; resolve(false); return; }
       this.child = child;
+      // What the native code says when it can't load (macOS: a refused library, a missing file):
+      // kept for Settings and aeva.log, so the reason is known.
+      let said = '';
+      if (child.stderr) child.stderr.on('data', (d) => { said = (said + d.toString('utf8')).slice(-2000); });
       const t = setTimeout(() => { this.error = 'voice recognition did not start in time'; resolve(false); }, this.timeoutMs);
       child.on('message', (m) => {
         if (m.type === 'ready') { clearTimeout(t); this.ready = true; this.error = ''; this.log(`[speaker] ready (${m.dim} numbers per voice print)`); resolve(true); return; }
         if (m.type === 'error') { clearTimeout(t); this.error = m.message; this.log(`[speaker] could not start: ${m.message}`); resolve(false); return; }
+        if (m.type === 'log') { this.log(`[speaker] ${String(m.text).slice(0, 300)}`); return; }
         if (m.type === 'embedding') {
           const p = this.pending.get(m.id);
           if (!p) return;
@@ -91,11 +120,14 @@ class SpeakerId {
           if (m.error) p.reject(new Error(m.error)); else p.resolve(norm(m.v));
         }
       });
-      child.on('exit', (code) => {
+      child.on('exit', (code, signal) => {
         clearTimeout(t);
         this.child = null;
         this.ready = false;
-        if (!this.error) this.error = `voice recognition stopped (code ${code})`;
+        const why = said.split('\n').map((x) => x.trim()).filter(Boolean).slice(-3).join(' | ').slice(0, 400);
+        if (!this.error || /stopped/.test(this.error)) this.error = `voice recognition stopped (${signal || `code ${code}`})${why ? `: ${why}` : ''}`;
+        else if (why && !this.error.includes(why.slice(0, 40))) this.error += ` (${why})`;
+        this.log(`[speaker] the worker stopped: ${this.error}`);
         for (const p of this.pending.values()) p.reject(new Error(this.error));
         this.pending.clear();
         resolve(false);
@@ -107,6 +139,7 @@ class SpeakerId {
   async embed(samples) {
     if (!(await this.start())) throw new Error(this.error || 'voice recognition is not available');
     if (!samples || samples.length < MIN_SECONDS * 16000) throw new Error('the recording is too short');
+    samples = trimSilence(samples);
     const id = ++this.seq;
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => { this.pending.delete(id); reject(new Error('no answer in time')); }, this.timeoutMs);
@@ -124,6 +157,7 @@ class SpeakerId {
     const self = [];
     for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) self.push(cosine(vs[i], vs[j]));
     const low = Math.min(...self);
+    this.log(`[speaker] enrolment: ${vs.length} recordings of ${good.map((c) => (c.length / 16000).toFixed(1)).join(', ')} s; alike: ${self.map((x) => x.toFixed(2)).join(', ')}`);
     if (low < 0.25) throw new Error('The recordings didn\'t sound like the same person (or there was a lot of noise). Try again somewhere quiet.');
     const p = { v: mean(vs), threshold: calibrate(self), self: Math.round(low * 100) / 100, n: vs.length, at: new Date().toISOString() };
     this.store.set('voiceprint', p);
@@ -145,4 +179,4 @@ class SpeakerId {
   stop() { if (this.child) { try { this.child.kill(); } catch { /* gone */ } } }
 }
 
-module.exports = { SpeakerId, calibrate, cosine, norm, mean, MIN_SECONDS };
+module.exports = { SpeakerId, calibrate, cosine, norm, mean, trimSilence, MIN_SECONDS };

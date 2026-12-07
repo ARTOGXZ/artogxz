@@ -9,6 +9,7 @@ const ENROLL_SENTENCES = [
   'Set a timer for ten minutes, then remind me to call my family this evening.',
 ];
 let enrolling = null; // { clips: [], index }
+let enrollError = ''; // why the last setup didn't work, shown in the box
 
 async function renderSpeakerBox() {
   const g = $('#speaker-group');
@@ -22,11 +23,15 @@ async function renderSpeakerBox() {
     c.append(el('span', 'label', `Sentence ${i + 1} of ${ENROLL_SENTENCES.length}: read it out at your usual distance from the mic`), el('div', 'speaker-sentence', `“${ENROLL_SENTENCES[i]}”`));
     const rec = el('button', 'btn', enrolling.listening ? 'Listening… (stops when you pause)' : 'Record');
     rec.disabled = Boolean(enrolling.listening);
-    rec.onclick = () => {
-      if (!canListen()) { toast('The microphone isn\'t ready (Settings → Voice).', 'error'); return; }
+    rec.onclick = async () => {
+      if (!canListen()) { toast('The microphone isn\'t ready: check Settings → Voice (a microphone must be connected, and Aeva allowed to use it).', 'error', 6000); return; }
+      if (listener.listening) { try { listener.cancel(); } catch { /* not listening */ } }
       enrolling.listening = true;
-      listener.listen({ source: 'enroll', noSpeechMs: 8000, preRollMs: 300, chimeOn: true });
       renderSpeakerBox();
+      const mine = enrolling;
+      await listener.listen({ source: 'enroll', noSpeechMs: 8000, preRollMs: 300, chimeOn: true });
+      // The microphone couldn't open: listen() returns without listening.
+      if (enrolling === mine && !listener.listening && mine.listening) { mine.listening = false; toast('The microphone couldn\'t be opened. Check that one is connected and that Aeva may use it.', 'error', 6000); renderSpeakerBox(); }
     };
     const cancel = el('button', 'btn ghost', 'Cancel');
     cancel.onclick = () => { enrolling = null; try { listener.cancel(); } catch { /* not listening */ } renderSpeakerBox(); };
@@ -44,7 +49,7 @@ async function renderSpeakerBox() {
   }
   const status = el('div', 'cell stack');
   status.append(el('span', 'label', st.enrolled ? `Your voice is set up (${new Date(st.at).toLocaleDateString()})` : 'Not set up yet'),
-    el('span', 'muted small', st.error ? `Voice recognition couldn't start on this computer: ${st.error}` : st.enrolled ? `Match needed: ${Math.round(st.threshold * 100)}%` : 'Read three sentences so Aeva knows your voice.'));
+    el('span', 'muted small', st.error ? `Voice recognition couldn't start on this computer: ${st.error}` : enrollError ? `The last try didn't work: ${enrollError}` : st.enrolled ? `Match needed: ${Math.round(st.threshold * 100)}%` : 'Read three sentences so Aeva knows your voice.'));
   g.append(status);
   if (st.enrolled) {
     const sw = el('label', 'cell');
@@ -68,6 +73,14 @@ async function renderSpeakerBox() {
   note.textContent = 'When this is on, a question picked up without pressing the button (the wake word, a reply after an answer, talking over her) is answered only if it sounds like you; other people and the TV are ignored. Pressing the mic button always works. The voice print is kept encrypted on this computer\'s key store and never leaves it.';
 }
 
+// Nothing was heard for 8 seconds while recording a sentence: let the user try again.
+function enrollNoSpeech() {
+  if (!enrolling) return;
+  enrolling.listening = false;
+  toast('I didn\'t hear anything. Press Record and read the sentence a little louder or closer to the microphone.', 'info', 5000);
+  renderSpeakerBox();
+}
+
 // A recording made for enrolment (app.js onQuestion sends it here).
 async function enrollPiece(samples) {
   if (!enrolling) return;
@@ -81,9 +94,15 @@ async function enrollPiece(samples) {
   const g = $('#speaker-group');
   if (g) g.replaceChildren(el('div', 'cell', el('span', 'muted', 'Learning your voice…')));
   const r = await pai.speaker('enroll', clips);
-  if (r.error) toast(r.error, 'error', 6000);
-  else { toast('Done: Aeva knows your voice now.', 'ok', 3500); saveSetting({ voiceOnlyMe: true }); }
+  if (r.error) {
+    toast(`Your voice couldn't be set up: ${r.error}`, 'error', 9000);
+    enrollError = r.error;
+  } else {
+    enrollError = '';
+    toast('Done: Aeva knows your voice now.', 'ok', 3500);
+    saveSetting({ voiceOnlyMe: true });
+  }
   renderSpeakerBox();
 }
 
-Object.assign(window, { renderSpeakerBox, enrollPiece });
+Object.assign(window, { renderSpeakerBox, enrollPiece, enrollNoSpeech });

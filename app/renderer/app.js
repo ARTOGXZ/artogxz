@@ -1,5 +1,5 @@
 'use strict';
-/* global renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -1331,7 +1331,10 @@ const listener = new PaiListen.Listener({
     interruption = { heard: speaker.spokenSoFar(), at: Date.now() };
     interrupt();
   },
-  onNoSpeech: (info) => { if (info && info.source === 'dictation' && dictation) endDictation(dictation); },
+  onNoSpeech: (info) => {
+    if (info && info.source === 'dictation' && dictation) endDictation(dictation);
+    if (info && info.source === 'enroll' && typeof enrollNoSpeech === 'function') enrollNoSpeech();
+  },
   onError: (e) => toast(micHelp(e), 'error', 9000),
   // The wake word couldn't open the microphone. With no microphone at all that is normal
   // (a Mac mini has none built in), so it is only shown in Settings → Voice; other

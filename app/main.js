@@ -440,7 +440,7 @@ const speakerId = new SpeakerId({
   store: new SecretFile({ dir: paths.data, name: 'voiceprint', cipher: keystore }),
   // Tests: a stand-in worker (PORTABLE_AI_SPEAKER_WORKER), as the native module can't run there.
   spawn: (script, args) => require('child_process').fork(process.env.PORTABLE_AI_SPEAKER_WORKER || script, args, {
-    execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   }),
   log: (m) => console.log(m),
 });

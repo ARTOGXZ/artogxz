@@ -63,3 +63,14 @@ test('voice print: when the native part can\'t load, it says why and blocks noth
   const missing = new SpeakerId({ dir: path.join(dir, 'nope'), store: { get: () => null, set: () => {} }, spawn: () => { throw new Error('should not start'); } });
   assert.strictEqual(missing.state().installed, false);
 });
+
+test('voice print: the quiet before and after the speech is cut off', () => {
+  const { trimSilence } = require('../app/lib/speaker');
+  const s = new Float32Array(16000 * 5);
+  for (let i = 16000; i < 16000 * 3.5; i++) s[i] = Math.sin(i / 8) * 0.3;
+  for (let i = 0; i < 16000; i++) s[i] = (Math.random() - 0.5) * 0.004;
+  const t = trimSilence(s);
+  assert.ok(t.length < s.length && t.length >= 16000 * 2.5 && t.length <= 16000 * 2.7, `${t.length / 16000} s`);
+  const short = Float32Array.from({ length: 16000 * 2 }, (_, i) => (i > 16000 && i < 20000 ? 0.3 : 0.001));
+  assert.strictEqual(trimSilence(short), short, 'too little left: nothing is cut');
+});

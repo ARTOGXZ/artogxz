@@ -459,6 +459,27 @@ function settingsTab() {
     };
     habitsList.append(forget);
   }).catch(() => { habitsList.replaceChildren(el('span', 'muted small', 'Couldn\'t read it.')); });
+  // What the user has taught Aeva by correcting her (lib/corrections.js), each with Remove.
+  box.append(el('p', 'group-title', 'What you have taught Aeva'));
+  const taughtBox = el('div', 'group');
+  const taughtList = el('div', 'cell stack');
+  taughtList.append(el('span', 'muted small', 'Loading…'));
+  taughtBox.append(taughtList);
+  box.append(taughtBox);
+  const showTaught = () => pai.learnedList().then((list) => {
+    taughtList.replaceChildren();
+    if (!list) { taughtList.append(el('span', 'muted small', 'Unlock the vault to see it.')); return; }
+    if (!list.length) { taughtList.append(el('span', 'muted small', 'Nothing yet. When you correct Aeva in a way that should last ("no, when I say music I mean Spotify", "call me Arto", "keep answers short from now on"), it shows here.')); return; }
+    for (const x of [...list].reverse()) {
+      const row = el('div', 'taught-row');
+      const rm = el('button', 'btn ghost small', 'Remove');
+      rm.onclick = async () => { rm.disabled = true; await pai.learnedRemove(x.id); showTaught(); };
+      row.append(el('span', 'small', x.rule), rm);
+      taughtList.append(row);
+    }
+  }).catch(() => { taughtList.replaceChildren(el('span', 'muted small', 'Couldn\'t read it.')); });
+  showTaught();
+  box.append(el('p', 'footnote', 'After you correct Aeva, the model decides whether it is something to remember (how you want things done) or a one-off fix of that answer; only the first is kept, as one short sentence, encrypted in this vault, and followed in later chats. "Learn from how I use Aeva" above turns this off too; nothing is learned in Incognito.'));
   box.append(el('p', 'footnote', 'Aeva keeps what you ask her to do on this computer (which app, which site, how long a timer, music and volume, devices) and when, encrypted in this vault, to understand "the usual" and pick sensible defaults. Never file names, searches, calendar events, pages or what you type. Say "Aeva, incognito mode" for a chat where nothing is saved, remembered or learned.'));
 
   // Lock automatically: on by default. Off, the vault stays open until "Lock now" or quitting.

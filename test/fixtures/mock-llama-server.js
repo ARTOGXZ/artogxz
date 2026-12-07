@@ -14,6 +14,11 @@ if (args.includes('--list-devices')) {
   for (const d of devices.split(';').filter(Boolean)) console.log(`  ${d}`);
   process.exit(0);
 }
+// An engine that doesn't accept a quantized V cache (lib/engine.js COMPACT).
+if (process.env.MOCK_REFUSE_COMPACT && args.includes('--cache-type-v')) {
+  console.error("error while handling argument \"--cache-type-v\": unsupported cache type");
+  process.exit(1);
+}
 if (process.env.MOCK_FAIL) {
   console.error(process.env.MOCK_FAIL);
   process.exit(1);
@@ -196,6 +201,11 @@ http.createServer((req, res) => {
           const skillEnum = ((r.response_format.json_schema.schema.properties || {}).skill || {}).enum;
           if (skillEnum) d.skill = /what does .* mean/i.test(q) && skillEnum.includes('explain-simply') ? 'explain-simply' : /tax document/i.test(q) && skillEnum.includes('find-open-file') ? 'find-open-file' : 'none';
           text = JSON.stringify(d);
+        }
+        // A correction (lib/corrections.js): lasting for "I meant Spotify", not for a wrong fact.
+        if (/teaches the assistant Aeva something to remember/.test(r.messages[0].content)) {
+          const latest = (said.match(/The user's latest message: (.*)$/s) || [])[1] || '';
+          text = /meant spotify/i.test(latest) ? JSON.stringify({ lasting: true, rule: 'When the user says music, they mean Spotify.' }) : '{"lasting":false,"rule":""}';
         }
         // The wake word (main.js decideFollowUp, kind wake): TV talk that only sounded like "Aeva".
         if (/Decide whether someone is talking to Aeva/.test(r.messages[0].content)) {

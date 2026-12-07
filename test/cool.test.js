@@ -53,3 +53,15 @@ test('faster answers: the helper model and the type llama.cpp b12822 needs for i
   assert.ok(!a.includes('--draft-max'), 'removed in b12822');
   assert.ok(!args({ ...base, draftPath: '/m/e2b.gguf', embedding: true }).includes('--spec-draft-model'));
 });
+
+test('compact conversation memory: 8-bit cache with flash attention, not for the note-search model', () => {
+  const { serverArgs: args, COMPACT, COMPACT_REFUSED } = require('../app/lib/engine');
+  const base = { modelPath: 'm.gguf', contextTokens: 8192, port: 1 };
+  const a = args({ ...base, compact: true });
+  assert.ok(a.join(' ').includes('-fa on --cache-type-k q8_0 --cache-type-v q8_0'));
+  assert.ok(!args(base).includes('--cache-type-k'));
+  assert.ok(!args({ ...base, compact: true, embedding: true }).includes('--cache-type-k'));
+  assert.deepStrictEqual(COMPACT.slice(0, 2), ['-fa', 'on']);
+  assert.match('error while handling argument "--cache-type-v": unsupported cache type', COMPACT_REFUSED);
+  assert.doesNotMatch('failed to allocate buffer: out of memory', COMPACT_REFUSED);
+});

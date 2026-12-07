@@ -929,3 +929,7 @@ html.swapping *, html.swapping *::before, html.swapping *::after { transition: n
 .message-card .field { margin-top: 6px; }
 .message-card textarea.field { resize: vertical; }
 .speaker-sentence { font-size: 15px; line-height: 1.4; padding: 6px 0; }
+
+/* Settings → Vault: what the user taught Aeva (renderer/vault-ui.js) */
+.taught-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; }
+.taught-row .small { flex: 1; min-width: 0; }

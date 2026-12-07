@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('pai', {
   setIncognito: (on) => ipcRenderer.invoke('incognito:set', Boolean(on)),
   habitsList: () => ipcRenderer.invoke('habits:list'),
   habitsForget: () => ipcRenderer.invoke('habits:forget'),
+  learnedList: () => ipcRenderer.invoke('learned:list'),
+  learnedRemove: (id) => ipcRenderer.invoke('learned:remove', id),
   captureScreen: () => ipcRenderer.invoke('screen:capture'),
   showPoints: (req) => ipcRenderer.invoke('points:show', req),
   hidePoints: () => ipcRenderer.send('points:hide'),

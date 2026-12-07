@@ -120,6 +120,31 @@ async function ask(win, text) {
   await click(`${base}/page9`);
   assert.ok((await habitsList()).some((t) => /4 times/.test(t)), 'learning again after Incognito');
   ok('learning resumes after Incognito');
+
+  // A correction that should last is kept (lib/corrections.js); a one-off fix isn't.
+  const learnedRules = () => win.evaluate(() => pai.learnedList());
+  await ask(win, 'play some music');
+  await ask(win, 'No, I meant Spotify');
+  for (let i = 0; i < 40 && !(await learnedRules()).length; i++) await win.waitForTimeout(250);
+  const rules = await learnedRules();
+  assert.deepStrictEqual(rules.map((x) => x.rule), ['When the user says music, they mean Spotify.']);
+  assert.ok(await win.evaluate(() => [...document.querySelectorAll('#toasts .toast')].some((t) => /Noted for next time: When the user says music/.test(t.textContent))), 'told');
+  await ask(win, 'No, that\'s wrong, the capital of Australia is Canberra');
+  await win.waitForTimeout(1500);
+  assert.strictEqual((await learnedRules()).length, 1, 'a one-off fix is not kept');
+  assert.ok(!/Spotify/.test(fs.readFileSync(path.join(root, 'Aeva System', 'data', 'logs', 'aeva.log'), 'utf8')), 'the rule is not in the plain-text log');
+  ok('"No, I meant Spotify" is kept for next time (and said so); a one-off fix is not; the log has no rule');
+  await win.evaluate(() => { document.querySelector('#input').value = 'Aeva, incognito mode'; send(); });
+  await win.waitForTimeout(800);
+  assert.strictEqual(await win.evaluate(() => app.incognito), true, 'incognito on');
+  await ask(win, 'No, I meant Spotify for podcasts too');
+  await win.waitForTimeout(1500);
+  assert.strictEqual((await learnedRules()).length, 1, 'nothing learned in Incognito');
+  await win.evaluate(() => { document.querySelector('#input').value = 'exit incognito mode'; send(); });
+  await win.waitForTimeout(800);
+  assert.strictEqual(await win.evaluate((id) => pai.learnedRemove(id), rules[0].id), true);
+  assert.deepStrictEqual(await learnedRules(), []);
+  ok('nothing is learned in Incognito; a rule can be removed');
   await app.close();
   server.close();
   console.log(`all incognito and habit checks passed (screenshot in ${root})`);

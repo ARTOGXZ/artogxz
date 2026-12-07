@@ -1914,6 +1914,20 @@ function renderDevice() {
   gc.append(coolRow);
   body.append(gc, el('p', 'footnote', 'Puts less load on the computer, so it should stay cooler and quieter (not measured), and answers come a bit slower: the AI uses fewer processor threads and smaller batches, waits 5 s between answers, and takes 10 s breaks while making the morning summary. The 12B models are used only if you choose one below; otherwise Gemma 4 E4B. Turning it on or off reloads the model.'));
 
+  // Compact conversation memory (lib/engine.js COMPACT): the KV cache at 8 bits.
+  const gm = el('div', 'group');
+  const memRow = el('label', 'cell');
+  const memSw = el('input', 'switch');
+  memSw.type = 'checkbox';
+  memSw.id = 'set-compact';
+  memSw.checked = settings.compactMemory !== false;
+  memSw.onchange = (e) => saveSetting({ compactMemory: e.target.checked });
+  memRow.append(el('span', 'label', 'Compact conversation memory'), memSw);
+  gm.append(memRow);
+  const cm = app.plan && app.plan.compact;
+  const cmState = cm ? (cm.on ? ' In use now.' : cm.why && cm.why !== 'turned off in Settings' ? ` Not in use: ${cm.why}.` : '') : '';
+  body.append(gm, el('p', 'footnote', `The conversation the AI keeps in memory while it answers is stored at 8 bits instead of 16, about half the memory, so long chats and documents need less RAM. The quality difference is usually too small to notice; turn it off if answers seem worse. Turning it on or off reloads the model.${cmState}`));
+
   // Faster answers (main.js draftFor): a small helper model drafts, the big one checks.
   const gf = el('div', 'group');
   const fastRow = el('label', 'cell');
@@ -1982,7 +1996,7 @@ function renderVoiceSetting() {
   const sel = $('#set-voice');
   // Every Kokoro voice ships in one file, so list them even while the voice is still loading.
   const missing = v.available === false && v.error;
-  const ids = v.ready && v.voices.length ? v.voices : PaiSpeech.VOICES.map(([id]) => id);
+  const ids = (v.ready || v.asleep) && v.voices && v.voices.length ? v.voices : PaiSpeech.VOICES.map(([id]) => id);
   const options = missing ? [] : PaiSpeech.femaleVoices(ids).map((x) => [x.id, x.label]);
   options.push(['system', 'This computer\'s voice']);
   const want = settings.voiceName || 'af_heart';
@@ -1993,6 +2007,7 @@ function renderVoiceSetting() {
   $('#set-speak').checked = Boolean(settings.speakAnswers);
   let status;
   if (v.ready) status = 'A natural voice that runs offline on this computer.';
+  else if (v.asleep && !v.starting) status = 'A natural voice that runs offline on this computer. Unloaded after 10 minutes unused to free memory; it loads again (a few seconds) when Aeva next speaks.';
   else if (v.starting || (v.available !== false && !v.error)) status = 'The natural voice is loading…';
   else status = `The natural voice isn't available${v.error ? ` (${v.error})` : ''}, so this computer's voice is used.`;
   $('#voice-status').textContent = status;

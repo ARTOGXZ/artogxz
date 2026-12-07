@@ -38,6 +38,8 @@ function killChatEngine() {
   const phase = () => win.evaluate(() => typeof app !== 'undefined' && app.phase).catch(() => '');
   const waitPhase = async (want, ms = 40000) => { for (let i = 0; i < ms / 250 && (await phase()) !== want; i++) await win.waitForTimeout(250); return phase(); };
   assert.strictEqual(await waitPhase('ready'), 'ready');
+  assert.deepStrictEqual(await win.evaluate(() => app.plan.compact), { on: true, why: '' });
+  ok('compact conversation memory is on by default');
 
   killChatEngine();
   for (let i = 0; i < 40 && (await phase()) === 'ready'; i++) await win.waitForTimeout(100);
@@ -53,5 +55,19 @@ function killChatEngine() {
   assert.strictEqual(await waitPhase('error', 10000), 'error');
   ok('a second crash within 10 minutes shows the error (no restart loop)');
   await app.close();
+
+  // An engine that refuses the 8-bit cache: started again without it, and Settings says why.
+  const app2 = await _electron.launch({
+    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', MOCK_REFUSE_COMPACT: '1' },
+  });
+  const win2 = await app2.firstWindow();
+  for (let i = 0; i < 160 && (await win2.evaluate(() => typeof app !== 'undefined' && app.phase).catch(() => '')) !== 'ready'; i++) await win2.waitForTimeout(250);
+  const c = await win2.evaluate(() => app.plan.compact);
+  assert.strictEqual(c.on, false);
+  assert.match(c.why, /refused it: .*cache-type-v/);
+  ok('an engine that refuses compact memory starts without it, and says why');
+  await app2.close();
   console.log('all engine-restart checks passed');
 })().catch((e) => { console.error(e); process.exit(1); });

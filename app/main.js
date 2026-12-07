@@ -16,7 +16,8 @@ const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
 const { ThermalGuard, LEVELS } = require('./lib/thermal');
 const { loadCatalog, installedModels, plan: makePlan, modelFiles } = require('./lib/catalog');
-const { Engine } = require('./lib/engine');
+const { Engine, COMPACT_REFUSED } = require('./lib/engine');
+const MemUse = require('./lib/memuse');
 const { Store, readJson, writeJson } = require('./lib/store');
 const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
@@ -131,6 +132,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   skillsAuto: true,     // use a skill by itself when the question matches it (lib/skills.js)
   coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
   fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
+  compactMemory: true,  // the engine keeps the conversation at 8 bits (about half the memory; lib/engine.js COMPACT)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   sttModel: 'accurate', // 'accurate' (Parakeet) or 'fast' (Moonshine tiny), when both are on the drive
@@ -165,6 +167,24 @@ let incognito = false;
 // What the user asks Aeva to do, to learn their habits (lib/habits.js); in the vault only.
 const { Habits } = require('./lib/habits');
 const habits = new Habits({ vault, enabled: () => settings.get().learnHabits !== false && !incognito });
+// Corrections that should last (lib/corrections.js): same rules as habits.
+const Corrections = require('./lib/corrections');
+const corrections = new Corrections.Corrections({ vault, enabled: () => settings.get().learnHabits !== false && !incognito });
+async function learnFromCorrection(correction, last) {
+  let text = '';
+  for await (const d of engine.chat({
+    messages: Corrections.prompt(correction, last), maxTokens: 120, thinking: false, temperature: 0,
+    responseFormat: { type: 'json_schema', json_schema: { name: 'learned', schema: Corrections.SCHEMA } },
+  })) text += d.content || '';
+  const rule = Corrections.parse(text);
+  if (!rule) { console.log('[learned] a correction, nothing lasting'); return null; }
+  const e = await corrections.add(rule);
+  if (e) {
+    console.log('[learned] a correction was kept'); // not the rule: the log is plain text on the drive
+    publish({ notice: { id: `learned-${e.id}`, text: `Noted for next time: ${e.rule} (Settings → Vault to remove it)`, kind: 'ok' } });
+  }
+  return e;
+}
 const learn = (a) => habits.record(a).catch((err) => console.log(`[habits] not kept: ${err.message}`));
 // Everything Aeva did, with Undo where it's clear (lib/activity.js). Encrypted; not in Incognito.
 const Activity = require('./lib/activity');
@@ -1250,6 +1270,19 @@ function draftFor(model, installed, hw) {
 
 // gen: which boot this is. A newer boot (another model chosen meanwhile) makes this one stop
 // trying: otherwise each would stop the other's engine and fall back to a smaller model.
+// The engine with compact conversation memory; if it refuses those settings (an older engine,
+// a chip without flash attention), the same engine and model again without them.
+async function startCompact(opts, gen) {
+  if (!opts.compact) return { ...(await engine.start(opts)), compact: false };
+  try {
+    return { ...(await engine.start(opts)), compact: true };
+  } catch (err) {
+    if (gen !== bootGen || !COMPACT_REFUSED.test(err.message)) throw err;
+    const why = err.message.split('\n').find((l) => COMPACT_REFUSED.test(l)) || err.message.split('\n')[0];
+    console.error(`[engine] compact memory refused (${why.slice(0, 160)}); starting without it`);
+    return { ...(await engine.start({ ...opts, compact: false })), compact: false, compactRefused: `the engine refused it: ${why.slice(0, 120)}` };
+  }
+}
 async function startEngine(hw, installed, gen) {
   const cool = Boolean(settings.get().coolMode);
   let plan = makePlan(catalog, installed, hw.budget, heatModel || settings.get().modelOverride, { cool });
@@ -1266,6 +1299,7 @@ async function startEngine(hw, installed, gen) {
       const { draft, why } = draftFor(model, installed, hw);
       const opts = {
         engineDir, modelPath: files.model, mmprojPath: files.mmproj, contextTokens: plan.tier.contextTokens,
+        compact: settings.get().compactMemory !== false,
         // Keep it cool: a third of the processor threads (at least 2).
         cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
       };
@@ -1273,20 +1307,21 @@ async function startEngine(hw, installed, gen) {
         let r;
         if (draft) {
           try {
-            r = await engine.start({ ...opts, draftPath: modelFiles(draft, paths.models).model });
+            r = await startCompact({ ...opts, draftPath: modelFiles(draft, paths.models).model }, gen);
           } catch (err) {
             // The helper may not load (memory, an engine that refuses it): start without it.
             if (gen !== bootGen) throw err;
             console.error(`[engine] with the helper model ${draft.id}: ${err.message.split('\n')[0]}; starting without it`);
-            r = { ...(await engine.start(opts)), helperFailed: err.message.split('\n')[0] };
+            r = { ...(await startCompact(opts, gen)), helperFailed: err.message.split('\n')[0] };
           }
         } else {
-          r = await engine.start(opts);
+          r = await startCompact(opts, gen);
         }
         plan.draft = draft
           ? { id: draft.id, name: draft.name, active: Boolean(r.speculative), why: r.helperFailed ? `it could not be loaded (${r.helperFailed})` : r.speculative ? '' : 'the engine did not use it (the two models may not match)' }
           : { id: null, name: '', active: false, why };
         if (draft) console.log(`[engine] helper model ${draft.id}: ${plan.draft.active ? 'in use' : `not used: ${plan.draft.why}`}`);
+        plan.compact = { on: Boolean(r.compact), why: r.compactRefused || (opts.compact ? '' : 'turned off in Settings') };
         return { plan, inputs: r.inputs, engineDir };
       } catch (err) {
         if (gen !== bootGen) throw new Error('superseded');
@@ -1945,6 +1980,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       try {
         const hb = await habits.patternsBlock();
         if (hb) memoryBlock = [memoryBlock, hb].filter(Boolean).join('\n');
+        const taught = await corrections.block();
+        if (taught) memoryBlock = [memoryBlock, taught].filter(Boolean).join('\n');
       } catch (err) {
         console.error(`[habits] ${err.message}`);
       }
@@ -2408,6 +2445,14 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,
     });
+    // A correction ("no, I meant Spotify", "call me Arto from now on"): after the answer, the
+    // model decides whether it is worth remembering (lib/corrections.js). Not awaited.
+    if (local && !incognito && !ignored && Corrections.looksLikeCorrection(questionText) && corrections.enabled() && corrections.available) {
+      const text = (m) => (m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '');
+      const n = history.length;
+      const last = { question: history[n - 3] && history[n - 3].role === 'user' ? text(history[n - 3]) : '', answer: history[n - 2] && history[n - 2].role === 'assistant' ? text(history[n - 2]) : '' };
+      learnFromCorrection(questionText, last).catch((err) => console.log(`[learned] ${err.message}`));
+    }
   } catch (err) {
     if (controller.signal.aborted) reply({ type: 'done', stopped: true, actions: doneSteps, note: controller.signal.reason === 'heat' ? 'Stopped so the computer can cool down' : '' });
     else reply({ type: 'error', message: err.message });
@@ -2563,17 +2608,19 @@ ipcMain.handle('incognito:set', (_e, on) => {
 // Settings → Vault: what Aeva has noticed, and forgetting it.
 ipcMain.handle('habits:list', async () => (habits.available ? (await habits.patterns()).map((p) => p.text) : null));
 ipcMain.handle('habits:forget', () => habits.forgetAll());
+ipcMain.handle('learned:list', async () => (corrections.available ? corrections.list() : null));
+ipcMain.handle('learned:remove', (_e, id) => (id === '*' ? corrections.clear().then(() => true) : corrections.remove(String(id))));
 
 ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -2587,7 +2634,8 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('sttModel' in clean) { stt.reload(); publish({ stt: stt.state() }); }
   if ('browserStaySignedIn' in clean) { if (clean.browserStaySignedIn) browser.save(true); else browser.forgetSaved(); sendBrowserState(); }
   // Keep it cool changes the engine's settings and maybe the model: load it again.
-  if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)) {
+  if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)
+    || ('compactMemory' in clean && clean.compactMemory !== before.compactMemory)) {
     for (const c of active.values()) c.abort();
     boot();
   }
@@ -2981,6 +3029,23 @@ function selfTestChecks(fromWindow = {}) {
       if (!b || !b.folder) return { ok: true, warn: true, detail: `${vault.unlocked ? 'unlocked' : 'locked'}; no backup folder chosen (Settings → Private vault)` };
       return { ok: b.reachable, warn: b.reachable && b.overdue, detail: `${vault.unlocked ? 'unlocked' : 'locked'}; last backup ${b.last ? `${Math.round((Date.now() - b.last) / 86400000)} days ago` : 'never'}${b.reachable ? '' : '; the backup folder can\'t be reached'}` };
     } },
+    { id: 'memory', group: 'This computer', name: 'Memory use', run: async () => {
+      // What each of Aeva's parts takes now (lib/memuse.js), and what the computer has free.
+      const pid = (e) => (e.running && e.proc ? e.proc.pid : 0);
+      const parts = [['chat model', pid(engine)], ['natural voice', pid(voiceEngine)], ['note search', pid(embedEngine)], ['voice recognition', speakerId.child ? speakerId.child.pid : 0]];
+      const sizes = await MemUse.memoryOf(parts.map(([, p]) => p), { run });
+      let appBytes = 0;
+      try { for (const m of app.getAppMetrics()) appBytes += (m.memory && m.memory.workingSetSize ? m.memory.workingSetSize : 0) * 1024; } catch { /* not read */ }
+      const shown = parts.map(([name, p]) => (p ? (sizes[p] != null ? `${name} ${MemUse.mb(sizes[p])}` : `${name} running (size not read)`) : `${name} not loaded`));
+      if (appBytes) shown.push(`Aeva's windows and browser ${MemUse.mb(appBytes)}`);
+      const total = Object.values(sizes).reduce((a, b) => a + b, 0) + appBytes;
+      const free = require('os').freemem();
+      const all = require('os').totalmem();
+      const c = state.plan && state.plan.compact;
+      const compact = c ? (c.on ? 'compact conversation memory on' : `compact conversation memory off${c.why ? ` (${c.why})` : ''}`) : '';
+      // macOS counts file cache as used, so "free" is low there even when memory is fine: a warning only under 0.5 GB.
+      return { ok: Boolean(sizes[pid(engine)] != null || !pid(engine)), warn: free < 512 * 1024 ** 2, detail: `${MemUse.mb(total)} in all: ${shown.join(', ')}. Computer: ${MemUse.gb(all)}, ${MemUse.gb(free)} free${compact ? `; ${compact}` : ''}` };
+    } },
     { id: 'drive', group: 'This computer', name: 'Free space on the drive', run: async () => {
       const st = fs.statfsSync(paths.root);
       const gb = (st.bavail * st.bsize) / 1e9;
@@ -3123,6 +3188,26 @@ thermal.on('level', (level) => {
 
 // ---------- voice ----------
 
+// Helper models (the natural voice and the note search) stop after 10 minutes unused, to give
+// their memory back, and load again (a few seconds) the next time they are needed.
+const HELPER_IDLE_MS = Number(process.env.PORTABLE_AI_HELPER_IDLE_MS) || 10 * 60 * 1000;
+const helpers = { voice: { used: 0, busy: 0, asleep: false }, embed: { used: 0, busy: 0, asleep: false, indexed: false } };
+function idleHelpers() {
+  const now = Date.now();
+  if (voiceEngine.running && !voiceStarting && !helpers.voice.busy && now - helpers.voice.used > HELPER_IDLE_MS) {
+    helpers.voice.asleep = true;
+    voiceEngine.stop().catch(() => {});
+    publish({ voice: { ...state.voice, ready: false, asleep: true } });
+    console.log(`[helpers] the natural voice was unloaded after ${Math.round(HELPER_IDLE_MS / 60000)} min unused (loads again when Aeva speaks)`);
+  }
+  if (embedEngine.running && !embedStarting && !helpers.embed.busy && now - helpers.embed.used > HELPER_IDLE_MS) {
+    helpers.embed.asleep = true;
+    embedEngine.stop().catch(() => {});
+    console.log(`[helpers] the note search model was unloaded after ${Math.round(HELPER_IDLE_MS / 60000)} min unused (loads again when needed)`);
+  }
+}
+setInterval(idleHelpers, Math.max(1000, Math.min(60000, HELPER_IDLE_MS / 4))).unref();
+
 let voiceStarting = null;
 function voiceFiles() {
   const v = catalog.voice;
@@ -3146,6 +3231,8 @@ function startVoice() {
     try {
       await voiceEngine.start({ engineDir: state.hw.engineDir, modelPath: files.model, mmprojPath: files.mmproj, contextTokens: 2048, timeoutMs: 3 * 60 * 1000 });
       publish({ voice: { available: true, ready: true, voices: await voiceEngine.voices(), error: null } });
+      helpers.voice.used = Date.now();
+      helpers.voice.asleep = false;
       return true;
     } catch (err) {
       publish({ voice: { available: true, ready: false, voices: [], error: err.message.split('\n')[0] } });
@@ -3167,10 +3254,16 @@ function startEmbed() {
   if (embedStarting) return embedStarting;
   embedStarting = (async () => {
     try {
+      if (helpers.embed.asleep) console.log('[memory] loading the note search model again');
       await embedEngine.start({ engineDir: state.hw.engineDir, modelPath: model, contextTokens: 2048, embedding: true, timeoutMs: 2 * 60 * 1000 });
       embedReady = true;
-      console.log('[memory] note search by meaning is ready');
-      memory.indexNotes().catch((err) => console.log(`[memory] indexing notes: ${err.message}`));
+      helpers.embed.used = Date.now();
+      if (!helpers.embed.indexed) {
+        helpers.embed.indexed = true;
+        console.log('[memory] note search by meaning is ready');
+        memory.indexNotes().catch((err) => console.log(`[memory] indexing notes: ${err.message}`));
+      }
+      helpers.embed.asleep = false;
       return true;
     } catch (err) {
       console.log(`[memory] note search model did not start: ${err.message.split('\n')[0]}`);
@@ -3185,8 +3278,19 @@ embedEngine.on('exit', () => { embedReady = false; });
 // The small embedding model: finds vault notes by meaning, and picks skills.
 const embedder = {
   model: catalog.embed ? catalog.embed.file : '',
-  ready: () => embedReady && embedEngine.running,
-  embed: (texts) => embedEngine.embed(texts),
+  // Ready also while it is unloaded to save memory: it worked, and embed() loads it again.
+  ready: () => embedReady && (embedEngine.running || helpers.embed.asleep),
+  embed: async (texts) => {
+    helpers.embed.used = Date.now();
+    helpers.embed.busy++;
+    try {
+      if (!embedEngine.running) {
+        await startEmbed();
+        if (!embedEngine.running) throw new Error('the note search model did not start');
+      }
+      return await embedEngine.embed(texts);
+    } finally { helpers.embed.busy--; helpers.embed.used = Date.now(); }
+  },
   queryPrefix: catalog.embed ? catalog.embed.queryPrefix : '',
   documentPrefix: catalog.embed ? catalog.embed.documentPrefix : '',
   minSimilarity: catalog.embed ? catalog.embed.minSimilarity : 0.6,
@@ -3197,6 +3301,11 @@ memory.setEmbedder(embedder);
 ipcMain.handle('voice:speak', (_e, req) => speak(req || {}));
 async function speak({ text, voice, speed }) {
   lastActivity = Date.now();
+  helpers.voice.used = Date.now();
+  helpers.voice.busy++;
+  try { return await speakNow({ text, voice, speed }); } finally { helpers.voice.busy--; helpers.voice.used = Date.now(); }
+}
+async function speakNow({ text, voice, speed }) {
   if (!(await startVoice())) return { fallback: true, error: state.voice.error };
   const voices = state.voice.voices || [];
   const v = voices.includes(voice) ? voice : (voices.includes(catalog.voice.defaultVoice) ? catalog.voice.defaultVoice : voices[0]);

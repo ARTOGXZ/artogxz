@@ -18,12 +18,12 @@ test('decision: commands come back as the app\'s own actions', () => {
 test('decision: unusable or not allowed commands fall back to answering', () => {
   for (const a of [{ action: 'timer' }, { action: 'open_app', name: '' }, { action: 'open_url', url: 'javascript:alert(1)' }, { action: 'copy', text: 'x' },
     { action: 'browser_click', n: 3 }, { action: 'find_file', query: 'tax' }, { action: 'none' }])
-    assert.deepStrictEqual(D.parse(JSON.stringify({ next: 'action', query: '', action: a })), { next: 'answer', query: '', action: null }, JSON.stringify(a));
-  assert.deepStrictEqual(D.parse('not json'), { next: 'answer', query: '', action: null });
+    assert.deepStrictEqual(D.parse(JSON.stringify({ next: 'action', query: '', action: a })), { next: 'answer', query: '', action: null, skill: '' }, JSON.stringify(a));
+  assert.deepStrictEqual(D.parse('not json'), { next: 'answer', query: '', action: null, skill: '' });
   // Not allowed in this answer (computer actions off / web search off).
   assert.strictEqual(D.parse(JSON.stringify({ next: 'action', query: '', action: { action: 'lock_screen' } }), { canAct: false }).action, null);
   assert.strictEqual(D.parse(JSON.stringify({ next: 'search', query: 'OpenAI CEO', action: { action: 'none' } }), { canSearch: false }).next, 'answer');
-  assert.deepStrictEqual(D.parse(JSON.stringify({ next: 'search', query: 'OpenAI CEO 2026', action: { action: 'none' } })), { next: 'search', query: 'OpenAI CEO 2026', action: null });
+  assert.deepStrictEqual(D.parse(JSON.stringify({ next: 'search', query: 'OpenAI CEO 2026', action: { action: 'none' } })), { next: 'search', query: 'OpenAI CEO 2026', action: null, skill: '' });
 });
 
 test('decision: the format only offers what is allowed, and the prompt carries the context', () => {
@@ -38,4 +38,25 @@ test('decision: the format only offers what is allowed, and the prompt carries t
   assert.match(m[0].content, /Aeva's own browser/);
   assert.match(m[0].content, /currently shows "Maps"/);
   assert.match(m[1].content, /Aeva: Hi\n\nThe user's latest message: turn on the lights/);
+});
+
+test('decision: worked examples for the commands a small model skips', () => {
+  const sys = D.prompt('x', [], { canAct: true, canSearch: true, linksInAeva: true })[0].content;
+  for (const re of [/"action":"timer","minutes":10/, /"action":"remind","at":"18:00"/, /"action":"volume","change":"down"/, /"action":"volume","level":30/, /"open_url","url":"https:\/\/www.youtube.com"/, /"next":"search"/])
+    assert.match(sys, re);
+  // Without computer actions: no command examples.
+  assert.doesNotMatch(D.prompt('x', [], { canAct: false, canSearch: true })[0].content, /"action":"timer"/);
+});
+
+test('decision: the skill is chosen in the same call, only from the offered ones', () => {
+  const skills = [{ id: 'explain-simply', name: 'Explain simply', when: 'when I ask what something means' }, { id: 'find-open-file', name: 'Find a file', when: 'when I ask where a file is' }];
+  const sc = D.schema({ canAct: true, canSearch: true, skills });
+  assert.deepStrictEqual(sc.properties.skill.enum, ['explain-simply', 'find-open-file', 'none']);
+  assert.ok(sc.required.includes('skill'));
+  assert.strictEqual(D.schema({ canAct: true, canSearch: true }).properties.skill, undefined);
+  assert.match(D.prompt('x', [], { skills })[0].content, /"explain-simply" \(Explain simply: use when I ask what something means\)/);
+  const ids = skills.map((x) => x.id);
+  assert.strictEqual(D.parse(JSON.stringify({ next: 'answer', query: '', action: { action: 'none' }, skill: 'explain-simply' }), { skills: ids }).skill, 'explain-simply');
+  assert.strictEqual(D.parse(JSON.stringify({ next: 'answer', query: '', action: { action: 'none' }, skill: 'none' }), { skills: ids }).skill, '');
+  assert.strictEqual(D.parse(JSON.stringify({ next: 'answer', query: '', action: { action: 'none' }, skill: 'made-up' }), { skills: ids }).skill, '');
 });

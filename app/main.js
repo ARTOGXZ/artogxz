@@ -438,11 +438,13 @@ const { SpeakerId } = require('./lib/speaker');
 const speakerId = new SpeakerId({
   dir: process.env.PORTABLE_AI_SPEAKER_DIR || path.join(paths.models, 'speaker'),
   modelFile: catalog.speaker ? catalog.speaker.model.file : '',
+  modelSize: catalog.speaker && !process.env.PORTABLE_AI_SPEAKER_DIR ? catalog.speaker.model.size : 0,
+  modelSha256: catalog.speaker && !process.env.PORTABLE_AI_SPEAKER_DIR ? catalog.speaker.model.sha256 : '',
   allowSmall: Boolean(process.env.PORTABLE_AI_SPEAKER_DIR), // tests: a stand-in model file
   store: new SecretFile({ dir: paths.data, name: 'voiceprint', cipher: keystore }),
   // Tests: a stand-in worker (PORTABLE_AI_SPEAKER_WORKER), as the native module can't run there.
   spawn: (script, args) => require('child_process').fork(process.env.PORTABLE_AI_SPEAKER_WORKER || script, args, {
-    execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    execPath: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   }),
   log: (m) => console.log(m),
 });
@@ -558,6 +560,8 @@ async function runRoutineStep(a) {
 async function routineStepInner(a) {
   const label = DoTags.describe(a);
   const inAeva = settings.get().linksInAeva !== false;
+  const webApp = a.action === 'open_app' && inAeva ? BrowserIntent.websiteForApp(a.name) : '';
+  if (webApp) a = { action: 'open_url', url: webApp };
   if (a.action === 'open_url' && inAeva) {
     const r = await browser.perform({ action: 'browser_open', url: a.url }, label);
     browser.setWorking(false);
@@ -1941,16 +1945,17 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const questionHasOutside = Boolean(lastUserMsg && hasOutsideContent(lastUserMsg.parts));
     // Asked to make a template or a skill: how to write it as a draft for the user to approve.
     const wantsDraft = /\b(templates?|skills?)\b/i.test(questionText);
+    // The skill is picked after the decision below (the model chooses it there, in the same call);
+    // by meaning (embeddings) only when there is no decision. One the user chose is used as is.
     let activeSkill = chosenSkill;
     let skillHow = chosenSkill ? 'chosen' : '';
-    if (!activeSkill && !template && !wantsDraft && settings.get().skillsAuto !== false && questionText.trim()) {
-      const m = await skills.match(questionText, { embedder });
-      if (m) { activeSkill = m.skill; skillHow = m.how; }
-    }
-    if (activeSkill) {
+    const skillAuto = !activeSkill && !template && !wantsDraft && settings.get().skillsAuto !== false && Boolean(questionText.trim());
+    const skillShown = () => {
+      if (!activeSkill) return;
       console.log(`[skills] using "${activeSkill.name}" (${skillHow})`);
       reply({ type: 'skill', skill: { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } });
-    }
+    };
+    if (activeSkill) skillShown();
     const canCalendar = canAct && gcal.connected;
     const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
@@ -1973,12 +1978,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // looked up on the web first.
     const placeAsked = canBrowseHere && !siteHint && BrowserIntent.placeQuestion(questionText);
     const browserNote = canBrowseHere && (browser.isOpen || siteHint || placeAsked) ? browserContextNote(siteHint, placeAsked) : '';
-    const liveNote = [live.contextNote(), canAct ? actions.note() : '', browserNote, notes, template ? noteFor(template) : '',
+    const liveNote = () => [live.contextNote(), canAct ? actions.note() : '', browserNote, notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
-      system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote,
+      system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote: liveNote(),
     });
     let tokensPerSecond;
     let firstWordAt = 0;
@@ -2009,6 +2014,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         // default browser in Settings. The same rules as browser_open apply below.
         // Unless the user named a browser ("open it in Safari"): then that browser, after Confirm.
         const askedBrowser = namedBrowser(questionText);
+        // "Open the app YouTube": a website, so its page, in Aeva's browser.
+        const webApp = a.action === 'open_app' && !askedBrowser && settings.get().linksInAeva !== false ? BrowserIntent.websiteForApp(a.name) : '';
+        if (webApp) a = { action: 'open_url', url: webApp };
         if (a.action === 'open_url' && askedBrowser) a = { action: 'open_url', url: a.url, app: askedBrowser };
         else if (a.action === 'open_url' && settings.get().linksInAeva !== false) a = { action: 'browser_open', url: a.url };
         // "Open Safari / the browser" when the user didn't name Safari (small models reach for it
@@ -2226,12 +2234,19 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // first, or do a command first. The command runs now (with the usual Confirm rules), so a
     // small model that would only *say* "Opening Spotify" can't leave it undone.
     const checkFacts = canSearch && settings.get().factCheck !== false;
-    if ((checkFacts || canAct) && !template && !pageAsked && !siteHint && !placeAsked
+    let decided = false;
+    if ((checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
       && Decide.worthAsking(realQuestion, { outside: questionHasOutside })) {
       const started = Date.now();
-      const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts }, controller.signal);
+      // A skill named in the question ("use my weekly plan skill") needs no choosing.
+      const named = skillAuto ? skills.named(questionText) : null;
+      const offer = skillAuto && !named ? skills.list().filter((x) => x.on) : [];
+      const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts, skills: offer }, controller.signal);
       timing.decide = Date.now() - started;
-      console.log(`[decide] ${d.next}${d.action ? ` ${d.action.action}` : ''} (${timing.decide} ms)`);
+      decided = true;
+      if (named) { activeSkill = named; skillHow = 'name'; } else if (d.skill) { activeSkill = offer.find((x) => x.id === d.skill) || null; skillHow = 'decided'; }
+      if (skillAuto) skillShown();
+      console.log(`[decide] ${d.next}${d.action ? ` ${d.action.action}` : ''}${offer.length ? `, skill ${d.skill || 'none'}` : ''} (${timing.decide} ms)`);
       const query = d.next === 'search' ? d.query : '';
       if (d.action) {
         const tag = DoTags.toTag ? DoTags.toTag(d.action) : `<do ${Object.entries(d.action).map(([k, v]) => `${k}="${String(v).replace(/"/g, "'")}"`).join(' ')}/>`;
@@ -2256,6 +2271,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         await doSearch(query, tag);
         timing.search = Date.now() - searched;
       }
+    }
+    if (skillAuto && !decided) {
+      const m = await skills.match(questionText, { embedder });
+      if (m) { activeSkill = m.skill; skillHow = m.how; skillShown(); }
     }
     for (let round = 0; ; round++) {
       // Tokens the turns take: text by length; a page screenshot about 300.
@@ -2464,7 +2483,7 @@ async function decideFollowUp(lastAnswer, words, signal, kind = 'follow') {
 }
 
 // The decision before an answer (lib/decide.js): { next, query, action }.
-async function decideFirst(question, history, { canAct, canSearch }, signal) {
+async function decideFirst(question, history, { canAct, canSearch, skills: offer = [] }, signal) {
   const recent = history.slice(0, -1).slice(-4).map((m) => ({ role: m.role, text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') }));
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
@@ -2473,20 +2492,20 @@ async function decideFirst(question, history, { canAct, canSearch }, signal) {
   const ctx = {
     today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, platform: process.platform,
     canAct, canSearch, linksInAeva: settings.get().linksInAeva !== false, browser: shown,
-    shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [],
+    shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer,
   };
   let text = '';
   try {
     for await (const x of engine.chat({
-      messages: Decide.prompt(question, recent, ctx), maxTokens: 160, thinking: false, signal, temperature: 0,
-      responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch }) } },
+      messages: Decide.prompt(question, recent, ctx), maxTokens: 180, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, skills: offer }) } },
     })) text += x.content || '';
   } catch (err) {
     if (signal && signal.aborted) throw err;
     console.log(`[decide] could not decide first: ${err.message}`);
-    return { next: 'answer', query: '', action: null };
+    return { next: 'answer', query: '', action: null, skill: '' };
   }
-  return Decide.parse(text, { canAct, canSearch });
+  return Decide.parse(text, { canAct, canSearch, skills: offer.map((x) => x.id) });
 }
 
 
@@ -2739,6 +2758,7 @@ function selfTestChecks(fromWindow = {}) {
       const tags = DoTags.parse(r.text);
       const site = (x) => x && x.action === 'open_url' && /youtube\.com/i.test(x.url || '');
       if (site(tags[0])) return { ok: true, detail: `wrote ${oneLine((r.text.match(/<do\b[^>]*>/) || [''])[0], 120)}` };
+      if (tags[0] && tags[0].action === 'open_app' && /youtube/i.test(BrowserIntent.websiteForApp(tags[0].name))) return { ok: true, detail: `wrote open_app ${tags[0].name}; Aeva opens youtube.com in her browser for it` };
       if (tags[0] && tags[0].action === 'open_app' && isBrowserApp(tags[0].name)) return { ok: true, warn: true, detail: `wrote open_app ${tags[0].name}: Aeva's browser opens instead, on its start page, not YouTube` };
       const a = tags.length ? null : await missedAction('Open YouTube.', r.text);
       if (site(a)) return { ok: true, warn: true, detail: `wrote no tag ("${oneLine(r.text, 60)}"); the app's fallback got ${a.url}, so it still opens` };
@@ -2767,6 +2787,8 @@ function selfTestChecks(fromWindow = {}) {
       // The native module (lib/speaker.js) loads on this computer and makes a voice print.
       const st0 = speakerId.state();
       if (!st0.installed) return { ok: true, warn: true, detail: 'not on this drive: run the drive setup again to add it' };
+      const bad = speakerId.checkModel({ full: true });
+      if (bad) return { ok: false, detail: bad };
       if (!(await speakerId.start())) return { ok: false, detail: `the native module didn't start: ${speakerId.state().error}` };
       const t = Date.now();
       try {
@@ -2863,26 +2885,28 @@ function selfTestChecks(fromWindow = {}) {
       return { ok, detail: ok ? `draft "${oneLine(d.item.name, 40)}", use it ${oneLine(d.item.when, 80)}` : `${why || 'no usable skill draft'}: ${oneLine(r.text)}` };
     }) },
     { id: 'skills', group: 'Skills', name: 'Picks skills from questions', run: async () => {
+      // The same path as a chat: a skill named in the question, else the model's choice in the
+      // decision before the answer; by meaning (embeddings) only without the model.
       const cases = [['What does inflation mean?', 'explain-simply'], ['Where is my tax document? Open it.', 'find-open-file'], ['Tell me a joke.', null], ['What is the weather like?', null]];
-      const all = skills.list();
-      const has = (id) => all.some((x) => x.id === id && x.on);
+      const offer = skills.list().filter((x) => x.on);
+      const has = (id) => offer.some((x) => x.id === id);
+      const byModel = ready();
       let right = 0;
       let counted = 0;
       const wrong = [];
-      const scores = [];
+      const started = Date.now();
       for (const [q, want] of cases) {
         if (want && !has(want)) continue;
         counted++;
-        const m = await skills.match(q, { embedder });
-        const got = m ? m.skill.id : null;
-        // The closest skill and its score even when under the threshold, to tune it from.
-        const near = embedder.ready() ? await skills.match(q, { embedder, minSimilarity: -1 }) : null;
-        const score = near && near.how === 'meaning' ? ` (closest: ${near.skill.id} ${near.score.toFixed(3)})` : '';
-        if (got === want) right++; else wrong.push(`"${q}" → ${got || 'none'}${score}`);
-        scores.push(`${q.slice(0, 24)}: ${near && near.how === 'meaning' ? `${near.skill.id} ${near.score.toFixed(3)}` : 'n/a'}`);
+        let got = null;
+        const named = skills.named(q);
+        if (named) got = named.id;
+        else if (byModel) got = (await decideFirst(q, [{ role: 'user', parts: [{ type: 'text', text: q }] }], { canAct: true, canSearch: Boolean(settings.get().webSearch), skills: offer }, undefined)).skill || null;
+        else { const m = await skills.match(q, { embedder }); got = m ? m.skill.id : null; }
+        if (got === want) right++; else wrong.push(`"${q}" → ${got || 'none'}`);
       }
-      const how = embedder.ready() ? 'by meaning' : 'by words (the note-search model is not running)';
-      return { ok: right === counted, warn: right === counted && !embedder.ready(), detail: `${right} of ${counted} right, ${how}${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}${scores.length && embedder.ready() ? `; scores (threshold ${Skills.MIN_SIMILARITY}): ${scores.join('; ')}` : ''}` };
+      const how = byModel ? `chosen by the model in its decision, ~${Math.round((Date.now() - started) / Math.max(1, counted))} ms each` : embedder.ready() ? 'by meaning (the model isn\'t ready)' : 'by words (no model running)';
+      return { ok: right === counted, warn: right === counted && !byModel, detail: `${right} of ${counted} right, ${how}${wrong.length ? `; wrong: ${wrong.join(', ')}` : ''}` };
     } },
     { id: 'tor', group: 'Internet', name: 'Hide my IP (Tor)', timeoutMs: 200000, run: async () => {
       if (!hidingIp()) return { ok: true, warn: true, detail: 'off: searches show this computer\'s IP address' };

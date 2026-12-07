@@ -88,3 +88,23 @@ test('voice print: the macOS "._" file on an exFAT drive is never taken for the 
   const any = new SpeakerId({ dir, store: { get: () => null, set: () => {} }, spawn: () => null });
   assert.strictEqual(path.basename(any.modelPath()), name, 'without the name: the largest real .onnx');
 });
+
+test('a model file cut short or changed is named plainly, before the native code says "check your config"', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spk-model-'));
+  fs.mkdirSync(path.join(dir, 'sherpa-onnx-node'));
+  const body = Buffer.alloc(2 * 1024 * 1024, 8);
+  fs.writeFileSync(path.join(dir, 'm.onnx'), body.subarray(0, 1536 * 1024));
+  const sha = require('crypto').createHash('sha256').update(body).digest('hex');
+  let spawned = false;
+  const s = new SpeakerId({ dir, modelFile: 'm.onnx', modelSize: body.length, modelSha256: sha, store: { get: () => null, set: () => {} }, spawn: () => { spawned = true; throw new Error('no'); } });
+  assert.match(s.checkModel(), /incomplete \(1\.5 MB, should be 2\.0 MB\)/);
+  assert.strictEqual(await s.start(), false);
+  assert.strictEqual(spawned, false);
+  assert.match(s.state().error, /incomplete/);
+  const changed = Buffer.from(body); changed[5] = 1;
+  fs.writeFileSync(path.join(dir, 'm.onnx'), changed);
+  assert.strictEqual(s.checkModel(), '');
+  assert.match(s.checkModel({ full: true }), /damaged/);
+  fs.writeFileSync(path.join(dir, 'm.onnx'), body);
+  assert.strictEqual(s.checkModel({ full: true }), '');
+});

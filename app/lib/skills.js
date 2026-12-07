@@ -158,6 +158,14 @@ class Skills {
     return this.write(DEFAULTS.map(clean));
   }
 
+  // A switched-on skill named in the question ("use my weekly plan skill", "weekly plan for this
+  // week"), or null. The longest name wins.
+  named(question) {
+    const lower = String(question || '').toLowerCase();
+    return this.list().filter((s) => s.on && s.name.length >= 4 && lower.includes(s.name.toLowerCase()))
+      .sort((a, b) => b.name.length - a.name.length)[0] || null;
+  }
+
   // The skill that fits a question best, or null: { skill, how: 'name'|'meaning'|'words', score }.
   // embedder: { ready(), embed(texts), queryPrefix, documentPrefix, model } (optional).
   async match(question, { embedder = null, minSimilarity = MIN_SIMILARITY } = {}) {
@@ -165,10 +173,7 @@ class Skills {
     if (!q) return null;
     const skills = this.list().filter((s) => s.on);
     if (!skills.length) return null;
-    // Named in the question: "use my weekly plan skill", "weekly plan for this week".
-    const lower = q.toLowerCase();
-    const named = skills.filter((s) => s.name.length >= 4 && lower.includes(s.name.toLowerCase()))
-      .sort((a, b) => b.name.length - a.name.length)[0];
+    const named = this.named(q);
     if (named) return { skill: named, how: 'name', score: 1 };
 
     if (embedder && embedder.ready()) {

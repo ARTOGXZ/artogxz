@@ -189,8 +189,12 @@ http.createServer((req, res) => {
           if (/capital|price|ceo/i.test(q) && /next="search"/.test(sys)) d = { next: 'search', query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' '), action: none };
           const t = q.match(/^set a timer for (\d+) minutes/i);
           if (t && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'timer', minutes: Number(t[1]), label: 'Tea' } };
+          if (/^launch youtube/i.test(q) && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'open_app', name: 'YouTube' } };
           if (/^launch spotify/i.test(q) && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'open_app', name: 'Spotify' } };
           if (/^how do i open spotify/i.test(q)) d = { next: 'answer', query: '', action: none };
+          // The skill, when offered (lib/decide.js): explaining for "what does X mean", none otherwise.
+          const skillEnum = ((r.response_format.json_schema.schema.properties || {}).skill || {}).enum;
+          if (skillEnum) d.skill = /what does .* mean/i.test(q) && skillEnum.includes('explain-simply') ? 'explain-simply' : /tax document/i.test(q) && skillEnum.includes('find-open-file') ? 'find-open-file' : 'none';
           text = JSON.stringify(d);
         }
         // The wake word (main.js decideFollowUp, kind wake): TV talk that only sounded like "Aeva".

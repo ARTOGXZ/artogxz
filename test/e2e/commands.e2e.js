@@ -211,6 +211,14 @@ async function ask(win, text) {
   for (let i = 0; i < 20 && !/youtube/.test((await win.evaluate(() => pai.browserState())).url || ''); i++) await win.waitForTimeout(250);
   assert.match((await win.evaluate(() => pai.browserState())).url || '', /youtube\.com/);
   ok('"open youtube" with no tag: www.youtube.com opened in Aeva\'s browser, without asking');
+  // The model writes "open the app YouTube": a website, so its page in Aeva's browser.
+  await win.evaluate(() => pai.browserNavigate && pai.browserNavigate('about:blank')).catch(() => {});
+  const b3b = await ask(win, 'launch youtube');
+  assert.strictEqual(b3b.actions.length, 1, JSON.stringify(b3b.actions));
+  assert.ok(!b3b.actions[0].pending && b3b.actions[0].ok !== false, JSON.stringify(b3b.actions));
+  assert.doesNotMatch(JSON.stringify(b3b.actions), /Open the app/);
+  assert.match((await win.evaluate(() => pai.browserState())).url || '', /youtube\.com/);
+  ok('open_app "YouTube" from the model: youtube.com in Aeva\'s browser, not an app');
 
   // Named by the user: Safari it is (after Confirm), not Aeva's browser.
   const b4 = await ask(win, 'please open Safari');
@@ -241,6 +249,11 @@ async function ask(win, text) {
   const r3 = await ask(win, 'what does inflation mean');
   assert.strictEqual(r3.actions.length, 0, JSON.stringify(r3.actions) + r3.text);
   ok('an ordinary question gets no action');
+  // The skill is chosen in the decision (lib/decide.js), in the same call.
+  assert.match(r3.text, /skill: Explain simply;/, r3.text);
+  const r4 = await ask(win, 'tell me a joke');
+  assert.doesNotMatch(r4.text, /skill:/, r4.text);
+  ok('"what does inflation mean" uses Explain simply, chosen in the decision; a joke uses no skill');
   await app.close();
   server.close();
   console.log('all command checks passed');

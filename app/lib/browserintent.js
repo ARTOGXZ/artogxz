@@ -117,4 +117,22 @@ function sameAddress(a, b) {
   return Boolean(a && b) && n(a) === n(b);
 }
 
-module.exports = { refersToPage, siteSearch, sameAddress, isKnownSite, siteOf, placeQuestion, SITES };
+// An "app" that is really a website ("open the app YouTube"): small models write open_app for a
+// site. Only names with no app on a Mac or PC (Spotify, WhatsApp, Slack... have one: those stay
+// apps). Returns its https address, or ''.
+const WEB_APPS = {
+  youtube: 'https://www.youtube.com', 'youtube music': 'https://music.youtube.com', gmail: 'https://mail.google.com',
+  google: 'https://www.google.com', 'google maps': 'https://maps.google.com', 'google drive': 'https://drive.google.com',
+  'google docs': 'https://docs.google.com', 'google sheets': 'https://sheets.google.com', 'google calendar': 'https://calendar.google.com',
+  'google news': 'https://news.google.com', wikipedia: 'https://www.wikipedia.org', amazon: 'https://www.amazon.in', flipkart: 'https://www.flipkart.com',
+  reddit: 'https://www.reddit.com', github: 'https://github.com', netflix: 'https://www.netflix.com', 'prime video': 'https://www.primevideo.com',
+  hotstar: 'https://www.hotstar.com', 'jiohotstar': 'https://www.hotstar.com', instagram: 'https://www.instagram.com', facebook: 'https://www.facebook.com',
+  linkedin: 'https://www.linkedin.com', twitter: 'https://x.com', chatgpt: 'https://chatgpt.com', duckduckgo: 'https://duckduckgo.com',
+  'whatsapp web': 'https://web.whatsapp.com', 'google meet': 'https://meet.google.com', pinterest: 'https://www.pinterest.com',
+};
+function websiteForApp(name) {
+  const n = String(name || '').toLowerCase().replace(/\.(com|in|org)$/, '').replace(/\b(app|website|site)\b/g, '').replace(/\s+/g, ' ').trim();
+  return WEB_APPS[n] || '';
+}
+
+module.exports = { websiteForApp, refersToPage, siteSearch, sameAddress, isKnownSite, siteOf, placeQuestion, SITES };

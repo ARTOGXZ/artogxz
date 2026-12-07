@@ -69,8 +69,8 @@ class SpeakerId {
   // dir: models/speaker on the drive. store: { get(key), set(key, value) } (a SecretFile).
   // spawn(script, args): the worker (tests give a stand-in). log(text).
   // modelFile: the model's file name (app/catalog.json). allowSmall: tests' stand-in models.
-  constructor({ dir, store, spawn, log = () => {}, timeoutMs = 15000, modelFile = '', allowSmall = false }) {
-    Object.assign(this, { dir, store, spawn, log, timeoutMs, modelFile, allowSmall });
+  constructor({ dir, store, spawn, log = () => {}, timeoutMs = 15000, modelFile = '', allowSmall = false, modelSize = 0, modelSha256 = '' }) {
+    Object.assign(this, { dir, store, spawn, log, timeoutMs, modelFile, allowSmall, modelSize, modelSha256 });
     this.child = null;
     this.ready = false;
     this.error = '';
@@ -92,6 +92,23 @@ class SpeakerId {
     } catch { return ''; }
   }
 
+  // What is wrong with the model file, or '' (the catalog's size; with full, its SHA-256 too).
+  // A copy cut short or changed on the way to the drive makes sherpa-onnx refuse it with only
+  // "Please check your config!", so this says it plainly first.
+  checkModel({ full = false } = {}) {
+    const file = this.modelPath();
+    if (!file) return 'the voice model is not on this drive: run the drive setup again';
+    let size;
+    try { size = fs.statSync(file).size; } catch (err) { return `the voice model can't be read (${err.code || err.message})`; }
+    const mb = (n) => (n / 1048576).toFixed(1);
+    if (this.modelSize && path.basename(file) === this.modelFile && size !== this.modelSize) return `the voice model file is ${size < this.modelSize ? 'incomplete' : 'the wrong size'} (${mb(size)} MB, should be ${mb(this.modelSize)} MB): run the drive setup again`;
+    if (full && this.modelSha256 && path.basename(file) === this.modelFile) {
+      const h = require('crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      if (h !== this.modelSha256) return 'the voice model file is damaged (its checksum doesn\'t match): run the drive setup again';
+    }
+    return '';
+  }
+
   // On the drive at all (the package and the model).
   get installed() { return Boolean(this.dir && fs.existsSync(path.join(this.dir, 'sherpa-onnx-node')) && this.modelPath()); }
 
@@ -109,13 +126,16 @@ class SpeakerId {
     if (this.child || !this.installed) return Promise.resolve(this.ready);
     if (this.starting) return this.starting;
     this.starting = new Promise((resolve) => {
+      const bad = this.checkModel();
+      if (bad) { this.error = bad; this.log(`[speaker] ${bad}`); resolve(false); return; }
       let child;
       try { child = this.spawn(path.join(__dirname, 'speaker-worker.js'), [this.dir, this.modelPath()]); } catch (err) { this.error = err.message; resolve(false); return; }
       this.child = child;
       // What the native code says when it can't load (macOS: a refused library, a missing file):
       // kept for Settings and aeva.log, so the reason is known.
       let said = '';
-      if (child.stderr) child.stderr.on('data', (d) => { said = (said + d.toString('utf8')).slice(-2000); });
+      // stdout too: some sherpa-onnx builds print their errors there.
+      for (const out of [child.stderr, child.stdout]) if (out) out.on('data', (d) => { said = (said + d.toString('utf8')).slice(-4000); });
       const t = setTimeout(() => { this.error = 'voice recognition did not start in time'; resolve(false); }, this.timeoutMs);
       child.on('message', (m) => {
         if (m.type === 'ready') { clearTimeout(t); this.ready = true; this.error = ''; this.log(`[speaker] ready (${m.dim} numbers per voice print)`); resolve(true); return; }
@@ -124,7 +144,7 @@ class SpeakerId {
           this.error = m.message; // at once: the worker exits right after, and that mustn't hide it
           // sherpa-onnx writes what is wrong with the config to stderr just before: add it.
           setTimeout(() => {
-            const why = said.split('\n').map((x) => x.trim()).filter((x) => x && !/^\s*at /.test(x)).slice(-2).join(' | ').slice(0, 300);
+            const why = said.split('\n').map((x) => x.trim()).filter((x) => x && !/^\s*at /.test(x)).slice(-4).join(' | ').slice(0, 600);
             if (why && !this.error.includes(why.slice(0, 40))) this.error = `${m.message} (${why})`;
             this.log(`[speaker] could not start: ${this.error}; model ${path.basename(this.modelPath()) || 'none'}`);
             resolve(false);

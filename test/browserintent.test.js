@@ -74,3 +74,12 @@ test('detailed: spoken yes/no with fillers, as speech-to-text writes them', () =
   for (const t of ['Uh no.', 'Um, cancel', 'Oh no thanks']) assert.strictEqual(VC.answer(t), 'no', t);
   for (const t of ['Uh, what time is it?', 'um open YouTube', 'yes and then search for lamps']) assert.strictEqual(VC.answer(t), '', t);
 });
+
+test('an app that is really a website: its address; real apps stay apps', () => {
+  const { websiteForApp } = require('../app/lib/browserintent');
+  assert.strictEqual(websiteForApp('YouTube'), 'https://www.youtube.com');
+  assert.strictEqual(websiteForApp('youtube.com'), 'https://www.youtube.com');
+  assert.strictEqual(websiteForApp('Gmail app'), 'https://mail.google.com');
+  assert.strictEqual(websiteForApp('Google Maps'), 'https://maps.google.com');
+  for (const n of ['Spotify', 'WhatsApp', 'Calculator', 'Safari', 'Maps', '']) assert.strictEqual(websiteForApp(n), '', n);
+});

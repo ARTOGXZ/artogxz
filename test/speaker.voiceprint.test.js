@@ -108,3 +108,29 @@ test('a model file cut short or changed is named plainly, before the native code
   fs.writeFileSync(path.join(dir, 'm.onnx'), body);
   assert.strictEqual(s.checkModel({ full: true }), '');
 });
+
+test('the real worker asks the native module for a copied result (Electron refuses external buffers)', async () => {
+  const { fork } = require('child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spk-ext-'));
+  const mod = path.join(dir, 'sherpa-onnx-node');
+  fs.mkdirSync(mod);
+  // A stand-in with the same API as sherpa-onnx-node 2.0.3, failing as it does under Electron.
+  fs.writeFileSync(path.join(mod, 'index.js'), `
+    class SpeakerEmbeddingExtractor {
+      constructor() { this.dim = 4; }
+      createStream() { return { acceptWaveform() {}, inputFinished() {} }; }
+      isReady() { return true; }
+      compute(_s, enableExternalBuffer = true) {
+        if (enableExternalBuffer) throw new Error('External buffers are not allowed');
+        return Float32Array.from([1, 2, 3, 4]);
+      }
+    }
+    module.exports = { SpeakerEmbeddingExtractor };`);
+  fs.writeFileSync(path.join(dir, 'm.onnx'), Buffer.alloc(2048, 8));
+  const s = new SpeakerId({ dir, modelFile: 'm.onnx', allowSmall: true, store: { get: () => null, set: () => {} },
+    spawn: (script, args) => fork(script, args, { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] }) });
+  try {
+    const v = await s.embed(Float32Array.from({ length: 32000 }, (_, i) => Math.sin(i / 8) * 0.2));
+    assert.strictEqual(v.length, 4);
+  } finally { s.stop && s.stop(); }
+});

@@ -45,7 +45,9 @@ process.on('message', (m) => {
     stream.acceptWaveform({ sampleRate: 16000, samples: Float32Array.from(m.samples) });
     stream.inputFinished();
     if (!extractor.isReady(stream)) throw new Error('the recording is too short');
-    process.send({ type: 'embedding', id: m.id, v: Array.from(extractor.compute(stream)) });
+    // false: copy the result. Electron (even as plain Node) refuses buffers that point into the
+    // library's own memory: "External buffers are not allowed".
+    process.send({ type: 'embedding', id: m.id, v: Array.from(extractor.compute(stream, false)) });
   } catch (err) {
     process.send({ type: 'embedding', id: m.id, error: String(err && err.message ? err.message : err).slice(0, 200) });
   }

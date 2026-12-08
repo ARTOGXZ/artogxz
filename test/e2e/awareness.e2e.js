@@ -74,6 +74,15 @@ async function ask(win, text) {
     const again = await ask(win, 'yes');
     assert.match(again.text, /You said: \*\*yes\*\*/, 'a second "yes" is an ordinary question');
     ok(`an offer of the usual is shown, and "yes" carries it out without the model (${r.text.split(':')[0]} here)`);
+    // Reminders for a moment, set by the app without the model.
+    r = await ask(win, "remind me to call Sam when I'm back");
+    assert.strictEqual(r.text, "OK. I'll remind you to call Sam when you're back at the computer.");
+    const rem = await win.evaluate(() => (app.timers || []).find((t) => t.trigger));
+    assert.ok(rem && rem.text === 'call Sam' && rem.when === 'when you are back at the computer', JSON.stringify(rem));
+    assert.ok(await win.evaluate(() => remindersWidget().textContent.includes('When you are back at the computer')), 'listed on the start screen');
+    r = await ask(win, 'remind me to export the icons when I open Figma');
+    assert.strictEqual(r.text, process.platform === 'darwin' ? "OK. I'll remind you to export the icons when you open Figma." : "I couldn't set that: reminders for when you open an app work on a Mac only.");
+    ok('"remind me … when I\'m back" is set and listed; "when I open Figma" is Mac only');
     r = await ask(win, 'hello');
     assert.match(r.text, /\[\[\[Situation, added by the app\] \| App in front: Figma \(for \d+ s\)/, r.text);
     assert.match(r.text, /\[\[aware rule: yes\]\]/);

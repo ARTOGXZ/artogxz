@@ -30,7 +30,7 @@ const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
-const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
+const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, momentReminder, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
 const Decide = require('./lib/decide');
 const Benchmark = require('./lib/benchmark');
@@ -468,6 +468,7 @@ async function maybeWelcome() {
   const b = situation.back;
   if (!b || b.at === lastBackAt) return;
   lastBackAt = b.at;
+  actions.fireMoment({ back: true }); // reminders for "when I'm back"
   if (settings.get().headsUp === false) return;
   await refreshSituationCalendar(); // the computer may have slept: read the calendar again first
   const snap = live.snapshot();
@@ -510,10 +511,15 @@ async function acceptOffer(id) {
 ipcMain.handle('headsup:accept', (_e, id) => acceptOffer(String(id || '')));
 // Every 5 s: the app in front and time away (cheap: lsappinfo and the system idle time).
 let situationTick = 0;
+let lastFrontApp = '';
 function pollSituation() {
   if (process.env.PORTABLE_AI_TEST_FRONT_APP) situation.noteFront(process.env.PORTABLE_AI_TEST_FRONT_APP);
   if (awareOn() || settings.get().headsUp !== false) {
-    if (awareOn()) situation.pollFront().catch(() => {});
+    // Reminders for "when I open Figma" go off when that app comes to the front (Mac).
+    situation.pollFront().then(() => {
+      const f = situation.front ? situation.front.name : '';
+      if (f && f !== lastFrontApp) { lastFrontApp = f; if (!situation.isSelf(f)) actions.fireMoment({ app: f }); }
+    }).catch(() => {});
     try { situation.noteIdle(powerMonitor.getSystemIdleTime()); } catch { /* not available */ }
     maybeWelcome().catch((err) => console.log(`[heads-up] welcome: ${err.message}`));
   }
@@ -1906,7 +1912,7 @@ let remindersRestored = false; // nothing is saved until the saved ones are back
 function saveReminders(list) {
   if (!remindersRestored || !reminderFile.available()) return;
   try {
-    reminderFile.set('list', list.filter((t) => t.kind === 'remind').map((t) => ({ kind: t.kind, text: t.text, due: t.due })));
+    reminderFile.set('list', list.filter((t) => t.kind === 'remind').map((t) => (t.trigger ? { kind: t.kind, text: t.text, trigger: t.trigger, created: t.created } : { kind: t.kind, text: t.text, due: t.due })));
   } catch (err) { console.log(`[reminders] not saved: ${err.message}`); }
 }
 actions.on('change', (list) => { publish({ timers: list }); saveReminders(list); });
@@ -2423,6 +2429,16 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const e = activity.lastUndoable();
       const r = e ? await activity.undo(e.id, runUndo) : { ok: false, message: 'There is nothing I can undo. Settings → Activity shows what I did.' };
       reply({ type: 'delta', content: e ? `${r.message} (it was: ${e.label}).` : r.message });
+      reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
+    }
+    // "Remind me to … when I open Figma / when I'm back": set by the app, no model needed.
+    const moment = local && !template && settings.get().computerActions !== false ? momentReminder(questionText) : null;
+    if (moment) {
+      const a = moment.app ? { action: 'remind', app: moment.app, text: moment.text } : { action: 'remind', when: 'back', text: moment.text };
+      const r = await actions.perform(a);
+      did(a, r, 'chat');
+      reply({ type: 'delta', content: r.ok ? `OK. I'll remind you to ${moment.text} ${moment.app ? `when you open ${moment.app}` : 'when you\'re back at the computer'}.` : `I couldn't set that: ${r.message}.` });
       reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
       return;
     }

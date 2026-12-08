@@ -113,6 +113,45 @@ function bool(v) {
 }
 
 // "17:30", "5:30 pm", "2026-12-01 09:00" -> the next such moment after now (local time).
+// Reminders for a moment (see Actions.addReminder): app="Figma" or when="back".
+const MAX_MOMENT_MS = 30 * 24 * 3600 * 1000; // kept for up to 30 days
+const appKey = (s) => String(s || '').toLowerCase().replace(/\.(app|exe)$/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function triggerOf(a) {
+  if (a.app && appKey(a.app)) return { app: String(a.app).trim().slice(0, 60) };
+  if (/^(back|return|returns|i'?m back|come back)$/i.test(String(a.when || '').trim())) return { back: true };
+  return null;
+}
+function momentWords(t) {
+  return t.app ? `when you open ${t.app}` : 'when you are back at the computer';
+}
+function momentMatches(t, m) {
+  if (t.back) return Boolean(m.back);
+  if (!t.app || !m.app) return false;
+  const want = appKey(t.app);
+  const got = appKey(m.app);
+  return Boolean(want && got && (got === want || got.startsWith(`${want} `) || want.startsWith(`${got} `)));
+}
+
+// "Remind me to export the icons when I open Figma", "remind me to call Sam when I'm back",
+// "next time I open Notion, remind me about the budget". Read by the app itself (no model),
+// so it works the same every time. Returns { text, app } or { text, back: true }, or null.
+function momentReminder(text) {
+  const t = String(text || '').trim().replace(/^(hey |ok |okay )?(aeva|eva|ava)[,!.]?\s+/i, '').replace(/^please\s+/i, '').replace(/[.!?]+$/, '').trim();
+  const OPEN = "(?:open|start|launch|switch to|go (?:in)?to|get (?:in)?to|am in|'m in|use|am using|'m using)";
+  const WHEN = '(?:when|once|as soon as|whenever|(?:the )?next time)';
+  const clean = (s) => s.replace(/^(to|about|that)\s+/i, '').replace(/\s+(please|thanks)$/i, '').trim();
+  let m = t.match(new RegExp(`^remind me (.+?),? ${WHEN} (?:i |i'm |i am )?${OPEN} (?:the )?(.+?)(?: app)?$`, 'i'));
+  if (m && clean(m[1])) return { text: clean(m[1]), app: m[2].replace(/^(the|my) /i, '').trim() };
+  m = t.match(new RegExp(`^${WHEN} i ${OPEN} (?:the )?(.+?)(?: app)?,? remind me (.+)$`, 'i'));
+  if (m && clean(m[2])) return { text: clean(m[2]), app: m[1].replace(/^(the|my) /i, '').trim() };
+  const BACK = "(?:i'?m back|i am back|i get back|i come back|i return|i'?m back at (?:my|the) (?:desk|computer))";
+  m = t.match(new RegExp(`^remind me (.+?),? ${WHEN} ${BACK}$`, 'i'));
+  if (m && clean(m[1])) return { text: clean(m[1]), back: true };
+  m = t.match(new RegExp(`^${WHEN} ${BACK},? remind me (.+)$`, 'i'));
+  if (m && clean(m[1])) return { text: clean(m[1]), back: true };
+  return null;
+}
+
 function parseWhen(at, now) {
   const s = String(at || '').trim().toLowerCase();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ t](\d{1,2}):(\d{2})$/);
@@ -491,6 +530,11 @@ class Actions extends EventEmitter {
   // ---------- timers and reminders ----------
 
   schedule(t) {
+    if (t.trigger) { // goes off at a moment, not a time (fireMoment)
+      this.timers.set(t.id, t);
+      this.emit('change', this.list());
+      return;
+    }
     const ms = t.due - this.now();
     t.handle = setTimeout(() => {
       this.timers.delete(t.id);
@@ -505,6 +549,7 @@ class Actions extends EventEmitter {
   // and reminder is set again from the clock. One that came due during sleep goes off now.
   resync() {
     for (const t of this.timers.values()) {
+      if (t.trigger) continue;
       clearTimeout(t.handle);
       this.schedule(t);
     }
@@ -519,6 +564,16 @@ class Actions extends EventEmitter {
   }
 
   addReminder(a) {
+    // A reminder for a moment instead of a time: when an app is opened, or when the user is
+    // back at the computer (main.js calls fireMoment). Kept until it goes off or is cancelled.
+    const trigger = triggerOf(a);
+    if (trigger) {
+      if (trigger.app && this.platform !== 'darwin') return [false, 'reminders for when you open an app work on a Mac only'];
+      const text = String(a.text || '').trim().slice(0, 200);
+      if (!text) return [false, 'there was nothing to remind about'];
+      this.schedule({ id: this.nextId++, kind: 'remind', label: '', text, due: null, trigger, created: this.now() });
+      return [true, `set for ${momentWords(trigger)}`];
+    }
     const when = parseWhen(a.at, this.now());
     if (!when || Number.isNaN(when.getTime())) return [false, 'the time was not understood'];
     const ms = when.getTime() - this.now();
@@ -541,6 +596,20 @@ class Actions extends EventEmitter {
     return n ? [true, `cancelled ${n}`] : [false, 'no such timer'];
   }
 
+  // A moment came: an app was opened ({ app: 'Figma' }) or the user came back ({ back: true }).
+  // The reminders waiting for it go off, as a timed one would. Returns how many.
+  fireMoment(m) {
+    let n = 0;
+    for (const t of [...this.timers.values()]) {
+      if (!t.trigger || !momentMatches(t.trigger, m)) continue;
+      this.timers.delete(t.id);
+      this.emit('timer', { id: t.id, kind: 'remind', label: '', text: t.text, reason: t.trigger.app ? `You opened ${t.trigger.app}.` : 'Welcome back.' });
+      n++;
+    }
+    if (n) this.emit('change', this.list());
+    return n;
+  }
+
   // Cancel one timer or reminder by its id (the start screen's reminder list).
   cancelId(id) {
     const t = this.timers.get(Number(id));
@@ -556,6 +625,11 @@ class Actions extends EventEmitter {
   restore(saved) {
     const now = this.now();
     for (const r of Array.isArray(saved) ? saved : []) {
+      if (r && r.kind === 'remind' && r.trigger && (r.trigger.app || r.trigger.back) && now - Number(r.created || now) < MAX_MOMENT_MS) {
+        const trigger = r.trigger.app ? { app: String(r.trigger.app).slice(0, 60) } : { back: true };
+        this.schedule({ id: this.nextId++, kind: 'remind', label: '', text: String(r.text || '').slice(0, 200), due: null, trigger, created: Number(r.created) || now });
+        continue;
+      }
       const due = Number(r && r.due);
       if (!r || r.kind !== 'remind' || !Number.isFinite(due) || due < now - MAX_REMIND_MS || due > now + MAX_REMIND_MS) continue;
       this.schedule({ id: this.nextId++, kind: 'remind', label: '', text: String(r.text || '').slice(0, 200), due });
@@ -563,8 +637,9 @@ class Actions extends EventEmitter {
   }
 
   list() {
-    return [...this.timers.values()].sort((x, y) => x.due - y.due)
-      .map((t) => ({ id: t.id, kind: t.kind, label: t.label, text: t.text, due: t.due }));
+    const at = (t) => (t.due == null ? Infinity : t.due);
+    return [...this.timers.values()].sort((x, y) => at(x) - at(y))
+      .map((t) => ({ id: t.id, kind: t.kind, label: t.label, text: t.text, due: t.due, ...(t.trigger ? { trigger: t.trigger, created: t.created, when: momentWords(t.trigger) } : {}) }));
   }
 
   // For the model: what is running now.
@@ -573,7 +648,8 @@ class Actions extends EventEmitter {
     if (!items.length) return '';
     return `Timers and reminders running in the app: ${items.map((t) => (t.kind === 'timer'
       ? `timer${t.label ? ` "${t.label}"` : ''}, ${fmtLeft(t.due - this.now())} left`
-      : `reminder "${t.text}" at ${new Date(t.due).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`)).join('; ')}`;
+      : t.trigger ? `reminder "${t.text}" ${t.when}`
+        : `reminder "${t.text}" at ${new Date(t.due).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`)).join('; ')}`;
   }
 
   stopAll() {
@@ -597,6 +673,8 @@ const ACTION_SCHEMA = {
     seconds: { type: 'integer', minimum: 0, maximum: 86400 },
     label: { type: 'string', maxLength: 60 },
     at: { type: 'string', maxLength: 20 },
+    app: { type: 'string', maxLength: 60 },
+    when: { type: 'string', enum: ['back'] },
     text: { type: 'string', maxLength: 2000 },
     on: { type: 'boolean' },
     mode: { type: 'string', enum: ['on', 'off', 'toggle'] },
@@ -615,7 +693,7 @@ function repairPrompt(raw, context) {
     {
       role: 'system',
       content: 'You restate one computer action as JSON. Actions: open_app (name), open_url (url), open_file (path), timer (hours, minutes, seconds, label), '
-        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute), '
+        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text; or app, or when="back", instead of at), cancel_timer (label), media (command), volume (level, or change, or mute), '
         + 'shortcut (name), copy (text), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat. '
         + 'Keep the values the assistant meant. If it is not one of these actions, use {"action": "none"}.',
     },
@@ -630,7 +708,7 @@ function missedPrompt(question, answer) {
     {
       role: 'system',
       content: 'You restate one computer action as JSON. Actions: open_app (name), open_file (path), timer (hours, minutes, seconds, label), '
-        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text), cancel_timer (label), media (command), volume (level, or change, or mute), '
+        + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text; or app, or when="back", instead of at), cancel_timer (label), media (command), volume (level, or change, or mute), '
         + 'shortcut (name), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat, device (device, command, value), open_url (url: a website the user named, such as https://www.youtube.com). '
         + 'The assistant said it would do something but did not write the command. Give the action the user asked for and the assistant said it was doing. '
         + 'If it is not clearly one of these actions, use {"action": "none"}.',
@@ -650,4 +728,4 @@ function fromJson(text) {
   return DoTags.malformed(`<do ${attrs}/>`).length ? null : a;
 }
 
-module.exports = { ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, Actions, parseWhen, BLOCKED, APP_NAME, macMediaScript, WIN_OPEN_APP, WIN_KEYS_SCRIPT, WIN_FIND, encodePs };
+module.exports = { ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, Actions, parseWhen, momentReminder, momentMatches, BLOCKED, APP_NAME, macMediaScript, WIN_OPEN_APP, WIN_KEYS_SCRIPT, WIN_FIND, encodePs };

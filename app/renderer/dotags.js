@@ -59,7 +59,9 @@
     for (const m of String(text || '').matchAll(RAW)) {
       const raw = m[0];
       const a = toAction(raw.replace(/^<do\b/i, '').replace(/\/?>$/, ''));
-      const missing = a && (REQUIRED[a.action] || []).some((k) => !a[k]);
+      // A reminder has a time (at), or a moment instead: app="Figma" or when="back".
+      const momentOk = a && a.action === 'remind' && (a.app || /^back$/i.test(a.when || ''));
+      const missing = a && !momentOk && (REQUIRED[a.action] || []).some((k) => !a[k]);
       const emptyTimer = a && a.action === 'timer' && !(Number(a.hours) || Number(a.minutes) || Number(a.seconds));
       const emptyVolume = a && a.action === 'volume' && a.level == null && a.change == null && a.mute == null;
       if (!a || missing || emptyTimer || emptyVolume) out.push({ raw, index: m.index });
@@ -93,7 +95,7 @@
         if (Number(a.seconds)) parts.push(plural(Number(a.seconds), 'second'));
         return `Timer${a.label ? ` “${a.label}”` : ''}: ${parts.join(' ') || '?'}`;
       }
-      case 'remind': return `Reminder at ${a.at || '?'}${a.text ? `: ${a.text}` : ''}`;
+      case 'remind': return `Reminder ${a.app ? `when you open ${a.app}` : /^back$/i.test(a.when || '') ? 'when you are back' : `at ${a.at || '?'}`}${a.text ? `: ${a.text}` : ''}`;
       case 'cancel_timer': return a.label ? `Cancel the “${a.label}” timer` : 'Cancel timers';
       case 'media': return { play: 'Play music', pause: 'Pause music', toggle: 'Play or pause music', next: 'Next track', previous: 'Previous track' }[a.command] || 'Music';
       case 'calendar_list': return `Check the calendar: ${a.from || ''}${a.to && a.to !== a.from ? ` to ${a.to}` : ''}`;

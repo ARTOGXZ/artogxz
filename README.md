@@ -285,6 +285,10 @@ Aeva speaks up by herself, once each: 10 minutes before a calendar event starts 
 
 **Welcome back:** when you come back after an hour or more away, she gives a short briefing: "Good morning. It's 9°C and partly cloudy, up to 14 today, with a 70% chance of rain. You have 2 more events today. The next is Standup at 10:00. Reminder later: Call the bank at 17:30." It is put together by the app from the weather, the calendar and your reminders, not by the model, so nothing in it is made up. It is skipped when there is nothing to say beyond hello.
 
+### Reminders for a moment, not a time
+
+"Remind me to export the icons when I open Figma", "next time I open Notion, remind me about the budget", "remind me to call Sam when I'm back". Aeva reminds you at that moment instead of at a clock time: when that app comes to the front (Mac only), or when you come back to the computer after 10 minutes or more away. These phrasings are read by the app itself, so they work the same every time; the model can also set them (`<do action="remind" app="Figma" …/>`, `when="back"`). They are listed with your other reminders, kept across restarts for up to 30 days, go off once, and can be undone or cancelled like any reminder.
+
 ### Offer my usual (Settings → Answers → "Offer my usual")
 
 From what Aeva learned about your habits (Settings → Vault → "Learn from how I use Aeva"), at the time you usually do something she offers to do it: "It's about 09:00. You usually open Spotify now. Want me to?" Say "yes" (within 3 minutes) or press **Do it**. Only for things you did yourself at least 4 times in the last 30 days, mostly in that hour and on that kind of day (weekdays or weekends), and not yet today: opening an app or a site, running a Shortcut, playing music, dark mode. Never risky apps like Terminal, devices, Wi-Fi or locking. At most one offer every 90 minutes, each habit once a day, only while you're at the computer, never in Incognito. Needs the vault open (the habits are kept in it). Built in `app/lib/habits.js` (`offers`).

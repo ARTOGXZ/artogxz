@@ -604,7 +604,7 @@ function remindersWidget() {
     done.onclick = async () => { row.classList.add('done'); setTimeout(() => pai.cancelReminder(t.id), 350); };
     const txt = el('div', 'w-rem-txt');
     txt.append(el('div', 'w-rem-name', t.kind === 'timer' ? `${t.label || 'Timer'}` : (t.text || 'Reminder')));
-    txt.append(el('div', `w-rem-when${t.kind === 'timer' ? ' timer' : ''}`, t.kind === 'timer' ? leftLabel(t.due - Date.now()) : whenLabel(t.due)));
+    txt.append(el('div', `w-rem-when${t.kind === 'timer' ? ' timer' : ''}`, t.kind === 'timer' ? leftLabel(t.due - Date.now()) : t.when ? t.when.replace(/^when/, 'When') : whenLabel(t.due)));
     row.append(done, txt);
     list.append(row);
   }
@@ -2397,7 +2397,7 @@ if (pai.onCollapse) pai.onCollapse(() => collapse());
 
 // A timer or reminder is due: sound, voice and a toast, even with the panel closed.
 pai.onTimer((t) => {
-  const said = t.kind === 'timer' ? `Your ${t.label ? `${t.label} ` : ''}timer is done.` : `${t.missed ? 'Missed reminder' : 'Reminder'}: ${t.text || 'it is time'}.`;
+  const said = t.kind === 'timer' ? `Your ${t.label ? `${t.label} ` : ''}timer is done.` : `${t.reason ? `${t.reason} ` : ''}${t.missed ? 'Missed reminder' : 'Reminder'}: ${t.text || 'it is time'}.`;
   toast(said, 'info', 15000);
   PaiListen.chime('alarm');
   setTimeout(() => { if (!current) speaker.speakText(said); else speaker.enqueue(said); }, 900);

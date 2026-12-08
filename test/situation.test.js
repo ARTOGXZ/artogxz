@@ -247,3 +247,59 @@ test('offers: the usual thing at its usual time, on the right days, not twice a 
   assert.strictEqual(actionFor('device', 'TV: power on'), null);
   assert.strictEqual(actionFor('browser_open', 'not a host'), null);
 });
+
+const { Actions, momentReminder, momentMatches } = require('../app/lib/actions');
+const DoTags = require('../app/renderer/dotags');
+
+test('moment reminders: read from what the user says', () => {
+  assert.deepStrictEqual(momentReminder('Remind me to export the icons when I open Figma'), { text: 'export the icons', app: 'Figma' });
+  assert.deepStrictEqual(momentReminder('Aeva, remind me about the budget next time I open Notion.'), { text: 'the budget', app: 'Notion' });
+  assert.deepStrictEqual(momentReminder('when I open the Mail app, remind me to reply to Priya'), { text: 'reply to Priya', app: 'Mail' });
+  assert.deepStrictEqual(momentReminder("remind me to call Sam when I'm back"), { text: 'call Sam', back: true });
+  assert.deepStrictEqual(momentReminder('When I get back, remind me to water the plants please'), { text: 'water the plants', back: true });
+  assert.deepStrictEqual(momentReminder('remind me to stretch once I switch to Slack'), { text: 'stretch', app: 'Slack' });
+  for (const q of ['remind me at 5 to call Sam', 'remind me to call Sam', 'what happens when I open Figma', 'remind me when'])
+    assert.strictEqual(momentReminder(q), null, q);
+});
+
+test('moment reminders: go off when the app comes to the front or the user is back, once', () => {
+  let t = 1000;
+  const a = new Actions({ platform: 'darwin', run: async () => ({ code: 0 }), now: () => t });
+  const fired = [];
+  a.on('timer', (x) => fired.push(x));
+  assert.deepStrictEqual(a.addReminder({ app: 'Figma', text: 'Export the icons' }), [true, 'set for when you open Figma']);
+  assert.deepStrictEqual(a.addReminder({ when: 'back', text: 'Call Sam' }), [true, 'set for when you are back at the computer']);
+  assert.deepStrictEqual(a.addReminder({ app: 'Figma', text: '' }), [false, 'there was nothing to remind about']);
+  assert.match(a.note(), /reminder "Export the icons" when you open Figma; reminder "Call Sam" when you are back at the computer/);
+  assert.strictEqual(a.list()[0].when, 'when you open Figma');
+  assert.strictEqual(a.fireMoment({ app: 'Safari' }), 0);
+  assert.strictEqual(a.fireMoment({ app: 'Figma Beta' }), 1);
+  assert.strictEqual(fired[0].text, 'Export the icons');
+  assert.strictEqual(fired[0].reason, 'You opened Figma.');
+  assert.strictEqual(a.fireMoment({ app: 'Figma' }), 0, 'only once');
+  assert.strictEqual(a.fireMoment({ back: true }), 1);
+  assert.strictEqual(fired[1].reason, 'Welcome back.');
+  assert.deepStrictEqual(a.list(), []);
+  const win = new Actions({ platform: 'win32', run: async () => ({ code: 0 }) });
+  assert.deepStrictEqual(win.addReminder({ app: 'Figma', text: 'x' }), [false, 'reminders for when you open an app work on a Mac only']);
+  assert.strictEqual(win.addReminder({ when: 'back', text: 'x' })[0], true);
+});
+
+test('moment reminders: kept across a restart for up to 30 days', () => {
+  const now = Date.UTC(2026, 11, 8);
+  const a = new Actions({ platform: 'darwin', run: async () => ({ code: 0 }), now: () => now });
+  a.restore([
+    { kind: 'remind', text: 'Export the icons', trigger: { app: 'Figma' }, created: now - 86400000 },
+    { kind: 'remind', text: 'Too old', trigger: { back: true }, created: now - 40 * 86400000 },
+  ]);
+  assert.deepStrictEqual(a.list().map((x) => x.text), ['Export the icons']);
+  assert.ok(momentMatches({ app: 'Microsoft Word' }, { app: 'microsoft word.app' }));
+  assert.ok(!momentMatches({ app: 'Word' }, { app: 'WordPress' }));
+});
+
+test('moment reminders: the model\'s tags are accepted and described', () => {
+  assert.deepStrictEqual(DoTags.malformed('<do action="remind" app="Figma" text="Export"/>'), []);
+  assert.deepStrictEqual(DoTags.malformed('<do action="remind" when="back" text="Call Sam"/>'), []);
+  assert.strictEqual(DoTags.malformed('<do action="remind" text="Call Sam"/>').length, 1);
+  assert.strictEqual(DoTags.describe({ action: 'remind', app: 'Figma', text: 'Export' }), 'Reminder when you open Figma: Export');
+});

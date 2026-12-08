@@ -61,13 +61,13 @@ async function ask(win, text) {
     assert.strictEqual(await model(), 'Gemma 4 E4B');
     let note = '';
     for (let i = 0; i < 20 && !note; i++) { note = await win.evaluate(() => { const t = [...document.querySelectorAll('.toast.offer')].pop(); return t ? t.textContent : ''; }); if (!note) await win.waitForTimeout(250); }
-    assert.match(note, /You're on Gemma 4 E4B because Keep it cool is on\. Gemma 4 12B understands questions and screenshots better on this computer \(it runs warmer\)\.Use Gemma 4 12BNot now/, note);
+    assert.match(note, /You're on Gemma 4 E4B because Keep it cool is on\. Gemma 4 12B understands questions and screenshots better on this computer\. You can use it and stay in Keep it cool \(cooler, but slower\), or turn Keep it cool off \(fastest, warmest\)\.Gemma 4 12B, stay coolTurn it offNot now/, note);
     ok('with Keep it cool on, Aeva says why she runs E4B');
-    await win.evaluate(() => [...document.querySelectorAll('.toast.offer .btn')].find((b) => b.textContent === 'Use Gemma 4 12B').click());
+    await win.evaluate(() => [...document.querySelectorAll('.toast.offer .btn')].find((b) => b.textContent === 'Gemma 4 12B, stay cool').click());
     for (let i = 0; i < 60; i++) { if (await win.evaluate(() => app.phase === 'ready' && app.plan.model.name === 'Gemma 4 12B')) break; await win.waitForTimeout(500); }
     assert.strictEqual(await model(), 'Gemma 4 12B');
-    assert.strictEqual(await win.evaluate(() => settings.coolMode), false);
-    ok('the button switches to Gemma 4 12B');
+    assert.strictEqual(await win.evaluate(() => settings.coolMode), true, 'Keep it cool stays on');
+    ok('"Gemma 4 12B, stay cool" runs the 12B with Keep it cool still on');
     await win.waitForTimeout(1500);
     await win.evaluate(() => openPanelAndFocus());
 
@@ -81,6 +81,11 @@ async function ask(win, text) {
     r = await ask(win, 'try again tomorrow');
     assert.doesNotMatch(r.text, /asked you to try again/);
     ok('"try again tomorrow" is an ordinary question');
+    // The model's work in the last hour, shown in Settings → This device (lib/modelwork.js).
+    let work = '';
+    for (let i = 0; i < 40 && !/answering you/.test(work); i++) { work = await win.evaluate(() => (app.thermal && app.thermal.work) || ''); if (!/answering you/.test(work)) await win.waitForTimeout(500); }
+    assert.match(work, /^In the last hour the model worked [\d.]+ (s|min): .*answering you [\d.]+ (s|min) \(\d+ times\)/, work);
+    ok(`the model's work is measured: "${work}"`);
   } finally {
     await app.close();
   }

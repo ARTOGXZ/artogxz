@@ -182,7 +182,7 @@ const corrections = new Corrections.Corrections({ vault, enabled: () => settings
 async function learnFromCorrection(correction, last) {
   let text = '';
   for await (const d of engine.chat({
-    messages: Corrections.prompt(correction, last), maxTokens: 120, thinking: false, temperature: 0,
+    purpose: 'learning', messages: Corrections.prompt(correction, last), maxTokens: 120, thinking: false, temperature: 0,
     responseFormat: { type: 'json_schema', json_schema: { name: 'learned', schema: Corrections.SCHEMA } },
   })) text += d.content || '';
   const rule = Corrections.parse(text);
@@ -255,6 +255,17 @@ ipcMain.handle('activity:clear', () => { activity.clear(); return true; });
 const CURRENT_CHAT = '.app/current-chat.json';
 let lastActivity = Date.now();
 const engine = new Engine(paths.logs);
+// Every model call is timed by purpose (lib/modelwork.js): what heats the computer, for
+// Settings → This device and the log. Calls pass purpose: '…'; the engine ignores it.
+const ModelWorkLib = require('./lib/modelwork');
+const modelWork = new ModelWorkLib.ModelWork();
+{
+  const rawChat = engine.chat.bind(engine);
+  engine.chat = async function* timedChat(opts = {}) {
+    const started = Date.now();
+    try { yield* rawChat(opts); } finally { modelWork.add(opts.purpose || 'other', Date.now() - started); }
+  };
+}
 const voiceEngine = new Engine(paths.logs, 'voice.log'); // Kokoro text-to-speech, a second llama-server
 const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by meaning (a third, small one)
 const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' ? 'fast' : 'accurate') });
@@ -293,7 +304,7 @@ async function writeDown({ data, samples }) {
   if (state.phase === 'ready' && state.inputs && state.inputs.includes('audio') && data) {
     let text = '';
     for await (const d of engine.chat({
-      messages: [{ role: 'system', content: DICTATION_SYSTEM }, { role: 'user', content: [{ type: 'input_audio', input_audio: { data, format: 'wav' } }, { type: 'text', text: 'Write down exactly what is said.' }] }],
+      purpose: 'dictation', messages: [{ role: 'system', content: DICTATION_SYSTEM }, { role: 'user', content: [{ type: 'input_audio', input_audio: { data, format: 'wav' } }, { type: 'text', text: 'Write down exactly what is said.' }] }],
       maxTokens: 600, thinking: false, temperature: 0,
     })) text += d.content || '';
     return text.trim();
@@ -517,6 +528,18 @@ async function acceptOffer(id) {
   return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.label || DoTags.describe(o.action)}.` : `That didn't work: ${r.message || 'no reason given'}.` };
 }
 ipcMain.handle('headsup:accept', (_e, id) => acceptOffer(String(id || '')));
+// Sounds that weren't for Aeva (often a TV) keep waking her, and each one makes the model work,
+// which heats the computer. Without a voice print, say so once per run: with one, other voices
+// are dropped before the model is asked (renderer: voiceOnlyMe).
+let voicePrintNudged = false;
+function nudgeVoicePrint() {
+  if (voicePrintNudged || speakerId.voicePrint()) return;
+  const n = modelWork.count('listening');
+  if (n < 5) return;
+  voicePrintNudged = true;
+  console.log(`[wake] ${n} sounds in the last hour were not for Aeva; suggested a voice print`);
+  notify(`Sounds that weren't for me (a TV or other people?) woke me ${n} times in the last hour, and each time the AI had to check them, which heats the computer. Set up your voice print in Settings → Voice: then I ignore other voices without using the AI.`, 'warn');
+}
 // Every 5 s: the app in front and time away (cheap: lsappinfo and the system idle time).
 let situationTick = 0;
 let lastFrontApp = '';
@@ -655,7 +678,7 @@ async function modelJson(messages, { maxTokens, schema, signal }) {
   if (thermal.level === 'critical') throw new Error('the computer is too hot');
   let text = '';
   for await (const d of engine.chat({
-    messages, maxTokens, thinking: false, signal, temperature: 0,
+    purpose: 'background', messages, maxTokens, thinking: false, signal, temperature: 0,
     responseFormat: { type: 'json_schema', json_schema: { name: 'answer', schema } },
   })) text += d.content || '';
   return text;
@@ -698,7 +721,7 @@ async function modelText(messages, maxTokens, { json = null } = {}) {
   if (thermal.level === 'critical') throw new Error('the computer is too hot');
   let text = '';
   const responseFormat = json ? { type: 'json_schema', json_schema: { name: 'out', schema: json } } : undefined;
-  for await (const d of engine.chat({ messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) })) text += d.content || '';
+  for await (const d of engine.chat({ purpose: 'background', messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) })) text += d.content || '';
   return text;
 }
 // Background research (lib/research.js): "look into X and let me know".
@@ -2481,7 +2504,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const forAeva = await decideFollowUp(lastText, words, controller.signal, byWake === 'follow' ? 'follow' : 'wake');
       timing.judge = Date.now() - judged;
       console.log(`[wake] ${byWake === 'follow' ? 'reply' : 'wake word'} without a button: ${forAeva ? 'for Aeva' : 'not for Aeva, ignored'}`);
-      if (!forAeva) { gate = null; send({ type: 'done', ignored: true }); return; }
+      if (!forAeva) {
+        gate = null;
+        send({ type: 'done', ignored: true });
+        nudgeVoicePrint();
+        return;
+      }
     }
     // A routine's phrase ("good morning"), said or typed: its steps run, and the answer says how
     // each went. No model needed.
@@ -2637,7 +2665,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       let text = '';
       let found = null;
       try {
-        for await (const d of engine.chat({ messages, maxTokens, thinking: think, signal: req.signal })) {
+        for await (const d of engine.chat({ purpose: 'answer', messages, maxTokens, thinking: think, signal: req.signal })) {
           if (d.tokensPerSecond) tokensPerSecond = d.tokensPerSecond;
           if (!prompt && d.promptMs != null) prompt = { tokens: d.promptTokens, ms: d.promptMs };
           let content = d.content || '';
@@ -2787,7 +2815,7 @@ async function condenseDocuments(history, { plan, reply, signal }) {
         },
         chat: async (messages, maxTokens) => {
           let text = '';
-          for await (const d of engine.chat({ messages, maxTokens, thinking: false, signal, temperature: 0.2 })) text += d.content || '';
+          for await (const d of engine.chat({ purpose: 'reading', messages, maxTokens, thinking: false, signal, temperature: 0.2 })) text += d.content || '';
           return text;
         },
       });
@@ -2806,7 +2834,7 @@ async function repairAction(raw, context, signal) {
   let text = '';
   try {
     for await (const d of engine.chat({
-      messages: repairPrompt(raw, context), maxTokens: 150, thinking: false, signal, temperature: 0,
+      purpose: 'planning', messages: repairPrompt(raw, context), maxTokens: 150, thinking: false, signal, temperature: 0,
       responseFormat: { type: 'json_schema', json_schema: { name: 'action', schema: ACTION_SCHEMA } },
     })) text += d.content || '';
   } catch (err) {
@@ -2824,7 +2852,7 @@ async function decideFollowUp(lastAnswer, words, signal, kind = 'follow') {
   let text = '';
   try {
     for await (const d of engine.chat({
-      messages: [
+      purpose: 'listening', messages: [
         kind === 'wake' ? { role: 'system', content: WAKE_JUDGE } : { role: 'system', content: 'Aeva, a voice assistant, has just answered the user and listens for their reply. Without anyone pressing a button, the microphone picked up the words below. Often the user has walked away and other people are talking to each other nearby, or a TV, video or phone call is playing. Decide whether the words are meant for Aeva. to_aeva is true only if they clearly reply to what Aeva said or asked, ask Aeva something, or tell Aeva to do something. It is false for talk between other people, half sentences, words that don\'t fit Aeva\'s last answer, and anything that sounds like a TV or video. When unsure, false. Reply only with JSON: {"to_aeva": true or false}.' },
         { role: 'user', content: `Aeva's last answer: ${String(lastAnswer || '(none)').replace(/\s+/g, ' ').slice(0, 500)}\n\nWords picked up: ${String(words).slice(0, 400)}` },
       ],
@@ -2854,7 +2882,7 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
   let text = '';
   try {
     for await (const x of engine.chat({
-      messages: Decide.prompt(question, recent, ctx), maxTokens: 180, thinking: false, signal, temperature: 0,
+      purpose: 'planning', messages: Decide.prompt(question, recent, ctx), maxTokens: 180, thinking: false, signal, temperature: 0,
       responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, skills: offer }) } },
     })) text += x.content || '';
   } catch (err) {
@@ -2874,7 +2902,7 @@ async function missedAction(question, answer, signal) {
   let text = '';
   try {
     for await (const d of engine.chat({
-      messages: missedPrompt(question, answer), maxTokens: 150, thinking: false, signal, temperature: 0,
+      purpose: 'planning', messages: missedPrompt(question, answer), maxTokens: 150, thinking: false, signal, temperature: 0,
       responseFormat: { type: 'json_schema', json_schema: { name: 'action', schema: ACTION_SCHEMA } },
     })) text += d.content || '';
   } catch (err) {
@@ -3077,7 +3105,7 @@ async function modelSays(question, { act = false, search = false, note = '' } = 
   const messages = buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: question }] }], contextTokens: state.plan.tier.contextTokens, maxAnswerTokens: 300, liveNote: note });
   let text = '';
   let tps = 0;
-  for await (const d of engine.chat({ messages, maxTokens: 300, thinking: false, temperature: 0 })) {
+  for await (const d of engine.chat({ purpose: 'check', messages, maxTokens: 300, thinking: false, temperature: 0 })) {
     text += d.content || '';
     if (d.tokensPerSecond) tps = d.tokensPerSecond;
   }
@@ -3435,7 +3463,7 @@ function heatNote(snap) {
 
 function publishHeat() {
   const snap = thermal.snapshot();
-  publish({ thermal: { ...snap, paused: thermalPaused, lighter: Boolean(heatModel), note: heatNote(snap) } });
+  publish({ thermal: { ...snap, paused: thermalPaused, lighter: Boolean(heatModel), note: heatNote(snap), work: modelWork.text() } });
   updateTray();
 }
 
@@ -3796,6 +3824,8 @@ if (!app.requestSingleInstanceLock()) {
     // Situation awareness and heads-ups (lib/situation.js, lib/headsup.js).
     pollSituation();
     setInterval(pollSituation, 5000).unref();
+    // Each hour the model worked, how long and for what (lib/modelwork.js): to see what heats it.
+    setInterval(() => { if (modelWork.summary().calls) console.log(`[model] ${modelWork.text()}`); }, 60 * 60 * 1000).unref();
     setInterval(checkAutomations, Number(process.env.PORTABLE_AI_AUTOMATION_TICK_MS) || 30 * 1000).unref(); // tests: shorter
     powerMonitor.on('resume', () => setTimeout(checkBrief, 20 * 1000));
     // Timers and reminders count by the clock, not by the time the computer was awake.

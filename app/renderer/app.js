@@ -168,7 +168,8 @@ function smallerModelNote(w) {
   const better = `${w.best.name} understands questions and screenshots better on this computer`;
   const use = { label: `Use ${w.best.name}`, run: () => pai.useModel(null) };
   const later = { label: 'Not now', ghost: true };
-  if (w.reason === 'cool') actionToast(`You're on ${w.running.name} because Keep it cool is on. ${better} (it runs warmer).`, [{ label: `Use ${w.best.name}`, run: () => saveSetting({ coolMode: false }) }, later]);
+  // With Keep it cool, the 12B can still be chosen: it stays cooler than without, but is slower.
+  if (w.reason === 'cool') actionToast(`You're on ${w.running.name} because Keep it cool is on. ${better}. You can use it and stay in Keep it cool (cooler, but slower), or turn Keep it cool off (fastest, warmest).`, [{ label: `${w.best.name}, stay cool`, run: () => pai.useModel(w.best.id) }, { label: 'Turn it off', run: () => saveSetting({ coolMode: false }) }, later]);
   else if (w.reason === 'chosen') actionToast(`You're on ${w.running.name} because it was chosen in Settings → This device. ${better}.`, [use, later]);
   else if (w.reason === 'heat') actionToast(`You're on ${w.running.name} because the computer got hot. ${w.best.name} comes back when you restart Aeva.`, [later], 20000);
   else if (w.reason === 'failed') actionToast(`${w.best.name} didn't load (${w.detail}), so ${w.running.name} is running.`, [{ label: 'Try again', run: () => pai.useModel(null) }, later]);
@@ -1999,6 +2000,8 @@ function renderDevice() {
     for (const [k, v] of t.readings || []) g.append(cell(k, v));
     body.append(g);
     body.append(el('p', 'footnote', t.note || ''));
+    // What the model did in the last hour (lib/modelwork.js): its work is what makes the heat.
+    if (t.work) body.append(el('p', 'footnote', t.work));
   }
 
   // Keep it cool: less load before the computer gets warm (main.js, lib/engine.js).

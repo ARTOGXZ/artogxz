@@ -227,6 +227,11 @@ If the model writes an action tag the app can't use (a misspelt action, a missin
 
 ### Temperature protection
 
+**What heats it:** the model's work. Settings → This device shows, under Temperature, how long the model worked in the last hour and for what: answering you, deciding how to answer, checking sounds the wake word picked up, background work (digests, research, the morning summary), reading documents (`app/lib/modelwork.js`; also written to `aeva.log` each hour it worked). Only times are kept, never what was asked.
+- **A TV waking Aeva:** without a voice print, every sound the wake word picks up is checked by the model, which heats the computer even when nobody is talking to her. After 5 in an hour she suggests setting up the voice print (Settings → Voice); with it, other voices are dropped before the model is asked.
+- **Keep it cool with the 12B:** choose Gemma 4 12B in This device while Keep it cool is on (or press "Gemma 4 12B, stay cool" in the message Aeva shows): the same model, with fewer threads, smaller batches and pauses between answers, so it runs cooler but slower. How much cooler is not measured.
+
+
 Aeva checks the computer's temperature while it works:
 
 | Signal | Where |

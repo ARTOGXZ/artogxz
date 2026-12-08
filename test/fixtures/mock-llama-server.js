@@ -117,7 +117,26 @@ http.createServer((req, res) => {
       const parts = Array.isArray(last.content) ? last.content : [{ type: 'text', text: last.content }];
       const kinds = parts.map((p) => p.type).join(',');
       const said = parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ');
-      const question = said.replace(/^\[Live info[\s\S]*?\n\n/, '').replace(/\[Live info added by the app\][^]*?(?=Screenshot|$)/, '');
+      // The [Situation] note (lib/situation.js) follows the live info; a clipboard in it is fenced
+      // with """ and may hold blank lines. MOCK_SITUATION: the answer says what the note had.
+      const sitAt = said.indexOf('[Situation, added by the app]');
+      let situationText = '';
+      let saidNoSit = said;
+      if (sitAt >= 0) {
+        let end = sitAt;
+        let fenced = false;
+        for (;;) {
+          const nl = said.indexOf('\n', end);
+          if (nl < 0) { end = said.length; break; }
+          const line = said.slice(end, nl);
+          if (line.trim() === '"""') fenced = !fenced;
+          if (!fenced && said[nl + 1] === '\n') { end = nl + 2; break; }
+          end = nl + 1;
+        }
+        situationText = said.slice(sitAt, end).trim();
+        saidNoSit = said.slice(0, sitAt) + said.slice(end);
+      }
+      const question = saidNoSit.replace(/^\[Live info[\s\S]*?\n\n/, '').replace(/\[Live info added by the app\][^]*?(?=Screenshot|$)/, '');
       const live = (/\[Live info added by the app\]/.test(said) ? ' live info: yes;' : '') + (/The user's preferences for how you answer/.test(r.messages[0].content) ? ' prefs: yes;' : '');
       const tplName = (said.match(/\[Template "([^"]+)"/) || [])[1];
       const notes = (tplName ? ` template: ${tplName};${/Example of what is wanted/.test(said) ? ' example: yes;' : ''}` : '')
@@ -129,6 +148,7 @@ http.createServer((req, res) => {
       const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');
       const asked = /\[Saved notes[^\]]*relevant\]/.test(q3) ? q3.trim().split('\n\n').pop() : q3.trim();
       let text = `You said: **${asked}** (parts: ${kinds};${live}${notes}${skillName ? ` skill: ${skillName};` : ''} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
+      if (process.env.MOCK_SITUATION) text += ` [[${situationText.replace(/\n/g, ' | ')}]] [[aware rule: ${/\[Situation\] note/.test(r.messages[0].content) ? 'yes' : 'no'}]]`;
       // Asked to make a template or a skill: answer with a draft tag (lib/skills.js, drafttags.js).
       if (wantsDraft && /make a skill/i.test(asked)) {
         text = 'Here is a draft. <new_skill name="Weekly plan" icon="📅" when="when I ask for my plan for the week" commands="calendar_list, open_app">1. Read this week\'s events.\n2. Suggest when to do the important things.</new_skill> It plans your week from your calendar.';

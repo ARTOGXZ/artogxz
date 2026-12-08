@@ -22,6 +22,8 @@ const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
 const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
+const { Situation, refersToScreen, refersToClipboard } = require('./lib/situation');
+const { HeadsUp } = require('./lib/headsup');
 const { Memory, safeName, FILES } = require('./lib/memory');
 const { Vault } = require('./lib/vault');
 const MemTags = require('./renderer/memtags');
@@ -147,6 +149,8 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   tailnetName: 'aeva',  // its device name in the tailnet
   webSearch: true,      // the assistant may search the web when a question needs it
   learnHabits: true,    // learn from what the user asks Aeva to do (lib/habits.js), in the vault
+  awareness: true,      // every answer knows the app in front, what Aeva just did, the next event, the battery (lib/situation.js)
+  headsUp: true,        // Aeva speaks up by herself before an event and when the battery is low (lib/headsup.js)
   voiceOnlyMe: true,    // with a voice print: questions picked up without a button must be the owner's voice (lib/speaker.js)
   factCheck: true,      // before answering a question that states facts, check the web first (lib/factcheck.js)
   preferences: DEFAULT_PREFERENCES, // how the user wants answers, added to every prompt
@@ -415,6 +419,60 @@ const live = new LiveInfo({
   privateLocation: hidingIp,
   slow: hidingIp, // Tor adds a few seconds to each request
 });
+
+// Situation awareness (lib/situation.js): the app in front, the battery, time away, the next
+// event. Read while Aeva runs, never saved. Heads-ups (lib/headsup.js): said by herself.
+const situation = new Situation({
+  run: async (cmd, args, timeout) => (await run(cmd, args, { timeout })).stdout,
+  idleSeconds: () => powerMonitor.getSystemIdleTime(),
+  online: () => net.isOnline(),
+  selfNames: ['Aeva', 'Electron', app.getName()],
+});
+const headsUp = new HeadsUp();
+const awareOn = () => settings.get().awareness !== false;
+let calendarFailed = '';
+async function refreshSituationCalendar() {
+  if (!gcal.connected || !(awareOn() || settings.get().headsUp !== false)) { situation.setEvents([]); situation.eventsAt = 0; return; }
+  try {
+    const from = new Date();
+    situation.setEvents(await gcal.list(from, new Date(from.getTime() + 12 * 60 * 60 * 1000)));
+    calendarFailed = '';
+  } catch (err) {
+    if (calendarFailed !== err.message) console.log(`[situation] calendar: ${err.message}`);
+    calendarFailed = err.message;
+  }
+}
+// A heads-up: a notification, a toast, and said out loud when the user is at the computer.
+function sayHeadsUp(n) {
+  console.log(`[heads-up] ${n.kind}`); // not the event's title: the log is plain text on the drive
+  try {
+    if (Notification.isSupported()) {
+      const note = new Notification({ title: n.title, body: n.body, silent: true });
+      note.on('click', () => setMode('panel'));
+      note.show();
+    }
+  } catch { /* no notifications */ }
+  let present = true;
+  try { present = powerMonitor.getSystemIdleTime() < 120; } catch { /* unknown: say it */ }
+  if (win && !win.isDestroyed()) win.webContents.send('headsup', { ...n, speak: present });
+}
+function checkHeadsUp() {
+  if (settings.get().headsUp === false) return;
+  for (const n of headsUp.check({ events: situation.events, battery: situation.battery })) sayHeadsUp(n);
+}
+// Every 5 s: the app in front and time away (cheap: lsappinfo and the system idle time).
+let situationTick = 0;
+function pollSituation() {
+  if (process.env.PORTABLE_AI_TEST_FRONT_APP) situation.noteFront(process.env.PORTABLE_AI_TEST_FRONT_APP);
+  if (awareOn()) {
+    situation.pollFront().catch(() => {});
+    try { situation.noteIdle(powerMonitor.getSystemIdleTime()); } catch { /* not available */ }
+  }
+  situationTick++;
+  if (situationTick % 24 === 1) situation.pollBattery().catch(() => {}); // every 2 minutes
+  if (situationTick % 60 === 1) refreshSituationCalendar(); // every 5 minutes
+  if (situationTick % 6 === 0) checkHeadsUp(); // every 30 s
+}
 
 // The same search without Tor: only for a question the user chose to search directly once,
 // after a search through Tor didn't work.
@@ -998,6 +1056,7 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
     else if (c.kind === 'move') await gcal.move(c.id, c.input);
     else await gcal.remove(c.id);
     console.log(`[calendar] ${c.kind} done`);
+    refreshSituationCalendar(); // the next event and heads-ups follow the change
     return { ok: true, message: { add: 'Added to your calendar', move: 'Moved', delete: 'Deleted' }[c.kind] };
   } catch (err) {
     return { ok: false, message: err.message };
@@ -2030,7 +2089,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const questionText = textParts.length ? textParts[textParts.length - 1].text : '';
     // Outside content in the question itself: an attached file, document, image or clip (it could
     // carry an instruction). Searches, pages and the calendar are counted as the answer runs.
-    const questionHasOutside = Boolean(lastUserMsg && hasOutsideContent(lastUserMsg.parts));
+    let questionHasOutside = Boolean(lastUserMsg && hasOutsideContent(lastUserMsg.parts));
     // Asked to make a template or a skill: how to write it as a draft for the user to approve.
     const wantsDraft = /\b(templates?|skills?)\b/i.test(questionText);
     // The skill is picked after the decision below (the model chooses it there, in the same call);
@@ -2045,7 +2104,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     };
     if (activeSkill) skillShown();
     const canCalendar = canAct && gcal.connected;
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false });
+    const aware = local && awareOn();
+    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -2066,7 +2126,32 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // looked up on the web first.
     const placeAsked = canBrowseHere && !siteHint && BrowserIntent.placeQuestion(questionText);
     const browserNote = canBrowseHere && (browser.isOpen || siteHint || placeAsked) ? browserContextNote(siteHint, placeAsked) : '';
-    const liveNote = () => [live.contextNote(), canAct ? actions.note() : '', browserNote, notes, template ? noteFor(template) : '',
+    // "What's on my screen?", "what does this error mean?" with nothing attached: Aeva looks at
+    // the screen by herself (lib/situation.js refersToScreen), as the screen button would.
+    let screenError = '';
+    const lookAtScreen = aware && inputs.includes('image') && state.features.screen && !pageAsked && lastUserMsg
+      && lastUserMsg === history[history.length - 1] && !questionHasOutside && questionText.length < 300 && refersToScreen(questionText); // not with an attachment or pasted text
+    if (lookAtScreen) {
+      try {
+        reply({ type: 'status', message: 'Looking at your screen…' });
+        const shot = await captureScreen();
+        const withShot = { ...lastUserMsg, parts: [{ type: 'text', text: 'Screenshot of my screen, taken by Aeva just now:' }, { type: 'image', url: shot.url }, ...lastUserMsg.parts] };
+        history = [...history.slice(0, -1), withShot];
+        questionHasOutside = true; // what is on the screen could carry an instruction
+        reply({ type: 'screen', screen: { display: shot.display, imageSize: shot.imageSize } });
+        console.log('[situation] looked at the screen for this question');
+      } catch (err) {
+        screenError = err.message;
+        console.log(`[situation] couldn't look at the screen: ${err.message}`);
+      }
+    }
+    // The situation (lib/situation.js): the app in front, what Aeva did lately, the next event,
+    // the battery, time away; the clipboard only when the question is about it.
+    // Electron 45 reads the clipboard asynchronously (older versions return the text at once).
+    const clipText = aware && refersToClipboard(questionText) ? await Promise.resolve(clipboard.readText()).catch(() => '') : '';
+    const sit = aware ? situation.note({ question: questionText, recent: activity.list(), clipboard: () => clipText, screenError }) : { text: '', outside: false };
+    if (sit.outside) questionHasOutside = true;
+    const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
@@ -2674,12 +2759,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -3557,6 +3642,9 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(() => { if (remote.running) refreshTailscale().catch(() => {}); }, 5 * 60 * 1000).unref();
     // The morning summary: checked every 30 s, and soon after the computer wakes up.
     setInterval(checkBrief, 30 * 1000).unref();
+    // Situation awareness and heads-ups (lib/situation.js, lib/headsup.js).
+    pollSituation();
+    setInterval(pollSituation, 5000).unref();
     setInterval(checkAutomations, Number(process.env.PORTABLE_AI_AUTOMATION_TICK_MS) || 30 * 1000).unref(); // tests: shorter
     powerMonitor.on('resume', () => setTimeout(checkBrief, 20 * 1000));
     // Timers and reminders count by the clock, not by the time the computer was awake.

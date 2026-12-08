@@ -264,6 +264,25 @@ Every question carries a short note with the local time from the computer and, w
 - **Weather:** from Open-Meteo, a free service with no account, refreshed every 30 minutes. When offline, the last weather is used for up to 12 hours, marked as old. Questions never wait for the weather; it updates in the background.
 - **Privacy:** only the approximate location goes to these services. Chats never leave the computer (web search, below, sends only its search words). Turn off "Use the internet for weather and location" in Settings to stay fully offline; the clock still works.
 
+### Knows what you're doing (Settings → Answers → "Know what I'm doing")
+
+Every question also carries a short [Situation] note, so Aeva understands "this", "it", "that" and "again" without you explaining:
+
+- **The app you're in**, or the one you were in until you turned to Aeva, and the other apps used just before (Mac only: `lsappinfo`, which needs no permission; app names only, never window titles or what is in them). So "how do I do this?" while in Figma, or "close it" right after she opened something, just work.
+- **What Aeva did for you in the last 30 minutes** (from Settings → Activity).
+- **When your next calendar event starts** (Google Calendar, when connected; checked every 5 minutes). Only the time: event titles are written by other people, so they stay out of the note; she reads them with `calendar_list` when the question needs them.
+- **The battery** (Mac: `pmset`; Windows: PowerShell), when the computer has one.
+- **That you've just come back** after 10 minutes or more away from the computer.
+- **No internet connection**, when there isn't one.
+- **Your screen**, only when you ask about it: "what's on my screen?", "look at this", "what does this error mean?" with nothing attached. She takes the screenshot herself, as the screen button would, and can point at things on it. On a Mac this needs Screen Recording permission; without it she tells you why she couldn't look.
+- **Your clipboard**, only when the question is about it: "translate what I copied", "summarise my clipboard" (up to 4000 characters).
+
+Nothing in the note is saved or written to the log. Anything on the screen or clipboard counts as outside content: computer actions in that answer wait for Confirm, as with an attached file. On Windows the app in front isn't known yet; the rest works. The rule for the model is `AWARE_RULE` in `app/lib/prompt.js`; the note is built in `app/lib/situation.js`.
+
+### Heads-ups (Settings → Answers → "Heads-ups")
+
+Aeva speaks up by herself, once each: 10 minutes before a calendar event starts (with its place), and when the battery drops to 20% and again to 10% while not charging. Each heads-up is a notification and a message in the window, and she says it out loud when you've used the computer in the last 2 minutes. Built in `app/lib/headsup.js`.
+
 ### Phone & iPad
 
 **Tables and math symbols** (phone and computer): words in a table stay whole and a wide table scrolls sideways (before, the phone squeezed columns until words broke letter by letter). Math notation the model writes for simple symbols (`$\rightarrow$`, `$\times$`, `25$^\circ$C`, `$x^2$`) is shown as plain characters (→, ×, 25°C, x²), by `app/renderer/mathsymbols.js`; prices like "$5 and $10", real formulas and code are left as written. Checked in Chromium at phone width; not yet on an iPhone.

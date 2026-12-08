@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('pai', {
   notes: (name, arg) => (['start', 'add', 'finish'].includes(name) ? ipcRenderer.invoke(`notes:${name}`, arg) : Promise.resolve(null)),
   onWake: on('wake'),
   onTimer: on('timer'),
+  onHeadsUp: on('headsup'),
   addReminder: (at, text) => ipcRenderer.invoke('reminders:add', at, text),
   cancelReminder: (id) => ipcRenderer.invoke('reminders:cancel', id),
   calendarToday: (force) => ipcRenderer.invoke('calendar:today', Boolean(force)),

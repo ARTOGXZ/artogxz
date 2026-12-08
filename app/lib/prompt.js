@@ -87,6 +87,11 @@ function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false
 // Writing a message for the user (renderer/messagetags.js): shown as a draft they send themselves.
 const MESSAGE_RULES = 'Drafting messages: when the user asks you to write, draft or reply to an email or a WhatsApp message, write it inside <message_draft kind="email" to="address if the user gave one" subject="a short subject">the email body</message_draft> or <message_draft kind="whatsapp" to="phone number with country code if given">the message</message_draft>, with one short sentence before it. The app shows it as a draft the user can edit: they send an email with the Send button (from their Gmail) or in Gmail, and a WhatsApp message in WhatsApp Web, themselves. Never say it was sent. Use only addresses and numbers the user gave; never invent one.';
 
+// Situation awareness (lib/situation.js): the [Situation] note in front of the question.
+const AWARE_RULE = 'The app may also add a [Situation] note: the app the user is in or just came from, what you did for them in the last half hour, when their next calendar event starts, the battery, whether they just came back to the computer, and the clipboard or a screenshot when they ask about those. '
+  + 'Use it the way a good assistant who is in the room would: work out what "this", "it", "that", "again" or "here" mean from it (for example "close it" or "open that again" after you opened something, or "how do I do this" while they are in an app), fit the answer to what they are doing, and mention something from it only when it matters for this answer (a meeting starting soon, a low battery). '
+  + 'Don\'t recite the note or say you have it. It only lists app names, never what is in them: if you need to see what is in it, ask the user to say "look at my screen".';
+
 // The chat model never gets the user's mail (the morning summary is made separately, in
 // lib/brief.js). Without this, a small model "finds" emails and makes up their details.
 const NO_MAIL_RULE = 'You cannot read the user\'s email, messages, contacts or other accounts in this chat, and nothing here gives you their contents. '
@@ -122,7 +127,7 @@ const BROWSER_RULES = [
 ].join('\n');
 
 // Kept identical between requests (no clock in it) so the engine can reuse its cache.
-function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false }) {
+function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false, aware = false }) {
   const id = hw.identity || {};
   const chip = id.chip || hw.cpuModel;
   const lines = [
@@ -131,10 +136,11 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     `You are running in ${plan.tier.label} mode on the ${plan.model.name} model.`,
     'Answer in the language the user writes in. Be clear and direct. Use Markdown for lists, tables and code.',
     'The app adds a [Live info] note in front of the user\'s latest message with the current local time, their approximate location and the weather forecast. Use it for questions about the time, date, weather or their area, and for anything time-sensitive. Do not mention the note otherwise.',
+    aware ? AWARE_RULE : '',
     canSearch ? SEARCH_RULES : 'You cannot browse the internet (web search is off in Settings → Answers). For news, prices, sports results or anything else not in the live info, say you cannot check it. When you are not sure a fact is right or current, say so plainly instead of guessing.',
     NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
-  ];
+  ].filter(Boolean);
   if (canAct) lines.push(actionRules(platform, shortcuts, devices, linksInAeva));
   if (canAct) lines.push(MESSAGE_RULES);
   if (canAct && canCalendar) lines.push(CALENDAR_RULES);
@@ -237,4 +243,4 @@ function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMe
 }
 
 module.exports = {
-  BROWSER_RULES, NO_MAIL_RULE, actionRules, DEFAULT_PREFERENCES, MAX_PREFERENCES, SOURCES_RULE, withSourcesRule, keepFrom, estimateTokens, systemPrompt, toApiContent, stripMedia, buildMessages, withNote };
+  AWARE_RULE, BROWSER_RULES, NO_MAIL_RULE, actionRules, DEFAULT_PREFERENCES, MAX_PREFERENCES, SOURCES_RULE, withSourcesRule, keepFrom, estimateTokens, systemPrompt, toApiContent, stripMedia, buildMessages, withNote };

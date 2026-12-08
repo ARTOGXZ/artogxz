@@ -1197,6 +1197,16 @@ pai.onChat((ev) => {
   // The app is checking the web before the answer (lib/factcheck.js): a spoken answer says so,
   // so the wait isn't silent.
   if (ev.type === 'checking') { if (c.speak && !c.text) speaker.enqueue('Let me check.'); return; }
+  // Aeva looked at the screen by herself for this question: points can be drawn on it.
+  if (ev.type === 'screen') {
+    c.screen = ev.screen;
+    c.userMsg.screen = ev.screen;
+    const chips = c.userEl && c.userEl.querySelector('.thumbs');
+    const chip = el('span', 'chip', '👁 Looked at your screen');
+    if (chips) chips.append(chip);
+    else if (c.userEl) { const t = el('div', 'thumbs'); t.append(chip); c.userEl.insertBefore(t, c.userEl.firstChild); }
+    return;
+  }
   if (ev.type === 'skill') {
     c.skill = ev.skill;
     if (ev.skill && !c.wrap.querySelector('.skill-note')) c.wrap.insertBefore(skillNote(ev.skill), c.wrap.firstChild);
@@ -1831,6 +1841,8 @@ function renderPage(name) {
     renderTorSetting();
     $('#set-actions').checked = settings.computerActions !== false;
     $('#set-confirm-small').checked = settings.confirmSmall === true;
+    $('#set-awareness').checked = settings.awareness !== false;
+    $('#set-headsup').checked = settings.headsUp !== false;
     $('#set-links-aeva').checked = settings.linksInAeva !== false;
     if (document.activeElement !== $('#set-prefs')) $('#set-prefs').value = settings.preferences || '';
   }
@@ -2390,6 +2402,14 @@ pai.onTimer((t) => {
   setTimeout(() => { if (!current) speaker.speakText(said); else speaker.enqueue(said); }, 900);
 });
 
+// A heads-up Aeva gives by herself (lib/headsup.js): a meeting soon, a low battery.
+if (pai.onHeadsUp) pai.onHeadsUp((n) => {
+  toast(`${n.title}. ${n.body}`, 'info', 20000);
+  if (!n.speak) return;
+  PaiListen.chime('note');
+  setTimeout(() => { if (!current) speaker.speakText(n.said); else speaker.enqueue(n.said); }, 600);
+});
+
 pai.onShortcut((s) => {
   if (s.name === 'talk') talk('hotkey');
   if (s.name === 'screen') addScreenshot(s.shot);
@@ -2543,6 +2563,8 @@ $('#set-factcheck').onchange = (e) => saveSetting({ factCheck: e.target.checked 
 $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
 $('#set-confirm-small').onchange = (e) => saveSetting({ confirmSmall: e.target.checked });
+$('#set-awareness').onchange = (e) => saveSetting({ awareness: e.target.checked });
+$('#set-headsup').onchange = (e) => saveSetting({ headsUp: e.target.checked });
 $('#set-links-aeva').onchange = (e) => saveSetting({ linksInAeva: e.target.checked });
 $('#set-prefs').onchange = (e) => saveSetting({ preferences: e.target.value });
 $('#btn-prefs-reset').onclick = async () => {

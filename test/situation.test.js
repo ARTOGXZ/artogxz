@@ -303,3 +303,20 @@ test('moment reminders: the model\'s tags are accepted and described', () => {
   assert.strictEqual(DoTags.malformed('<do action="remind" text="Call Sam"/>').length, 1);
   assert.strictEqual(DoTags.describe({ action: 'remind', app: 'Figma', text: 'Export' }), 'Reminder when you open Figma: Export');
 });
+
+test('situation: "improve this" means the screen while the user is in another app', () => {
+  const { refersToScreenLoosely } = require('../app/lib/situation');
+  for (const q of ['How can I improve this?', 'what do you think of this', 'make it look better', 'how does this look', 'is this good?', 'review this UI', 'how do I do this', "what's this", 'this layout feels off'])
+    assert.ok(refersToScreenLoosely(q), q);
+  for (const q of ['what is the weather', 'open Spotify', 'set a timer for 5 minutes', 'tell me about Paris']) assert.ok(!refersToScreenLoosely(q), q);
+  let t = 0;
+  const s = new Situation({ now: () => t });
+  assert.strictEqual(s.inOtherApp(120000), false);
+  s.noteFront('Figma');
+  assert.strictEqual(s.inOtherApp(120000), true);
+  s.noteFront('Aeva');
+  t = 60000;
+  assert.strictEqual(s.inOtherApp(120000), true, 'just came from Figma');
+  t = 300000;
+  assert.strictEqual(s.inOtherApp(120000), false);
+});

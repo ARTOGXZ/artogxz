@@ -22,7 +22,7 @@ const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
 const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
-const { Situation, refersToScreen, refersToClipboard } = require('./lib/situation');
+const { Situation, refersToScreen, refersToScreenLoosely, refersToClipboard } = require('./lib/situation');
 const { HeadsUp, welcome: welcomeBriefing, isYes } = require('./lib/headsup');
 const { Memory, safeName, FILES } = require('./lib/memory');
 const { Vault } = require('./lib/vault');
@@ -2183,14 +2183,16 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const questionText = textParts.length ? textParts[textParts.length - 1].text : '';
     // Outside content in the question itself: an attached file, document, image or clip (it could
     // carry an instruction). Searches, pages and the calendar are counted as the answer runs.
-    let questionHasOutside = Boolean(lastUserMsg && hasOutsideContent(lastUserMsg.parts));
+    // A spoken question's own recording is the user talking, not outside content: it must not make
+    // small tasks wait for Confirm or stop Aeva from looking at the screen.
+    let questionHasOutside = Boolean(lastUserMsg && hasOutsideContent(lastUserMsg.parts.filter((p) => !(byVoice && p.type === 'audio'))));
     // Asked to make a template or a skill: how to write it as a draft for the user to approve.
     const wantsDraft = /\b(templates?|skills?)\b/i.test(questionText);
     // The skill is picked after the decision below (the model chooses it there, in the same call);
     // by meaning (embeddings) only when there is no decision. One the user chose is used as is.
     let activeSkill = chosenSkill;
     let skillHow = chosenSkill ? 'chosen' : '';
-    const skillAuto = !activeSkill && !template && !wantsDraft && settings.get().skillsAuto !== false && Boolean(questionText.trim());
+    let skillAuto = !activeSkill && !template && !wantsDraft && settings.get().skillsAuto !== false && Boolean(questionText.trim());
     const skillShown = () => {
       if (!activeSkill) return;
       console.log(`[skills] using "${activeSkill.name}" (${skillHow})`);
@@ -2224,7 +2226,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // the screen by herself (lib/situation.js refersToScreen), as the screen button would.
     let screenError = '';
     const lookAtScreen = aware && inputs.includes('image') && state.features.screen && !pageAsked && lastUserMsg
-      && lastUserMsg === history[history.length - 1] && !questionHasOutside && questionText.length < 300 && refersToScreen(questionText); // not with an attachment or pasted text
+      && lastUserMsg === history[history.length - 1] && !questionHasOutside && questionText.length < 300 // not with an attachment or pasted text
+      && (refersToScreen(questionText) || (situation.inOtherApp(2 * 60 * 1000) && refersToScreenLoosely(questionText)));
     if (lookAtScreen) {
       try {
         reply({ type: 'status', message: 'Looking at your screen…' });
@@ -2233,6 +2236,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         history = [...history.slice(0, -1), withShot];
         questionHasOutside = true; // what is on the screen could carry an instruction
         reply({ type: 'screen', screen: { display: shot.display, imageSize: shot.imageSize } });
+        skillAuto = false; // a question about the screen isn't one for a skill picked by its words
         console.log('[situation] looked at the screen for this question');
       } catch (err) {
         screenError = err.message;

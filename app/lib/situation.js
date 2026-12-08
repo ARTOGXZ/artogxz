@@ -89,6 +89,24 @@ function refersToScreen(text) {
   return SCREEN_RE.test(String(text || ''));
 }
 
+// Looser: "how can I improve this?", "what do you think of this?", "make it better", "this
+// design". Used only while the user is in another app or just came from one (main.js), where
+// "this" almost always means what is on the screen.
+const LOOSE_RE = new RegExp([
+  '\\b(improve|fix|polish|redesign|review|critique|rate|judge|grow|change|style|simplify|clean up|tidy up) (this|that|it)\\b',
+  '\\bmake (this|that|it) (better|nicer|look better|cleaner|more \\w+)\\b',
+  '\\bwhat do you think (of|about) (this|that|it)\\b',
+  '\\b(how|what) (does|do) (this|that|it) look\\b',
+  '\\b(is|does) (this|that|it) (look )?(good|ok|okay|right|fine|work)\\b',
+  '\\bthis (ui|ux|design|layout|screen|page|app|frame|mockup|prototype|screenshot|component|card|section|website|site|slide|document|spreadsheet|form)\\b',
+  '\\bhow do i (do|use|fix|change|make) (this|that|it)\\b',
+  '\\bwhat( is|\'s) (this|that)\\b',
+  '\\bwhere (is|do i find) (the )?\\w+ (here|in this)\\b',
+].join('|'), 'i');
+function refersToScreenLoosely(text) {
+  return LOOSE_RE.test(String(text || ''));
+}
+
 class Situation {
   // run(cmd, args, timeoutMs) -> Promise<stdout>. idleSeconds() and online() come from Electron.
   // selfNames: what Aeva itself is called in the app list (Aeva, Electron), left out of "apps".
@@ -105,6 +123,12 @@ class Situation {
   }
 
   isSelf(name) { return this.self.has(String(name || '').toLowerCase()); }
+
+  // The user is in another app now, or turned to Aeva from one within `ms`.
+  inOtherApp(ms) {
+    if (this.front && !this.isSelf(this.front.name)) return true;
+    return Boolean(this.recent[0] && this.now() - this.recent[0].until <= ms);
+  }
 
   // The app in front changed (or is the same). Apps used before go to `recent`.
   noteFront(name) {
@@ -229,4 +253,4 @@ class Situation {
   }
 }
 
-module.exports = { Situation, parseAsn, parseAppName, parsePmset, parseWinBattery, refersToClipboard, refersToScreen, ago, AWAY_MIN_MS };
+module.exports = { Situation, parseAsn, parseAppName, parsePmset, parseWinBattery, refersToClipboard, refersToScreen, refersToScreenLoosely, ago, AWAY_MIN_MS };

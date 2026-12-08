@@ -110,6 +110,27 @@ async function ask(win, text) {
       ok(`"what's on my screen": the capture failed here and the model was told why (${(r.text.match(/couldn't: ([^|\]]*)/) || [])[1]})`);
     }
 
+    // Asked by voice: the recording is the user, so Aeva still looks (it used to count as an
+    // attachment from outside, and the screenshot was skipped).
+    const wav = Buffer.concat([Buffer.alloc(44), Buffer.alloc(32000)]).toString('base64');
+    await win.evaluate((d) => send([{ type: 'audio', data: d }], '🎤 1 s', true, false, "What's on my screen? Yeah."), wav);
+    for (let i = 0; i < 120; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(250); }
+    const voiced = await win.evaluate(() => ({ chips: [...document.querySelectorAll('.msg.user')].pop().textContent, text: history[history.length - 1].display.text }));
+    if (!/couldn't:/.test(voiced.text)) assert.match(voiced.chips, /Looked at your screen/, JSON.stringify(voiced));
+    ok('a spoken "what\'s on my screen?" makes Aeva look too');
+    await win.evaluate((d) => send([{ type: 'audio', data: d }], '🎤 1 s', true, false, 'launch spotify'), wav);
+    for (let i = 0; i < 120; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(250); }
+    const spoken = await win.evaluate(() => (history[history.length - 1].actions || []).map((x) => [x.action, Boolean(x.pending)]));
+    assert.deepStrictEqual(spoken, [['open_app', false]], 'a small task asked by voice runs without Confirm');
+    ok('"launch spotify" said out loud opens at once, like typed (the recording is not outside content)');
+    r = await ask(win, 'How can I improve this?');
+    if (!/couldn't:/.test(r.text)) assert.match(r.userChips, /Looked at your screen/, r.text);
+    assert.doesNotMatch(r.text, /skill:/, 'no skill picked by its words');
+    ok('"how can I improve this?" while in Figma makes Aeva look at the screen');
+    r = await ask(win, 'how can I improve my sleep?');
+    assert.doesNotMatch(r.userChips, /Looked at your screen/);
+    ok('"how can I improve my sleep?" does not');
+
     await win.evaluate(() => saveSetting({ awareness: false }));
     await win.waitForTimeout(300);
     r = await ask(win, 'translate what I copied');

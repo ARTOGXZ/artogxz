@@ -274,7 +274,7 @@ Every question also carries a short [Situation] note, so Aeva understands "this"
 - **The battery** (Mac: `pmset`; Windows: PowerShell), when the computer has one.
 - **That you've just come back** after 10 minutes or more away from the computer.
 - **No internet connection**, when there isn't one.
-- **Your screen**, only when you ask about it: "what's on my screen?", "look at this", "what does this error mean?" with nothing attached. She takes the screenshot herself, as the screen button would, and can point at things on it. On a Mac this needs Screen Recording permission; without it she tells you why she couldn't look.
+- **Your screen**, only when you ask about it: "what's on my screen?", "look at this", "what does this error mean?" with nothing attached. While you're in another app (or just came from one), looser questions count too: "how can I improve this?", "what do you think of this?", "how does this look?", "what's this?". Spoken questions work the same as typed ones. She takes the screenshot herself, as the screen button would, and can point at things on it. On a Mac this needs Screen Recording permission; without it she tells you why she couldn't look.
 - **Your clipboard**, only when the question is about it: "translate what I copied", "summarise my clipboard" (up to 4000 characters).
 
 Nothing in the note is saved or written to the log. Anything on the screen or clipboard counts as outside content: computer actions in that answer wait for Confirm, as with an attached file. On Windows the app in front isn't known yet; the rest works. The rule for the model is `AWARE_RULE` in `app/lib/prompt.js`; the note is built in `app/lib/situation.js`.

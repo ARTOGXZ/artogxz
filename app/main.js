@@ -130,6 +130,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   speakVoiceReplies: true, // answer out loud when the question was asked by voice
   conversation: true,   // after a spoken answer to a spoken question, listen again for a reply
   bargeIn: true,        // talking over Aeva stops her and records the new question
+  noiseReduction: true, // RNNoise takes fan, hum and other steady noise out of the microphone (renderer/mic-clean-worklet.js)
   wakeWord: true,       // listen for "Aeva" all the time (the microphone stays on)
   shortVoice: true,     // answers to spoken questions are short and made to be heard
   skillsAuto: true,     // use a skill by itself when the question matches it (lib/skills.js)
@@ -2897,12 +2898,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;

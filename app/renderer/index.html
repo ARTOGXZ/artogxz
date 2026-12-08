@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'">
   <title>Aeva</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -181,6 +181,7 @@
             <label class="cell"><span class="label">Short spoken answers</span><input id="set-shortvoice" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Keep listening after each spoken answer</span><input id="set-conversation" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Stop Aeva by talking over her</span><input id="set-bargein" type="checkbox" class="switch"></label>
+            <label class="cell"><span class="label">Reduce background noise</span><input id="set-denoise" type="checkbox" class="switch"></label>
           </div>
           <p class="footnote" id="talk-note"></p>
           <div class="group">

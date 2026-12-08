@@ -312,14 +312,39 @@
           this.stream = await navigator.mediaDevices.getUserMedia({
             audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
           });
-          this.ctx = new AudioContext();
-          await this.ctx.audioWorklet.addModule('mic-worklet.js');
+          // "Reduce background noise" (Settings → Voice): RNNoise cleans the sound first
+          // (mic-clean-worklet.js), at 48 kHz. If it can't load, the plain tap is used.
+          this.denoising = false;
+          const wantClean = Boolean(this.h.denoise && this.h.denoise());
+          if (wantClean) {
+            try {
+              this.ctx = new AudioContext({ sampleRate: 48000 });
+              if (this.ctx.sampleRate !== 48000) throw new Error(`the sound runs at ${this.ctx.sampleRate} Hz`);
+              await this.ctx.audioWorklet.addModule('mic-clean-worklet.js');
+              this.node = new AudioWorkletNode(this.ctx, 'mic-tap-clean');
+              this.denoising = true;
+            } catch (err) {
+              if (this.ctx) this.ctx.close().catch(() => {});
+              this.ctx = null;
+              this.node = null;
+              if (this.h.onDenoiseError) this.h.onDenoiseError(err);
+            }
+          }
+          if (!this.node) {
+            this.ctx = new AudioContext();
+            await this.ctx.audioWorklet.addModule('mic-worklet.js');
+            this.node = new AudioWorkletNode(this.ctx, 'mic-tap');
+          }
           const src = this.ctx.createMediaStreamSource(this.stream);
-          this.node = new AudioWorkletNode(this.ctx, 'mic-tap');
           const mute = this.ctx.createGain();
           mute.gain.value = 0;
           src.connect(this.node).connect(mute).connect(this.ctx.destination);
-          this.node.port.onmessage = (e) => this.onFrame(e.data);
+          this.node.port.onmessage = (e) => {
+            const d = e.data;
+            if (d instanceof Float32Array) this.onFrame(d);
+            else if (d && d.frame) { this.speechProb = d.vad; this.onFrame(d.frame); }
+            else if (d && d.ready === false && this.h.onDenoiseError) this.h.onDenoiseError(new Error(`noise reduction needs 48 kHz sound, got ${d.rate} Hz`));
+          };
           this.open = true;
         } catch (err) {
           this.closeMic();
@@ -339,6 +364,7 @@
       this.ctx = null;
       this.node = null;
       this.open = false;
+      this.denoising = false;
       if (this.feeding) { this.feeding = false; this.h.wakeReset(); }
       if (!this.capture) this.setState('off');
     }

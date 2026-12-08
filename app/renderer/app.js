@@ -1323,6 +1323,9 @@ const listener = new PaiListen.Listener({
   wantWake: wakeReady,
   isSpeaking: () => document.body.classList.contains('speaking'),
   bargeIn: () => settings.bargeIn !== false,
+  // Reduce background noise (mic-clean-worklet.js): read when the microphone opens.
+  denoise: () => settings.noiseReduction !== false,
+  onDenoiseError: (e) => { pai.voiceLog(`noise reduction could not start: ${e.message}`); },
   outputLevel: () => speaker.outputLevel(),
   onLevel: (rms, threshold, heard) => showMicLevel(rms, threshold, heard),
   wakeAudio: (samples, at) => pai.wakeAudio(samples, at),
@@ -2081,6 +2084,7 @@ function renderVoiceSetting() {
   $('#set-conversation').checked = settings.conversation !== false;
   $('#set-shortvoice').checked = settings.shortVoice !== false;
   $('#set-bargein').checked = settings.bargeIn !== false;
+  $('#set-denoise').checked = settings.noiseReduction !== false;
   $('#set-wake').checked = Boolean(settings.wakeWord);
   setSegmented('#set-wake-sens', settings.wakeSensitivity || 'normal');
   const h = (app.hotkeys && app.hotkeys.talk) || {};
@@ -2621,6 +2625,8 @@ $('#set-shortvoice').onchange = (e) => saveSetting({ shortVoice: e.target.checke
 $('#set-stt').onchange = (e) => saveSetting({ speechToText: e.target.checked });
 $('#set-stt-model').onchange = (e) => saveSetting({ sttModel: e.target.value });
 $('#set-bargein').onchange = (e) => saveSetting({ bargeIn: e.target.checked });
+// The microphone is opened again so the change takes effect at once.
+$('#set-denoise').onchange = (e) => { listener.closeMic(); saveSetting({ noiseReduction: e.target.checked }); };
 $('#set-wake').onchange = async (e) => {
   await saveSetting({ wakeWord: e.target.checked });
   setTimeout(() => listener.refresh().catch(() => {}), 600);

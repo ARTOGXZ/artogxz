@@ -513,6 +513,10 @@ body:not(.motion-off) .progress div { animation: indeterminate 1.4s var(--ease) 
 .toast.warn .t-ico { color: var(--orange); }
 body:not(.motion-off) .toast { animation: toast-in var(--t-slow) var(--spring) both; }
 .toast.out { animation: toast-out 200ms var(--ease-out) both !important; }
+.toast.offer { flex-wrap: wrap; }
+.toast.offer > span { flex: 1 1 0; min-width: 0; }
+.toast .offer-actions { flex-basis: 100%; display: flex; gap: 6px; justify-content: flex-end; }
+.toast .offer-actions .btn { padding: 5px 12px; font-size: 12px; }
 
 /* ---------- buttons ---------- */
 .btn { border: 0; background: var(--accent); color: var(--on-accent); border-radius: 10px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 13px; }

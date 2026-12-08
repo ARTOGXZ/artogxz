@@ -23,7 +23,7 @@ const { Store, readJson, writeJson } = require('./lib/store');
 const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
 const { Situation, refersToScreen, refersToClipboard } = require('./lib/situation');
-const { HeadsUp } = require('./lib/headsup');
+const { HeadsUp, welcome: welcomeBriefing, isYes } = require('./lib/headsup');
 const { Memory, safeName, FILES } = require('./lib/memory');
 const { Vault } = require('./lib/vault');
 const MemTags = require('./renderer/memtags');
@@ -151,6 +151,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   learnHabits: true,    // learn from what the user asks Aeva to do (lib/habits.js), in the vault
   awareness: true,      // every answer knows the app in front, what Aeva just did, the next event, the battery (lib/situation.js)
   headsUp: true,        // Aeva speaks up by herself before an event and when the battery is low (lib/headsup.js)
+  suggestHabits: true,  // at the usual time, Aeva offers to do what the user usually does then (lib/habits.js offers)
   voiceOnlyMe: true,    // with a voice print: questions picked up without a button must be the owner's voice (lib/speaker.js)
   factCheck: true,      // before answering a question that states facts, check the web first (lib/factcheck.js)
   preferences: DEFAULT_PREFERENCES, // how the user wants answers, added to every prompt
@@ -460,14 +461,63 @@ function checkHeadsUp() {
   if (settings.get().headsUp === false) return;
   for (const n of headsUp.check({ events: situation.events, battery: situation.battery })) sayHeadsUp(n);
 }
+const presentNow = () => { try { return powerMonitor.getSystemIdleTime() < 120; } catch { return true; } };
+// Back after an hour or more: a short spoken briefing (lib/headsup.js welcome), made by the app.
+let lastBackAt = 0;
+async function maybeWelcome() {
+  const b = situation.back;
+  if (!b || b.at === lastBackAt) return;
+  lastBackAt = b.at;
+  if (settings.get().headsUp === false) return;
+  await refreshSituationCalendar(); // the computer may have slept: read the calendar again first
+  const snap = live.snapshot();
+  const n = welcomeBriefing({
+    now: Date.now(), awayMs: b.awayMs, weather: snap.weather && !snap.weather.stale ? snap.weather.card : null,
+    events: gcal.connected ? situation.events : null, reminders: actions.list().filter((t) => t.kind === 'remind'),
+  });
+  if (n) sayHeadsUp(n);
+}
+// At the usual time, Aeva offers to do what the user usually does then (lib/habits.js offers):
+// once a day per habit, at most one offer every 90 minutes, only while they are at the computer.
+let pendingOffer = null; // { id, action, said, at }
+let lastOfferAt = 0;
+const offeredToday = new Set();
+let offeredDay = '';
+async function maybeOffer() {
+  if (settings.get().suggestHabits === false || incognito || !(presentNow() || process.env.PORTABLE_AI_TEST_OFFER)) return;
+  if (Date.now() - lastOfferAt < 90 * 60 * 1000) return;
+  const day = new Date().toDateString();
+  if (day !== offeredDay) { offeredToday.clear(); offeredDay = day; }
+  let list = [];
+  try { list = process.env.PORTABLE_AI_TEST_OFFER ? [JSON.parse(process.env.PORTABLE_AI_TEST_OFFER)] : await habits.offers(); } catch { return; } // tests: a stand-in habit
+  const o = list.find((x) => !offeredToday.has(`${x.a}:${x.k}`) && !(x.action.action === 'open_app' && SmallTasks.RISKY_APPS.test(x.action.name)));
+  if (!o) return;
+  offeredToday.add(`${o.a}:${o.k}`);
+  lastOfferAt = Date.now();
+  pendingOffer = { id: `offer-${Date.now()}`, action: o.action, said: o.said, at: Date.now() };
+  console.log(`[heads-up] offered a usual ${o.a}`);
+  sayHeadsUp({ key: pendingOffer.id, kind: 'offer', offerId: pendingOffer.id, title: 'Your usual', body: o.said, said: o.said });
+}
+// The offer accepted (the button, or "yes" in the chat within 3 minutes).
+async function acceptOffer(id) {
+  const o = pendingOffer;
+  if (!o || (id && o.id !== id) || Date.now() - o.at > 3 * 60 * 1000) return { ok: false, message: 'That offer has expired.' };
+  pendingOffer = null;
+  const r = await routineStepInner(o.action);
+  did(o.action, r, 'suggestion');
+  return { ok: Boolean(r.ok), message: r.ok ? `Done: ${r.label || DoTags.describe(o.action)}.` : `That didn't work: ${r.message || 'no reason given'}.` };
+}
+ipcMain.handle('headsup:accept', (_e, id) => acceptOffer(String(id || '')));
 // Every 5 s: the app in front and time away (cheap: lsappinfo and the system idle time).
 let situationTick = 0;
 function pollSituation() {
   if (process.env.PORTABLE_AI_TEST_FRONT_APP) situation.noteFront(process.env.PORTABLE_AI_TEST_FRONT_APP);
-  if (awareOn()) {
-    situation.pollFront().catch(() => {});
+  if (awareOn() || settings.get().headsUp !== false) {
+    if (awareOn()) situation.pollFront().catch(() => {});
     try { situation.noteIdle(powerMonitor.getSystemIdleTime()); } catch { /* not available */ }
+    maybeWelcome().catch((err) => console.log(`[heads-up] welcome: ${err.message}`));
   }
+  if (situationTick % 60 === 30 || (process.env.PORTABLE_AI_TEST_OFFER && situationTick === 3)) maybeOffer().catch((err) => console.log(`[heads-up] offer: ${err.message}`)); // every 5 minutes
   situationTick++;
   if (situationTick % 24 === 1) situation.pollBattery().catch(() => {}); // every 2 minutes
   if (situationTick % 60 === 1) refreshSituationCalendar(); // every 5 minutes
@@ -2376,6 +2426,13 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
       return;
     }
+    // "Yes" to the offer Aeva just made ("You usually open Spotify now. Want me to?").
+    if (local && !template && pendingOffer && Date.now() - pendingOffer.at < 3 * 60 * 1000 && isYes(questionText)) {
+      const r = await acceptOffer(pendingOffer.id);
+      reply({ type: 'delta', content: r.message });
+      reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
+    }
     const routine = local && !template ? automations.byPhrase(questionText) : null;
     if (routine) {
       reply({ type: 'delta', content: `Running “${routine.name}”…\n\n` });
@@ -2759,12 +2816,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;

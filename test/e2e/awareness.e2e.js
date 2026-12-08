@@ -28,7 +28,7 @@ async function launch() {
   const app = await _electron.launch({
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', MOCK_SITUATION: '1', PORTABLE_AI_TEST_FRONT_APP: 'Figma' },
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', MOCK_SITUATION: '1', PORTABLE_AI_TEST_FRONT_APP: 'Figma', PORTABLE_AI_TEST_OFFER: JSON.stringify({ a: 'media', k: 'play', action: { action: 'media', command: 'play' }, said: "It's about 09:00. You usually put on some music now. Want me to?" }) },
   });
   const win = await app.firstWindow();
   win.on('pageerror', (e) => console.log('pageerror:', e.message));
@@ -59,7 +59,22 @@ async function ask(win, text) {
   fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false }));
   const { app, win } = await launch();
   try {
-    let r = await ask(win, 'hello');
+    // The usual thing at its usual time (a stand-in habit): offered with a Do it button.
+    let offered = false;
+    for (let i = 0; i < 60 && !offered; i++) {
+      offered = await win.evaluate(() => Boolean(document.querySelector('.toast.offer')));
+      if (!offered) await win.waitForTimeout(500);
+    }
+    assert.ok(offered, 'the offer is shown');
+    if (process.env.AEVA_SHOT) await win.screenshot({ path: process.env.AEVA_SHOT });
+    assert.match(await win.evaluate(() => document.querySelector('.toast.offer').textContent), /You usually put on some music now\. Want me to\?Do itNot now/);
+    let r = await ask(win, 'yes please');
+    assert.match(r.text, /^(Done: |That didn't work: )/, r.text);
+    assert.doesNotMatch(r.text, /You said/, 'answered by the app, not the model');
+    const again = await ask(win, 'yes');
+    assert.match(again.text, /You said: \*\*yes\*\*/, 'a second "yes" is an ordinary question');
+    ok(`an offer of the usual is shown, and "yes" carries it out without the model (${r.text.split(':')[0]} here)`);
+    r = await ask(win, 'hello');
     assert.match(r.text, /\[\[\[Situation, added by the app\] \| App in front: Figma \(for \d+ s\)/, r.text);
     assert.match(r.text, /\[\[aware rule: yes\]\]/);
     ok('every answer knows the app in front, and the model is told how to use it');
@@ -101,8 +116,8 @@ async function ask(win, text) {
     await win.waitForTimeout(400);
     const toast = await win.evaluate(() => document.body.textContent.includes('Design review at 15:00. Starts in 9 minutes.'));
     assert.ok(toast, 'the heads-up is shown');
-    const boxes = await win.evaluate(() => [document.querySelector('#set-awareness') != null, document.querySelector('#set-headsup') != null]);
-    assert.deepStrictEqual(boxes, [true, true]);
+    const boxes = await win.evaluate(() => ['#set-awareness', '#set-headsup', '#set-suggest'].map((s) => document.querySelector(s) != null));
+    assert.deepStrictEqual(boxes, [true, true, true]);
     ok('a heads-up shows a toast; both switches are in Settings');
 
     const log = fs.readFileSync(path.join(dataDir, 'logs', 'aeva.log'), 'utf8');

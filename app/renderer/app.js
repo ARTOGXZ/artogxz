@@ -1843,6 +1843,7 @@ function renderPage(name) {
     $('#set-confirm-small').checked = settings.confirmSmall === true;
     $('#set-awareness').checked = settings.awareness !== false;
     $('#set-headsup').checked = settings.headsUp !== false;
+    $('#set-suggest').checked = settings.suggestHabits !== false;
     $('#set-links-aeva').checked = settings.linksInAeva !== false;
     if (document.activeElement !== $('#set-prefs')) $('#set-prefs').value = settings.preferences || '';
   }
@@ -2403,8 +2404,32 @@ pai.onTimer((t) => {
 });
 
 // A heads-up Aeva gives by herself (lib/headsup.js): a meeting soon, a low battery.
+// An offer ("You usually open Spotify now. Want me to?") has a Do it button; "yes" works too.
+function offerToast(n) {
+  const t = el('div', 'toast info offer');
+  t.innerHTML = `<svg class="t-ico" viewBox="0 0 24 24">${ICONS.info}</svg>`;
+  t.append(el('span', null, n.body));
+  const go = el('button', 'btn', 'Do it');
+  const no = el('button', 'btn ghost', 'Not now');
+  const close = () => t.remove();
+  go.onclick = async (e) => {
+    e.stopPropagation();
+    close();
+    const r = await pai.acceptOffer(n.offerId);
+    toast(r.message, r.ok ? 'ok' : 'error');
+  };
+  no.onclick = (e) => { e.stopPropagation(); close(); };
+  const row = el('div', 'offer-actions');
+  row.append(go, no);
+  t.append(row);
+  const host = $('#toasts');
+  while (host.children.length >= 3) host.firstChild.remove();
+  host.append(t);
+  setTimeout(close, 3 * 60 * 1000);
+}
 if (pai.onHeadsUp) pai.onHeadsUp((n) => {
-  toast(`${n.title}. ${n.body}`, 'info', 20000);
+  if (n.kind === 'offer') offerToast(n);
+  else toast(`${n.title}. ${n.body}`, 'info', n.kind === 'welcome' ? 30000 : 20000);
   if (!n.speak) return;
   PaiListen.chime('note');
   setTimeout(() => { if (!current) speaker.speakText(n.said); else speaker.enqueue(n.said); }, 600);
@@ -2565,6 +2590,7 @@ $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.chec
 $('#set-confirm-small').onchange = (e) => saveSetting({ confirmSmall: e.target.checked });
 $('#set-awareness').onchange = (e) => saveSetting({ awareness: e.target.checked });
 $('#set-headsup').onchange = (e) => saveSetting({ headsUp: e.target.checked });
+$('#set-suggest').onchange = (e) => saveSetting({ suggestHabits: e.target.checked });
 $('#set-links-aeva').onchange = (e) => saveSetting({ linksInAeva: e.target.checked });
 $('#set-prefs').onchange = (e) => saveSetting({ preferences: e.target.value });
 $('#btn-prefs-reset').onclick = async () => {

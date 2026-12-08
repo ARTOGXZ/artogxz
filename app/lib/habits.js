@@ -58,6 +58,28 @@ function describe(a, k) {
   }
 }
 
+// What Aeva may offer to do by herself at the usual time, and the action that does it. Only
+// harmless things the user did themselves many times: no devices, Wi-Fi, locking or volume.
+const OFFER_TIMES = 4;
+const OFFERABLE = ['open_app', 'browser_open', 'shortcut', 'media', 'dark_mode'];
+const OFFER_WORDS = {
+  open_app: (k) => `open ${k}`,
+  browser_open: (k) => `open ${k}`,
+  shortcut: (k) => `run your Shortcut "${k}"`,
+  media: (k) => (k === 'play' || k === 'toggle' ? 'put on some music' : k === 'pause' ? 'pause the music' : `${k} the music`),
+  dark_mode: (k) => `turn dark mode ${k}`,
+};
+function actionFor(a, k) {
+  switch (a) {
+    case 'open_app': return { action: 'open_app', name: k };
+    case 'browser_open': return /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(k) ? { action: 'open_url', url: `https://${k}` } : null;
+    case 'shortcut': return { action: 'shortcut', name: k };
+    case 'media': return ['play', 'pause', 'toggle', 'next', 'previous'].includes(k) ? { action: 'media', command: k === 'toggle' ? 'play' : k } : null;
+    case 'dark_mode': return ['on', 'off'].includes(k) ? { action: 'dark_mode', mode: k } : null;
+    default: return null;
+  }
+}
+
 class Habits {
   // vault: lib/vault.js. enabled(): the setting and not Incognito. now(): for tests.
   constructor({ vault, enabled = () => true, now = () => new Date() }) {
@@ -129,6 +151,44 @@ class Habits {
     return out.sort((x, y) => y.times - x.times).slice(0, MAX_PATTERNS);
   }
 
+  // Habits Aeva can offer to do at their usual time (main.js asks every few minutes): one that
+  // happened at least OFFER_TIMES times, mostly in this hour, on this kind of day, and hasn't
+  // been done yet today. [{ a, k, times, action, said }], the most frequent first.
+  async offers() {
+    if (!this.enabled() || !this.available) return [];
+    const list = await this.load();
+    const d = this.now();
+    const since = d.getTime() - WINDOW_DAYS * 86400000;
+    const today = new Date(d); today.setHours(0, 0, 0, 0);
+    const weekday = d.getDay() >= 1 && d.getDay() <= 5;
+    const groups = new Map();
+    for (const e of list) {
+      if (Date.parse(e.t) < since || !OFFERABLE.includes(e.a)) continue;
+      const id = `${e.a}\u0000${String(e.k).toLowerCase()}`;
+      if (!groups.has(id)) groups.set(id, { a: e.a, k: e.k, hours: [], days: [], today: false });
+      const g = groups.get(id);
+      g.hours.push(e.h);
+      g.days.push(e.w);
+      if (Date.parse(e.t) >= today.getTime()) g.today = true;
+    }
+    const out = [];
+    for (const g of groups.values()) {
+      const n = g.hours.length;
+      if (n < OFFER_TIMES || g.today) continue;
+      const sorted = [...g.hours].sort((x, y) => x - y);
+      const mid = sorted[Math.floor(n / 2)];
+      if (g.hours.filter((h) => Math.abs(h - mid) <= 1).length / n < 0.6) continue; // no usual time
+      if (d.getHours() !== mid) continue;
+      const weekdays = g.days.filter((x) => x >= 1 && x <= 5).length;
+      if (weekdays === n && !weekday) continue; // a weekday habit, and it's the weekend
+      if (weekdays === 0 && weekday) continue; // a weekend habit
+      const action = actionFor(g.a, g.k);
+      if (!action) continue;
+      out.push({ a: g.a, k: g.k, times: n, action, said: `It's about ${pad(mid)}:00. You usually ${OFFER_WORDS[g.a](g.k)} now. Want me to?` });
+    }
+    return out.sort((x, y) => y.times - x.times);
+  }
+
   // For the system prompt; '' when there is nothing to say.
   async patternsBlock() {
     if (!this.enabled()) return '';
@@ -152,4 +212,4 @@ class Habits {
   reset() { this.cache = null; }
 }
 
-module.exports = { Habits, keyOf, describe, FILE, MIN_TIMES };
+module.exports = { Habits, keyOf, describe, actionFor, FILE, MIN_TIMES, OFFER_TIMES };

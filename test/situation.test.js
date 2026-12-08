@@ -182,3 +182,68 @@ test('situation: the model is told how to use the note only when it is on', () =
   assert.ok(!systemPrompt(base).includes('[Situation]'));
   assert.match(AWARE_RULE, /never what is in them/);
 });
+
+const { welcome, isYes } = require('../app/lib/headsup');
+const { Habits, actionFor } = require('../app/lib/habits');
+
+test('welcome back: a short briefing from what the app knows, after an hour or more away', () => {
+  const now = new Date(2026, 11, 8, 8, 30).getTime();
+  const weather = { unit: 'C', temp: 9, cond: 'partly cloudy', days: [{ hi: 14, lo: 5, rain: 70 }] };
+  const events = [
+    { id: 'a', title: 'Standup', start: new Date(2026, 11, 8, 10, 0).toISOString() },
+    { id: 'b', title: 'Lunch with Sam', start: new Date(2026, 11, 8, 13, 0).toISOString() },
+    { id: 'c', title: 'Tomorrow', start: new Date(2026, 11, 9, 9, 0).toISOString() },
+    { id: 'd', title: 'Holiday', start: '2026-12-08', allDay: true },
+  ];
+  const reminders = [{ text: 'Call the bank', due: new Date(2026, 11, 8, 17, 30).getTime() }];
+  const n = welcome({ now, awayMs: 9 * 60 * MIN, weather, events, reminders });
+  assert.strictEqual(n.said, "Good morning. It's 9°C and partly cloudy, up to 14 today, with a 70% chance of rain. You have 2 more events today. The next is Standup at 10:00. Reminder later: Call the bank at 17:30.");
+  assert.strictEqual(n.title, 'Good morning');
+  assert.strictEqual(n.kind, 'welcome');
+  assert.strictEqual(welcome({ now, awayMs: 30 * MIN, weather, events }), null, 'not after a short break');
+  const after = welcome({ now: new Date(2026, 11, 8, 15, 0).getTime(), awayMs: 2 * 60 * MIN, weather: null, events: [] });
+  assert.strictEqual(after.said, 'Welcome back. Good afternoon. Nothing else on your calendar today.');
+  assert.strictEqual(welcome({ now, awayMs: 2 * 60 * MIN, weather: null, events: null }), null, 'nothing to say beyond hello');
+});
+
+test('"yes" to an offer', () => {
+  for (const t of ['yes', 'Yes please.', 'Aeva, do it', 'sure', 'okay', 'go ahead', 'yeah thanks']) assert.ok(isYes(t), t);
+  for (const t of ['yes but open Safari instead', 'no', 'not now', 'what?', 'yesterday']) assert.ok(!isYes(t), t);
+});
+
+function fakeVault() {
+  const files = new Map();
+  return { unlocked: true, readText: async (p) => (files.has(p) ? files.get(p) : null), writeText: async (p, t) => { files.set(p, t); } };
+}
+
+test('offers: the usual thing at its usual time, on the right days, not twice a day', async () => {
+  let now = new Date(2026, 11, 1, 9, 5); // a Tuesday
+  const h = new Habits({ vault: fakeVault(), now: () => now });
+  // Spotify around 9:00 on five weekdays; Terminal and Wi-Fi too, which are never offered.
+  for (const day of [1, 2, 3, 4, 7]) {
+    now = new Date(2026, 11, day, 9, 10);
+    await h.recordNow({ action: 'open_app', name: 'Spotify' });
+    await h.recordNow({ action: 'wifi', on: 'false' });
+    now = new Date(2026, 11, day, 14, 0);
+    await h.recordNow({ action: 'open_url', url: 'https://www.figma.com/files' });
+  }
+  now = new Date(2026, 11, 8, 9, 20); // the next Tuesday
+  let o = await h.offers();
+  assert.strictEqual(o.length, 1);
+  assert.deepStrictEqual(o[0].action, { action: 'open_app', name: 'Spotify' });
+  assert.strictEqual(o[0].said, "It's about 09:00. You usually open Spotify now. Want me to?");
+  now = new Date(2026, 11, 8, 11, 0);
+  assert.deepStrictEqual(await h.offers(), [], 'not at another time');
+  now = new Date(2026, 11, 8, 14, 10);
+  o = await h.offers();
+  assert.deepStrictEqual(o[0].action, { action: 'open_url', url: 'https://figma.com' });
+  now = new Date(2026, 11, 13, 9, 0); // Sunday
+  assert.deepStrictEqual(await h.offers(), [], 'a weekday habit is not offered at the weekend');
+  now = new Date(2026, 11, 8, 9, 30);
+  await h.recordNow({ action: 'open_app', name: 'Spotify' });
+  assert.deepStrictEqual(await h.offers(), [], 'already done today');
+  const off = new Habits({ vault: fakeVault(), enabled: () => false });
+  assert.deepStrictEqual(await off.offers(), []);
+  assert.strictEqual(actionFor('device', 'TV: power on'), null);
+  assert.strictEqual(actionFor('browser_open', 'not a host'), null);
+});

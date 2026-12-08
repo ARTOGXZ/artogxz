@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('pai', {
   onWake: on('wake'),
   onTimer: on('timer'),
   onHeadsUp: on('headsup'),
+  acceptOffer: (id) => ipcRenderer.invoke('headsup:accept', id),
   addReminder: (at, text) => ipcRenderer.invoke('reminders:add', at, text),
   cancelReminder: (id) => ipcRenderer.invoke('reminders:cancel', id),
   calendarToday: (force) => ipcRenderer.invoke('calendar:today', Boolean(force)),

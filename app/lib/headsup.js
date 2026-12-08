@@ -76,4 +76,52 @@ class HeadsUp {
   }
 }
 
-module.exports = { HeadsUp, LEAD_MS, plainTitle };
+// The welcome-back briefing: said when the user comes back after an hour or more away. Made
+// by the app from what it knows (no model, so nothing is made up): a greeting, the weather,
+// what is left on the calendar today, and today's reminders. Returns the heads-up, or null.
+//   now: ms; awayMs: how long they were away; weather: live.snapshot().weather.card or null;
+//   events: upcoming events (null when the calendar isn't connected); reminders: [{ text, due }].
+const WELCOME_AWAY_MS = 60 * 60 * 1000;
+function welcome({ now, awayMs, weather = null, events = null, reminders = [] }) {
+  if (!(awayMs >= WELCOME_AWAY_MS)) return null;
+  const d = new Date(now);
+  const h = d.getHours();
+  const overnight = awayMs >= 5 * 60 * 60 * 1000 && h >= 4 && h < 12;
+  const greeting = overnight ? 'Good morning.' : h >= 5 && h < 12 ? 'Welcome back. Good morning.'
+    : h >= 12 && h < 17 ? 'Welcome back. Good afternoon.' : h >= 17 && h < 23 ? 'Welcome back. Good evening.' : 'Welcome back.';
+  const parts = [greeting];
+  const end = new Date(d); end.setHours(23, 59, 59, 999);
+  if (weather && Number.isFinite(weather.temp)) {
+    const u = weather.unit === 'F' ? 'F' : 'C';
+    const today = (weather.days || [])[0];
+    let w = `It's ${weather.temp} degrees and ${weather.cond || 'unknown conditions'}`;
+    if (today && h < 17 && Number.isFinite(today.hi)) w += `, up to ${today.hi} today`;
+    if (today && today.rain != null && today.rain >= 40) w += `, with a ${today.rain}% chance of rain`;
+    parts.push(`${w}.`.replace(' degrees', `°${u}`));
+  }
+  if (Array.isArray(events)) {
+    const left = events.filter((e) => e && !e.allDay && Date.parse(e.start) > now && Date.parse(e.start) <= end.getTime())
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    if (left.length) {
+      const first = left[0];
+      parts.push(left.length === 1
+        ? `You have one more event today: ${plainTitle(first.title)} at ${clock(Date.parse(first.start))}.`
+        : `You have ${left.length} more events today. The next is ${plainTitle(first.title)} at ${clock(Date.parse(first.start))}.`);
+    } else if (h < 20) {
+      parts.push('Nothing else on your calendar today.');
+    }
+  }
+  const rem = (reminders || []).filter((r) => r && r.due > now && r.due <= end.getTime()).sort((a, b) => a.due - b.due);
+  if (rem.length) parts.push(`Reminder${rem.length > 1 ? 's' : ''} later: ${rem.slice(0, 2).map((r) => `${plainTitle(r.text)} at ${clock(r.due)}`).join('; ')}.`);
+  if (parts.length === 1) return null; // nothing to tell beyond hello
+  const said = parts.join(' ');
+  return { key: `welcome:${now}`, kind: 'welcome', title: overnight ? 'Good morning' : 'Welcome back', body: parts.slice(1).join(' '), said };
+}
+
+// "Yes" to an offer ("It's about 9:00. You usually open Spotify now. Want me to?").
+function isYes(text) {
+  const t = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/^(hey |ok |okay )?(aeva|eva|ava) /, '');
+  return /^(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|please|please do|yes please|sure go ahead|ok do it|okay do it|yes do it|go for it)( please| thanks| thank you)?$/.test(t);
+}
+
+module.exports = { HeadsUp, LEAD_MS, plainTitle, welcome, WELCOME_AWAY_MS, isYes };

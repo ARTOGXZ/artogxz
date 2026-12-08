@@ -283,6 +283,12 @@ Nothing in the note is saved or written to the log. Anything on the screen or cl
 
 Aeva speaks up by herself, once each: 10 minutes before a calendar event starts (with its place), and when the battery drops to 20% and again to 10% while not charging. Each heads-up is a notification and a message in the window, and she says it out loud when you've used the computer in the last 2 minutes. Built in `app/lib/headsup.js`.
 
+**Welcome back:** when you come back after an hour or more away, she gives a short briefing: "Good morning. It's 9°C and partly cloudy, up to 14 today, with a 70% chance of rain. You have 2 more events today. The next is Standup at 10:00. Reminder later: Call the bank at 17:30." It is put together by the app from the weather, the calendar and your reminders, not by the model, so nothing in it is made up. It is skipped when there is nothing to say beyond hello.
+
+### Offer my usual (Settings → Answers → "Offer my usual")
+
+From what Aeva learned about your habits (Settings → Vault → "Learn from how I use Aeva"), at the time you usually do something she offers to do it: "It's about 09:00. You usually open Spotify now. Want me to?" Say "yes" (within 3 minutes) or press **Do it**. Only for things you did yourself at least 4 times in the last 30 days, mostly in that hour and on that kind of day (weekdays or weekends), and not yet today: opening an app or a site, running a Shortcut, playing music, dark mode. Never risky apps like Terminal, devices, Wi-Fi or locking. At most one offer every 90 minutes, each habit once a day, only while you're at the computer, never in Incognito. Needs the vault open (the habits are kept in it). Built in `app/lib/habits.js` (`offers`).
+
 ### Phone & iPad
 
 **Tables and math symbols** (phone and computer): words in a table stay whole and a wide table scrolls sideways (before, the phone squeezed columns until words broke letter by letter). Math notation the model writes for simple symbols (`$\rightarrow$`, `$\times$`, `25$^\circ$C`, `$x^2$`) is shown as plain characters (→, ×, 25°C, x²), by `app/renderer/mathsymbols.js`; prices like "$5 and $10", real formulas and code are left as written. Checked in Chromium at phone width; not yet on an iPhone.

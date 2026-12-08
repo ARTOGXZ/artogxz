@@ -180,6 +180,21 @@
     return Math.sqrt(s / frame.length);
   }
 
+  // The loudest 20 ms in a stretch of sound (its RMS): how strongly someone spoke in it.
+  function peakOf(samples, rate = RATE) {
+    const n = Math.max(1, Math.round(rate * 0.02));
+    let best = 0;
+    for (let k = 0; k + n <= samples.length; k += n) best = Math.max(best, rmsOf(samples.subarray(k, k + n)));
+    return best;
+  }
+  // A piece of a question cut at a pause holds speech only if it gets close to how loud the
+  // user spoke elsewhere in it. A piece with just a breath, a click or room noise is left out:
+  // speech-to-text models invent words for those ("You know.", "So much.", "Yeah.").
+  const WEAK_PIECE = 0.3;
+  function weakPiece(piece, loudest) {
+    return loudest > 0 && peakOf(piece) < loudest * WEAK_PIECE;
+  }
+
   // The last few seconds of sound, so a question can include what came just before.
   class Ring {
     constructor(seconds = 4) {
@@ -472,7 +487,7 @@
     }
   }
 
-  const api = { Floor, Vad, BargeIn, Ring, rmsOf, concat, chime, Listener, RATE, FRAME };
+  const api = { Floor, Vad, BargeIn, Ring, rmsOf, peakOf, weakPiece, concat, chime, Listener, RATE, FRAME };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiListen = api;
 })(typeof self !== 'undefined' ? self : this);

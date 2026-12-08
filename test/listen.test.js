@@ -189,3 +189,19 @@ test('a loud start (the gain control after silence) does not make the rest of th
   const end = ev.find((e) => e[0] === 'end');
   assert.ok(end && end[1] >= speechEnd, `ended after the speech (${end && end[1]} >= ${speechEnd})`);
 });
+
+test('voice: a last piece with only a breath or room noise is left out; a real last phrase is kept', () => {
+  const { peakOf, weakPiece, RATE } = require('../app/renderer/listen');
+  const tone = (secs, amp) => Float32Array.from({ length: Math.round(secs * RATE) }, (_, i) => amp * Math.sin(i / 5));
+  const speech = tone(1, 0.3);
+  const loudest = peakOf(speech);
+  assert.ok(weakPiece(tone(0.6, 0.03), loudest), 'a breath at a tenth of the voice');
+  assert.ok(!weakPiece(tone(0.6, 0.2), loudest), 'a quieter last word is still speech');
+  assert.ok(!weakPiece(tone(0.6, 0.03), 0), 'nothing to compare with: kept');
+});
+
+test('voice: filler words speech-to-text invents at the end', () => {
+  const { isFillerPiece } = require('../app/renderer/speech');
+  for (const t of ['You know.', 'So much.', 'Yeah.', 'Thank you.', 'Okay', 'Hmm.']) assert.ok(isFillerPiece(t), t);
+  for (const t of ['the designs', 'in Figma', 'You know what, open Safari', 'thank you, open Notes']) assert.ok(!isFillerPiece(t), t);
+});

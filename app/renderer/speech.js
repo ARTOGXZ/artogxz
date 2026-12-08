@@ -152,6 +152,15 @@
     return /^(thanks for watching|thank you for watching|please subscribe)$/.test(words.join(' '));
   }
 
+  // What speech-to-text models write for a breath or noise at the end of a recording, when that
+  // is all a piece cut at a pause says ("You know.", "So much.", "Yeah."). Only dropped as the
+  // last piece of a longer question, never when it is the whole question.
+  const FILLER = /^(you know|so much|yeah|yes|yep|you|so|okay|ok|right|thank you|thank you so much|thanks|bye|mm+|hmm+|uh+|um+|oh|ah|i|the|and|but)$/;
+  function isFillerPiece(text) {
+    const t = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}' ]/gu, ' ').replace(/\s+/g, ' ').trim();
+    return !t || FILLER.test(t);
+  }
+
   // Said on its own, these end voice chat (or drop the question) instead of being answered.
   // "stop" / "cancel" / "never mind" always; "thank you", "bye", "that's all" only when Aeva is
   // listening for a follow-up (asked as a fresh question, they are answered).
@@ -164,7 +173,7 @@
     return Boolean(followUp && CLOSERS.test(t));
   }
 
-  const api = { VOICES, femaleVoices, cleanForSpeech, takeSentences, readableByKokoro, SentenceStream, isNoiseTranscript, stopPhrase };
+  const api = { VOICES, femaleVoices, cleanForSpeech, takeSentences, readableByKokoro, SentenceStream, isNoiseTranscript, isFillerPiece, stopPhrase };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiSpeech = api;
 })(typeof self !== 'undefined' ? self : this);

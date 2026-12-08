@@ -81,6 +81,8 @@ Answers can be spoken by **Kokoro** (82M, Apache-2.0), a natural-sounding offlin
 
 ### Talking to Aeva (Settings → Voice)
 
+**Invented words at the end:** speech-to-text models write words for a breath, a click or room noise ("You know.", "So much.", "Yeah."). A question is written down in pieces cut at short pauses; a piece much quieter than your voice in the rest of the question (under 30% of its loudest moment) is left out, and a last piece that only says such a filler is dropped. A question that is only "yeah" or "thank you" is still kept (`PaiListen.weakPiece`, `PaiSpeech.isFillerPiece`).
+
 Voice questions work in every mode with speech-to-text on the drive (in Standard and Full mode the model also hears the recording itself).
 
 - **Push-to-talk:** Alt+Space (Option+Space on a Mac), changeable under Keyboard shortcuts. Recording stops after about 0.9 s of silence. Pressing the mic button (or the key) again sends what you said now; pressed before you have said anything, it stops listening and sends nothing. Esc cancels.

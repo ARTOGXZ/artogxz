@@ -96,6 +96,7 @@ const LOOSE_RE = new RegExp([
   '\\b(improve|fix|polish|redesign|review|critique|rate|judge|grow|change|style|simplify|clean up|tidy up) (this|that|it)\\b',
   '\\bmake (this|that|it) (better|nicer|look better|cleaner|more \\w+)\\b',
   '\\bwhat do you think (of|about) (this|that|it)\\b',
+  '\\b(improve|fix|polish|redesign|review|critique|rate|change|simplify) (the|my|these|this|our) (design|designs|ui|ux|layout|screen|screens|page|frame|frames|mockup|mockups|app|component|components)\\b',
   '\\b(how|what) (does|do) (this|that|it) look\\b',
   '\\b(is|does) (this|that|it) (look )?(good|ok|okay|right|fine|work)\\b',
   '\\bthis (ui|ux|design|layout|screen|page|app|frame|mockup|prototype|screenshot|component|card|section|website|site|slide|document|spreadsheet|form)\\b',

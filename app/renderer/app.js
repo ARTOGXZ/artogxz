@@ -1406,11 +1406,19 @@ const listener = new PaiListen.Listener({
     // Written down before it is sent, so noise and "stop" are never sent. To keep this quick,
     // the phrases before each pause were already written down while the user was still
     // talking (onSegment); only the last one is left now.
-    const pieces = info.parts && info.tail ? [...info.parts, pai.transcribe(info.tail)] : [pai.transcribe(samples)];
+    // The last piece (after the last pause) is left out when it is only a breath or room noise
+    // (PaiListen.weakPiece), or when all it says is a filler that speech-to-text invents for those.
+    const loudest = PaiListen.peakOf(samples);
+    const tailWeak = Boolean(info.parts && info.parts.length && info.tail && PaiListen.weakPiece(info.tail, loudest));
+    const pieces = info.parts && info.tail ? [...info.parts, ...(tailWeak ? [] : [pai.transcribe(info.tail)])] : [pai.transcribe(samples)];
     const writing = Promise.all(pieces).then((rs) => {
       timing.written = performance.now();
       const bad = rs.find((r) => !r || r.error);
-      return bad ? (bad || { error: 'no answer' }) : { text: rs.map((r) => String(r.text || '').trim()).filter(Boolean).join(' ') };
+      if (bad) return bad || { error: 'no answer' };
+      let texts = rs.map((r) => String(r.text || '').trim()).filter(Boolean);
+      if (texts.length > 1 && !tailWeak && PaiSpeech.isFillerPiece(texts[texts.length - 1])) texts = texts.slice(0, -1);
+      if (tailWeak) pai.voiceLog('the last piece was only quiet sound: left out');
+      return { text: texts.join(' ') };
     });
     showHearing(true);
     writing.then(async (r) => {
@@ -1462,6 +1470,9 @@ const listener = new PaiListen.Listener({
   // user goes on talking (see onQuestion).
   onSegment: (seg, info) => {
     if (info.source === 'dictation' || !sttOn()) return;
+    // A piece much quieter than the speech so far (a breath, a click) isn't written down.
+    info.loudest = Math.max(info.loudest || 0, PaiListen.peakOf(seg));
+    if (info.parts && info.parts.length && PaiListen.weakPiece(seg, info.loudest)) return;
     (info.parts || (info.parts = [])).push(pai.transcribe(seg));
   },
   // Someone may be starting to talk over her: her voice goes quieter at once, and back up if

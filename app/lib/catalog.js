@@ -46,4 +46,19 @@ function plan(catalog, installed, budget, overrideId, { cool = false } = {}) {
   };
 }
 
-module.exports = { loadCatalog, modelFiles, installedModels, plan };
+// When a smaller model than the best one for this device is running, which one would be
+// better and why it isn't used: 'cool' (Keep it cool is on), 'heat' (the computer got hot),
+// 'chosen' (picked in Settings), 'failed' (it would not load; detail says why). Else null.
+function smallerWhy({ installed, budget, loadedId, overrideId = null, cool = false, heat = false, failed = '' }) {
+  const best = [...installed].filter((m) => !m.manual && fits(m, budget)).sort((a, b) => b.needGB - a.needGB)[0];
+  const loaded = installed.find((m) => m.id === loadedId);
+  if (!best || !loaded || loaded.id === best.id || loaded.needGB >= best.needGB) return null;
+  const out = { best: { id: best.id, name: best.name }, running: { id: loaded.id, name: loaded.name } };
+  if (failed) return { ...out, reason: 'failed', detail: String(failed).split('\n')[0].slice(0, 200) };
+  if (heat) return { ...out, reason: 'heat' };
+  if (overrideId && overrideId === loaded.id) return { ...out, reason: 'chosen' };
+  if (cool) return { ...out, reason: 'cool' };
+  return null;
+}
+
+module.exports = { loadCatalog, modelFiles, installedModels, plan, smallerWhy };

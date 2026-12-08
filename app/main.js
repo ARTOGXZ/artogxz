@@ -15,13 +15,14 @@ const { Devices } = require('./lib/devices');
 const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
 const { ThermalGuard, LEVELS } = require('./lib/thermal');
-const { loadCatalog, installedModels, plan: makePlan, modelFiles } = require('./lib/catalog');
+const { loadCatalog, installedModels, plan: makePlan, modelFiles, smallerWhy } = require('./lib/catalog');
 const { Engine, COMPACT_REFUSED } = require('./lib/engine');
 const MemUse = require('./lib/memuse');
 const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
 const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
+const Retry = require('./lib/retry');
 const { Situation, refersToScreen, refersToScreenLoosely, refersToClipboard } = require('./lib/situation');
 const { HeadsUp, welcome: welcomeBriefing, isYes } = require('./lib/headsup');
 const { Memory, safeName, FILES } = require('./lib/memory');
@@ -1482,6 +1483,8 @@ async function startEngine(hw, installed, gen) {
   let plan = makePlan(catalog, installed, hw.budget, heatModel || settings.get().modelOverride, { cool });
   // Try the chosen model; if it cannot load, fall back to smaller ones.
   const candidates = [plan.model, ...installed.filter((m) => m.needGB < plan.model.needGB).sort((a, b) => b.needGB - a.needGB)];
+  const firstChoice = plan.model.id;
+  let firstFailed = ''; // why the first choice didn't load, when a smaller one is used instead
   const engineDirs = [hw.engineDir, ...paths.engineDirs.filter((d) => d !== hw.engineDir)];
   let lastError = null;
   for (const model of candidates) {
@@ -1516,10 +1519,14 @@ async function startEngine(hw, installed, gen) {
           : { id: null, name: '', active: false, why };
         if (draft) console.log(`[engine] helper model ${draft.id}: ${plan.draft.active ? 'in use' : `not used: ${plan.draft.why}`}`);
         plan.compact = { on: Boolean(r.compact), why: r.compactRefused || (opts.compact ? '' : 'turned off in Settings') };
+        // A smaller model than this device can run: why, for the message in the window.
+        plan.smaller = smallerWhy({ installed, budget: hw.budget, loadedId: model.id, overrideId: settings.get().modelOverride, cool, heat: Boolean(heatModel), failed: model.id !== firstChoice ? firstFailed : '' });
+        if (plan.smaller) console.log(`[engine] running ${model.id}, not ${plan.smaller.best.id}: ${plan.smaller.reason}`);
         return { plan, inputs: r.inputs, engineDir };
       } catch (err) {
         if (gen !== bootGen) throw new Error('superseded');
         lastError = err;
+        if (model.id === firstChoice) firstFailed = err.message;
         console.error(`[engine] ${model.id} via ${engineDir}: ${err.message}`);
       }
     }
@@ -2149,6 +2156,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Long documents in the question are read in parts first (lib/workflows.js); the
     // conversation then carries the notes instead of the whole text.
     history = await condenseDocuments(history, { plan, reply, signal: controller.signal });
+    // "Try again": the previous question is asked again, with a note to do better (lib/retry.js).
+    if (local) {
+      const again = Retry.retryOf(history);
+      if (again) { history = again; console.log('[retry] the previous question, asked again'); }
+    }
     // The weather is refreshed in the background (every 10 minutes); answers never wait for it.
     live.refresh().then((s) => publish({ live: s })).catch(() => {});
     const useMemory = Boolean(settings.get().memoryEnabled) && !(local && incognito);

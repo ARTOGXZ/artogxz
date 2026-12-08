@@ -81,6 +81,8 @@ Answers can be spoken by **Kokoro** (82M, Apache-2.0), a natural-sounding offlin
 
 ### Talking to Aeva (Settings → Voice)
 
+**Wake word:** "Aeva" on its own or "Hey Aeva" (also heard as "Ava" or "Eva"). Both are tested with a real recording (`test/wake.test.js`).
+
 **Reduce background noise** (Settings → Voice, on by default): RNNoise (Xiph's noise-suppression model, the WebAssembly build from `@jitsi/rnnoise-wasm` 0.2.1, in `app/renderer/vendor/rnnoise`) cleans the microphone on the audio thread (`app/renderer/mic-clean-worklet.js`) before the wake word, speech-to-text, the voice print or the model hear it. Measured in the real app (`test/e2e/noise.e2e.js`, real speech with fan noise 12 dB below it, Chromium's own noise suppression on in both runs): the fan between words came out 53 to 65 dB quieter, speech within 1 dB of before, and "Hey Eva" still woke Aeva. It removes steady and non-speech sound: fans, air conditioning, hum, keyboard, music. It cannot remove voices, including voices on a TV: for those Aeva relies on your voice print (Settings → Voice, "Only my voice") and on ignoring speech much quieter than yours. If it can't start (the sound device doesn't run at 48 kHz), the plain microphone is used and `aeva.log` says why. A headset or a microphone close to you still helps more than any filter.
 
 **Invented words at the end:** speech-to-text models write words for a breath, a click or room noise ("You know.", "So much.", "Yeah."). A question is written down in pieces cut at short pauses; a piece much quieter than your voice in the rest of the question (under 30% of its loudest moment) is left out, and a last piece that only says such a filler is dropped. A question that is only "yeah" or "thank you" is still kept (`PaiListen.weakPiece`, `PaiSpeech.isFillerPiece`).
@@ -292,6 +294,14 @@ Aeva speaks up by herself, once each: 10 minutes before a calendar event starts 
 ### Reminders for a moment, not a time
 
 "Remind me to export the icons when I open Figma", "next time I open Notion, remind me about the budget", "remind me to call Sam when I'm back". Aeva reminds you at that moment instead of at a clock time: when that app comes to the front (Mac only), or when you come back to the computer after 10 minutes or more away. These phrasings are read by the app itself, so they work the same every time; the model can also set them (`<do action="remind" app="Figma" …/>`, `when="back"`). They are listed with your other reminders, kept across restarts for up to 30 days, go off once, and can be undone or cancelled like any reminder.
+
+### Try again
+
+"Try again", "one more time", "redo that", "Aeva, try that again" ask the previous question again, with a note to the model to do better instead of repeating itself. A screen question looks at the screen again; a search question searches again. Built in `app/lib/retry.js`.
+
+### Which model, and why
+
+When a smaller model than this computer can run is in use, Aeva says why as soon as it loads, once: "Keep it cool" is on, it was chosen in Settings → This device, the computer got hot, or the bigger model failed to load (with the reason). The button switches to the bigger model, or tries loading it again (`smallerWhy` in `app/lib/catalog.js`).
 
 ### Hand it over: background research
 

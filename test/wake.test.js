@@ -14,7 +14,7 @@ function readWav(file) {
   return s;
 }
 
-async function listen(file, sensitivity = 'normal') {
+async function listen(file, sensitivity = 'normal', cut = null) {
   const w = new WakeWord({ modelsDir: null });
   const hits = [];
   w.on('wake', (m) => hits.push(m));
@@ -22,7 +22,8 @@ async function listen(file, sensitivity = 'normal') {
     w.on('state', (s) => { if (s.ready) resolve(); if (s.error) reject(new Error(s.error)); });
     w.start(sensitivity);
   });
-  const samples = readWav(file);
+  let samples = readWav(file);
+  if (cut) samples = cut(samples);
   for (let i = 0; i < samples.length; i += 1600) w.feed(samples.slice(i, i + 1600), 50000 + i);
   w.feed(new Float32Array(16000), 50000 + samples.length); // a second of quiet lets the last words finish
   await new Promise((r) => setTimeout(r, 1500));
@@ -69,4 +70,17 @@ test('the runtime on the drive is preferred over node_modules', () => {
   fs.rmSync(path.join(models, 'wake', 'sherpa-onnx-kws.js'));
   assert.notStrictEqual(findRuntime(models), path.join(models, 'wake')); // incomplete: not used
   fs.rmSync(models, { recursive: true, force: true });
+});
+
+test('hears the name on its own, without "hey" (the same recording with "Hey" cut off)', async () => {
+  // In the clip, "Hey" is 0.56–0.78 s and the name 0.79–1.15 s (measured from its loudness).
+  // Cut at 0.8 s, with half a second of quiet in front, it is the name alone.
+  const hits = await listen('wake-hey-eva.wav', 'normal', (s) => {
+    const name = s.slice(Math.round(0.8 * 16000));
+    const out = new Float32Array(8000 + name.length);
+    out.set(name, 8000);
+    return out;
+  });
+  assert.strictEqual(hits.length, 1, `heard ${hits.length} times`);
+  assert.deepStrictEqual(hits[0].tokens.map((t) => t.trim()).filter(Boolean), ['E', 'V', 'A'], 'matched without "hey"');
 });

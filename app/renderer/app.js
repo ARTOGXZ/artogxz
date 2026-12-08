@@ -138,6 +138,42 @@ function toast(text, kind = 'info', ms) {
   t.onclick = close;
   setTimeout(close, ms || (kind === 'error' ? 8000 : 4500));
 }
+// A message with buttons: [{ label, run, ghost }]. Stays until a button is pressed or ms pass.
+function actionToast(text, buttons, ms = 60000) {
+  const t = el('div', 'toast info offer');
+  t.innerHTML = `<svg class="t-ico" viewBox="0 0 24 24">${ICONS.info}</svg>`;
+  t.append(el('span', null, text));
+  const close = () => t.remove();
+  const row = el('div', 'offer-actions');
+  for (const b of buttons) {
+    const x = el('button', b.ghost ? 'btn ghost' : 'btn', b.label);
+    x.onclick = (e) => { e.stopPropagation(); close(); if (b.run) b.run(); };
+    row.append(x);
+  }
+  t.append(row);
+  const host = $('#toasts');
+  while (host.children.length >= 3) host.firstChild.remove();
+  host.append(t);
+  setTimeout(close, ms);
+  return t;
+}
+
+// A smaller model than this computer can run is in use (lib/catalog.js smallerWhy): say why, once
+// per reason and model while the app runs, and offer the better one.
+const smallerShown = new Set();
+function smallerModelNote(w) {
+  const key = `${w.reason}:${w.running.id}:${w.best.id}`;
+  if (smallerShown.has(key)) return;
+  smallerShown.add(key);
+  const better = `${w.best.name} understands questions and screenshots better on this computer`;
+  const use = { label: `Use ${w.best.name}`, run: () => pai.useModel(null) };
+  const later = { label: 'Not now', ghost: true };
+  if (w.reason === 'cool') actionToast(`You're on ${w.running.name} because Keep it cool is on. ${better} (it runs warmer).`, [{ label: `Use ${w.best.name}`, run: () => saveSetting({ coolMode: false }) }, later]);
+  else if (w.reason === 'chosen') actionToast(`You're on ${w.running.name} because it was chosen in Settings → This device. ${better}.`, [use, later]);
+  else if (w.reason === 'heat') actionToast(`You're on ${w.running.name} because the computer got hot. ${w.best.name} comes back when you restart Aeva.`, [later], 20000);
+  else if (w.reason === 'failed') actionToast(`${w.best.name} didn't load (${w.detail}), so ${w.running.name} is running.`, [{ label: 'Try again', run: () => pai.useModel(null) }, later]);
+}
+
 // Older code calls notice(); it shows a toast now.
 const notice = (text, kind) => toast(text, kind || (/could not|couldn't|can't|cannot|failed|wrong|error|isn't available/i.test(text) ? 'error' : 'info'));
 
@@ -179,6 +215,7 @@ function applyState(s) {
   if (s.thermal && ['warm', 'hot', 'critical'].includes(s.thermal.level)) body.classList.add(`thermal-${s.thermal.level}`);
 
   const p = s.plan;
+  if (s.phase === 'ready' && p && p.smaller && before.phase !== 'ready') smallerModelNote(p.smaller);
   $('#mode-line').textContent = s.phase === 'ready' && p ? `${p.tier.label} mode · ${p.model.name}` : s.message;
   $('#orb').setAttribute('aria-label', s.phase === 'ready' && p ? `Aeva, ${p.tier.label} mode. Click to open.` : `Aeva: ${s.message}`);
   $('#orb').title = $('#orb').getAttribute('aria-label');

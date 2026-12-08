@@ -169,7 +169,8 @@
         this.ms = Math.max(0, this.ms - 2 * FRAME_MS);
         this.echo = this.echo * 0.97 + rms * 0.03;
       }
-      if (this.ms >= this.needMs) { this.ms = 0; return true; }
+      // What set it off, for the log: the mic level, the level needed, and her voice's level.
+      if (this.ms >= this.needMs) { this.ms = 0; this.lastFire = { rms, th, out, coupling: this.coupling, floor }; return true; }
       return false;
     }
   }
@@ -427,7 +428,7 @@
         if (fired) {
           if (this.ducked && this.h.onDuck) { this.ducked = false; this.h.onDuck(false); }
           this.barge.reset();
-          if (this.h.onBargeIn) this.h.onBargeIn();
+          if (this.h.onBargeIn) this.h.onBargeIn(this.barge.lastFire || null);
           this.listen({ preRollMs: 700, heard: true, endMs: 900, source: 'interrupt', chimeOn: false }); // the first words came before it was sure
           return;
         }

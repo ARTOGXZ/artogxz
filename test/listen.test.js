@@ -205,3 +205,12 @@ test('voice: filler words speech-to-text invents at the end', () => {
   for (const t of ['You know.', 'So much.', 'Yeah.', 'Thank you.', 'Okay', 'Hmm.']) assert.ok(isFillerPiece(t), t);
   for (const t of ['the designs', 'in Figma', 'You know what, open Safari', 'thank you, open Notes']) assert.ok(!isFillerPiece(t), t);
 });
+
+test('talking over her: what set it off is kept for the log', () => {
+  const b = new BargeIn({ needMs: 60 });
+  let fired = false;
+  for (let i = 0; i < 10 && !fired; i++) fired = b.push(0.2, 0.004, null);
+  assert.ok(fired);
+  assert.strictEqual(b.lastFire.rms, 0.2);
+  assert.ok(b.lastFire.th > 0 && b.lastFire.floor === 0.004);
+});

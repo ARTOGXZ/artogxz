@@ -840,7 +840,7 @@ function addMeta(wrap, m) {
     meta.append(w);
   }
   if (m.tps) meta.append(el('span', null, `${m.tps.toFixed(1)} tokens/s`));
-  if (m.stopped) meta.append(el('span', null, 'Stopped'));
+  if (m.stopped) meta.append(el('span', null, m.talkedOver ? 'Stopped: you talked over me' : 'Stopped'));
   if (m.warn) { meta.append(el('span', 'warn', m.warn)); meta.classList.add('show'); }
   if (m.meta && !m.tps && !m.warn) meta.append(el('span', null, m.meta)); // chats saved by older versions
   wrap.append(meta);
@@ -1236,6 +1236,7 @@ pai.onChat((ev) => {
   current = null;
   document.body.classList.remove('busy');
   if (c.timing && !c.speak) logVoiceTiming(c.timing); // no voice: logged when the answer is done
+  if (ev.ignored && Date.now() - lastBargeAt < 60000) falseBargeIn('what followed was not for her');
   if (ev.ignored) {
     // The wake word fired, but nobody was talking to Aeva: leave no trace. A reply that wasn't
     // one ends the voice chat, so other people's talk can't keep it going.
@@ -1267,7 +1268,7 @@ pai.onChat((ev) => {
     const why = (e) => ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[e] || `Couldn't save to the vault: ${e}`);
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
-      tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
+      tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), talkedOver: Boolean(ev.stopped && Date.now() - lastBargeAt < 5000), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
       actions: ev.actions || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
@@ -1336,12 +1337,17 @@ const listener = new PaiListen.Listener({
     if (st !== 'listening') showMicLevel(0, 1, false);
     else if (sttOn()) pai.sttWarm();
   },
-  onBargeIn: () => {
+  onBargeIn: (lv) => {
     // What the user heard of the answer, for the model (see onQuestion).
     interruption = { heard: speaker.spokenSoFar(), at: Date.now() };
+    lastBargeAt = Date.now();
+    // Logged with the levels, so a false start (her own voice, a cough) can be told apart later.
+    const f = (x) => (x == null ? '-' : Number(x).toFixed(3));
+    pai.voiceLog(`talked over: stopped her, mic ${f(lv && lv.rms)} needed ${f(lv && lv.th)} her voice ${f(lv && lv.out)} coupling ${f(lv && lv.coupling)} room ${f(lv && lv.floor)}`);
     interrupt();
   },
   onNoSpeech: (info) => {
+    if (info && info.source === 'interrupt') falseBargeIn('no speech followed');
     if (info && info.source === 'dictation' && dictation) endDictation(dictation);
     if (info && info.source === 'enroll' && typeof enrollNoSpeech === 'function') enrollNoSpeech();
   },
@@ -1434,6 +1440,7 @@ const listener = new PaiListen.Listener({
       const vd = voiceDecision(text);
       if (vd) { answerByVoice(vd); return; }
       const why = dropReason(text);
+      if (why === 'noise' && info.source === 'interrupt') { falseBargeIn('only noise followed'); return; }
       if (why) { dropped(why); return; }
       // Picked up while listening for a reply or talking over her, but far quieter than the user's
       // own voice (9 dB or more): someone else, another room, a TV. Not sent; the voice chat ends.
@@ -1661,6 +1668,33 @@ let directLevel = 0;
 let followRun = 0;
 const MAX_FOLLOW_UPS = 4;
 let interruption = null; // { heard, at }: the answer the user just talked over
+let lastBargeAt = 0; // when talking over her last stopped an answer
+// Talking over her stopped the answer, but no question came of it (a cough, a click, her own
+// voice through the speakers): say so, and offer to go on.
+function falseBargeIn(why) {
+  if (Date.now() - lastBargeAt > 60000) return;
+  lastBargeAt = 0;
+  pai.voiceLog(`talked over, but ${why}`);
+  const t = el('div', 'toast info offer');
+  t.innerHTML = `<svg class="t-ico" viewBox="0 0 24 24">${ICONS.info}</svg>`;
+  t.append(el('span', null, 'I stopped because I heard a sound while speaking, but no question followed.'));
+  const go = el('button', 'btn', 'Continue');
+  const no = el('button', 'btn ghost', 'Dismiss');
+  const close = () => t.remove();
+  go.onclick = (e) => {
+    e.stopPropagation();
+    close();
+    whenIdle(() => send(null, null, false, false, 'Please continue your previous answer from where you were stopped.'));
+  };
+  no.onclick = (e) => { e.stopPropagation(); close(); };
+  const row = el('div', 'offer-actions');
+  row.append(go, no);
+  t.append(row);
+  const host = $('#toasts');
+  while (host.children.length >= 3) host.firstChild.remove();
+  host.append(t);
+  setTimeout(close, 60000);
+}
 
 // How quickly a spoken question was answered, from when the user stopped talking: logged
 // (numbers only) to aeva.log, so slow steps can be found. Kept on window for the tests.

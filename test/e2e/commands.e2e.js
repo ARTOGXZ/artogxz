@@ -146,13 +146,19 @@ async function ask(win, text) {
   assert.strictEqual(await win.evaluate(() => history.length), 0);
   ok('"new chat please" answered without the tag: the app still started a new chat');
 
-  // "Opening Safari. Here it is to confirm." with no tag: Open Safari waits for Confirm.
+  // "Opening Calculator." with no tag: a small task the user asked for, so it runs at once
+  // (no Calculator here, so it reports that it couldn't).
   const r2 = await ask(win, 'please open Calculator');
   assert.strictEqual(r2.actions.length, 1, JSON.stringify(r2.actions));
   assert.strictEqual(r2.actions[0].action, 'open_app');
-  assert.ok(r2.actions[0].pending, 'waits for Confirm');
-  assert.match(r2.actions[0].confirmText, /Calculator/);
-  ok('"Opening Calculator." with no tag: Open Calculator is offered for Confirm');
+  assert.ok(!r2.actions[0].pending, 'no Confirm for a small task');
+  ok('"Opening Calculator." with no tag: opened at once, no Confirm (a small task)');
+  // With "Ask before small tasks" on, it waits for Confirm as before.
+  await win.evaluate(() => saveSetting({ confirmSmall: true }));
+  const r2b = await ask(win, 'please open Calculator');
+  assert.ok(r2b.actions[0].pending, 'waits for Confirm');
+  assert.match(r2b.actions[0].confirmText, /Calculator/);
+  ok('"Ask before small tasks" on: Open Calculator waits for Confirm');
 
   // Voice: "please open Calculator" said out loud, then "yes": the card is answered, nothing sent.
   const say = (words) => app.evaluate(({ ipcMain }, w) => {
@@ -190,6 +196,7 @@ async function ask(win, text) {
   assert.match(await win.evaluate(() => document.querySelector('.msg:last-child .confirm-card').textContent), /Cancelled/);
   assert.strictEqual(await win.evaluate(() => history.length), 4);
   ok('a spoken "no" cancelled it');
+  await win.evaluate(() => saveSetting({ confirmSmall: false }));
 
   // "Open the browser" answered with open_app Safari: Aeva's own browser pane opens, no Confirm.
   const paneOpen = () => win.evaluate(() => Boolean(pai.browserState && app && document.body)).then(() => win.evaluate(() => pai.browserState())).then((st) => Boolean(st && st.open));
@@ -220,14 +227,15 @@ async function ask(win, text) {
   assert.match((await win.evaluate(() => pai.browserState())).url || '', /youtube\.com/);
   ok('open_app "YouTube" from the model: youtube.com in Aeva\'s browser, not an app');
 
-  // Named by the user: Safari it is (after Confirm), not Aeva's browser.
+  // Named by the user: Safari it is, not Aeva's browser; small tasks, so no Confirm.
   const b4 = await ask(win, 'please open Safari');
-  assert.deepStrictEqual(b4.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_app', true]], JSON.stringify(b4.actions));
-  assert.match(b4.actions[0].confirmText, /Open the app “Safari”/);
+  assert.deepStrictEqual(b4.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_app', false]], JSON.stringify(b4.actions));
+  assert.match(b4.actions[0].label, /Safari/);
+  const paneBefore = (await win.evaluate(() => pai.browserState())).url || '';
   const b5 = await ask(win, 'open youtube in safari');
-  assert.deepStrictEqual(b5.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_url', true]], JSON.stringify(b5.actions));
-  assert.match(b5.actions[0].confirmText, /youtube\.com\/? in Safari/);
-  ok('"open Safari" and "open youtube in safari": Safari itself, after Confirm');
+  assert.deepStrictEqual(b5.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_url', false]], JSON.stringify(b5.actions));
+  assert.strictEqual((await win.evaluate(() => pai.browserState())).url || '', paneBefore, 'not in Aeva\'s browser');
+  ok('"open Safari" and "open youtube in safari": Safari itself, at once (small tasks)');
 
   // The decision before the answer (lib/decide.js): the command runs before the model answers,
   // even though this stand-in model would write no tag at all.
@@ -237,9 +245,9 @@ async function ask(win, text) {
   assert.match(d1.text, /Done as decided \(done\)/);
   ok('"set a timer for 3 minutes": decided first, the timer was set before the answer');
   const d2 = await ask(win, 'launch spotify');
-  assert.deepStrictEqual(d2.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_app', true]], JSON.stringify(d2.actions));
-  assert.match(d2.text, /Done as decided \(waiting for Confirm\)/);
-  ok('"launch spotify": decided first, Open Spotify waits for Confirm as usual');
+  assert.deepStrictEqual(d2.actions.map((x) => [x.action, Boolean(x.pending)]), [['open_app', false]], JSON.stringify(d2.actions));
+  assert.doesNotMatch(d2.text, /waiting for Confirm/);
+  ok('"launch spotify": decided first, opened at once (a small task)');
   const d3 = await ask(win, 'how do I open spotify?');
   assert.strictEqual(d3.actions.length, 0);
   ok('"how do I open spotify?": no command, only an answer');

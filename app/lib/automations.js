@@ -51,6 +51,10 @@ function validate(x, { existing = [] } = {}) {
     if (!a.time) throw new Error('A digest needs a time.');
     Object.assign(a, { topics, papers: Boolean(x.papers), mailMe: Boolean(x.mailMe) });
     if (!a.name) a.name = `Digest: ${topics.slice(0, 3).join(', ')}`;
+    // The same digest twice (same topics, same time) would only make two of everything.
+    const key = (ts) => ts.map((s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).sort().join('|');
+    const twin = existing.find((e) => e.kind === 'digest' && e.id !== a.id && e.time === a.time && Array.isArray(e.topics) && key(e.topics) === key(topics));
+    if (twin) throw new Error(`You already have this digest (${schedule(twin)}). Say "give me my digest" to get it now.`);
   } else if (kind === 'mail') {
     const to = (Array.isArray(x.to) ? x.to : String(x.to || '').split(/[,;\s]+/)).map((t) => String(t).trim().toLowerCase()).filter(Boolean);
     if (!to.length) throw new Error('Add who it goes to.');
@@ -73,6 +77,22 @@ function validate(x, { existing = [] } = {}) {
     if (!a.name) a.name = phrase ? `Routine: “${phrase}”` : 'Routine';
   }
   return a;
+}
+
+// "Give me my daily digest", "where is today's digest?", "read me the digest", "run my AR/VR
+// digest now": the user wants a digest they have, not a new automation. 'get' or null. Not for
+// setting one up, changing or removing one ("set up a digest on X at 8", "delete my digest").
+function digestRequest(text) {
+  const t = normPhrase(text);
+  if (!/\bdigests?\b/.test(t)) return null;
+  if (/\b(set ?up|create|schedule|add|new|every|each|change|edit|update the time|move|delete|remove|stop|cancel|turn off|switch off|pause|disable|rename)\b/.test(t)) return null;
+  if (/\b(at|by) \d/.test(t)) return null;
+  // "A (daily) digest on AR/VR", "a digest about AI": asking for a new one (set up, or the model).
+  if (/\ban? (daily |weekly |morning |new )?digest\b/.test(t) || (!/\bmy\b/.test(t) && /\bdigests? (on|about|for|covering) /.test(t))) return null;
+  // Whose: mine / the / today's / this morning's / latest, or a verb that asks for it.
+  const mine = /\b(my|the|today'?s?|todays|this morning'?s|latest|last|daily|morning)\b/.test(t);
+  const ask = /\b(give|show|read|open|where|what'?s|what is|whats|get|run|make|send|play|tell|bring|summari[sz]e|see|have|any)\b/.test(t) || /^(my |the |today'?s |daily )?(daily )?digests?( please| now)?$/.test(t);
+  return mine && ask ? 'get' : null;
 }
 
 // Due now: switched on, has a time, today is one of its days, the time has passed today, and it
@@ -172,4 +192,4 @@ function plain(md) {
   return String(md || '').replace(/^##+\s*/gm, '').replace(/\*\*(.*?)\*\*/g, '$1').replace(/^\s*[-*]\s+/gm, '• ').trim();
 }
 
-module.exports = { Automations, validate, isDue, schedule, normPhrase, digestPrompt, mailPrompt, plain, KINDS, TIME };
+module.exports = { Automations, validate, isDue, schedule, normPhrase, digestRequest, digestPrompt, mailPrompt, plain, KINDS, TIME };

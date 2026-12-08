@@ -4,7 +4,8 @@
 //   node node_modules/electron/install.js        (once)
 //   NODE_PATH=<folder with playwright> xvfb-run -a node test/e2e/audit.e2e.js
 // With the stand-in model (test/fixtures/mock-llama-server.js), on Linux:
-//   - "open Firefox": nothing runs until Confirm; Confirm runs it; Cancel doesn't
+//   - "open Firefox" runs at once (a small task); Terminal and, with "Ask before small tasks",
+//     Firefox wait for Confirm; Confirm runs it; Cancel doesn't
 //   - "remember ...": nothing is kept in the vault until Keep; Don't keep keeps nothing
 //   - the engine refuses requests without its API key (another program on this computer)
 //   - orb <-> panel: every change of the window's size happens while the page is hidden
@@ -106,24 +107,37 @@ const lastCard = (win) => win.evaluate(() => { const m = [...document.querySelec
     assert.ok(!ps[0].includes('LLAMA_API_KEY') && /--cors-origins localhost/.test(ps[0]));
     ok(`the model's engine (port ${port}) refuses /slots, /v1/models and /props without the key; the key isn't on its command line`);
 
-    // ---- opening an app waits for Confirm ----
+    // ---- small tasks run at once; Confirm when asked for, and always for risky apps ----
     let r = await ask(win, 'open Firefox');
+    assert.ok(!r.actions[0].pending && r.actions[0].ok, JSON.stringify(r.actions));
+    await win.waitForTimeout(300);
+    assert.deepStrictEqual(wasLaunched(), ['firefox']);
+    ok('"open Firefox": a small task the user asked for, started at once');
+    r = await ask(win, 'open Terminal');
+    assert.strictEqual(r.actions[0].pending, true, 'an app that runs commands always asks');
+    assert.match(await lastCard(win), /Confirm this on your computer.*Open the app “Terminal”/);
+    assert.ok(await press(win, 'Cancel'));
+    await win.waitForTimeout(600);
+    assert.deepStrictEqual(wasLaunched(), ['firefox'], 'Cancel started nothing');
+    ok('"open Terminal": waits for Confirm even with small tasks on; Cancel started nothing');
+    await win.evaluate(() => pai.setSettings({ confirmSmall: true }));
+    r = await ask(win, 'open Firefox');
     assert.strictEqual(r.actions[0].pending, true, JSON.stringify(r.actions));
     await win.waitForTimeout(500);
-    assert.deepStrictEqual(wasLaunched(), [], 'nothing started yet');
+    assert.deepStrictEqual(wasLaunched(), ['firefox'], 'nothing started yet');
     assert.match(await lastCard(win), /Confirm this on your computer.*Open the app “Firefox”/);
     assert.ok(await press(win, 'Confirm'));
     await win.waitForTimeout(800);
-    assert.deepStrictEqual(wasLaunched(), ['firefox']);
+    assert.deepStrictEqual(wasLaunched(), ['firefox', 'firefox']);
     assert.match(await lastCard(win), /✓ Done: opened Firefox/);
-    ok('"open Firefox": nothing ran until Confirm; Confirm started it');
     r = await ask(win, 'open Gedit');
     assert.strictEqual(r.actions[0].pending, true);
     assert.ok(await press(win, 'Cancel'));
     await win.waitForTimeout(600);
-    assert.deepStrictEqual(wasLaunched(), ['firefox'], 'Cancel started nothing');
+    assert.deepStrictEqual(wasLaunched(), ['firefox', 'firefox'], 'Cancel started nothing');
     assert.match(await lastCard(win), /✗ Cancelled/);
-    ok('Cancel: nothing was started');
+    await win.evaluate(() => pai.setSettings({ confirmSmall: false }));
+    ok('"Ask before small tasks" on: nothing ran until Confirm; Confirm started it; Cancel started nothing');
 
     // ---- memories wait for Keep ----
     const created = await win.evaluate(() => pai.vault('create', 'correct horse battery'));

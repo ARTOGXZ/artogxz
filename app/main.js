@@ -18,6 +18,7 @@ const { ThermalGuard, LEVELS } = require('./lib/thermal');
 const { loadCatalog, installedModels, plan: makePlan, modelFiles } = require('./lib/catalog');
 const { Engine, COMPACT_REFUSED } = require('./lib/engine');
 const MemUse = require('./lib/memuse');
+const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
 const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
@@ -132,6 +133,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   skillsAuto: true,     // use a skill by itself when the question matches it (lib/skills.js)
   coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
   fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
+  confirmSmall: false,  // ask before small tasks too (lib/smalltasks.js); off: they run at once when nothing outside is in the answer
   compactMemory: true,  // the engine keeps the conversation at 8 bits (about half the memory; lib/engine.js COMPACT)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
@@ -203,6 +205,7 @@ function did(a, result, source, extra = {}) {
   if (!a || !result || QUIET.includes(a.action)) return;
   if (result.ok) learn(a);
   const more = { ...extra };
+  if (a.action === 'automation' && result.automationId && !more.automationId) more.automationId = result.automationId;
   if (result.ok && (a.action === 'timer' || a.action === 'remind')) more.timerId = actions.nextId - 1;
   // In Aeva's browser (so "back" undoes it): not a page opened in a browser the user named.
   const inAeva = settings.get().linksInAeva !== false;
@@ -637,6 +640,37 @@ function automationFromTag(a) {
     topics: a.topics, papers: String(a.papers) === 'true', mailMe: String(a.mail_me) === 'true',
     to: a.to, subject: a.subject, instruction: a.text,
   };
+}
+// The digest the user asked for in the chat (AutoLib.digestRequest): today's if there is one,
+// otherwise made now. With several, the one whose topics or name the question mentions.
+async function digestInChat(question, reply, startedAt) {
+  const done = (sources = []) => reply({ type: 'done', memory: [], sources, actions: [], drafts: [], waitMs: Date.now() - startedAt });
+  const all = automations.list().filter((a) => a.kind === 'digest');
+  if (!all.length) {
+    reply({ type: 'delta', content: 'You don\'t have a digest set up yet. Tell me the topics and a time, for example: “Give me a daily digest on AR/VR and spatial design at 8 am.”' });
+    done();
+    return;
+  }
+  const q = AutoLib.normPhrase(question);
+  const named = all.find((a) => [a.name, ...a.topics].some((t) => { const w = AutoLib.normPhrase(t); return w.length > 2 && q.includes(w); }));
+  const a = named || all.find((x) => x.on) || all[0];
+  const sameDay = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+  let d = autoRunner.results().digests.filter((x) => x.autoId === a.id).pop();
+  if (!d || !sameDay(d.at)) {
+    reply({ type: 'status', message: `Making “${a.name}” now: searching ${a.topics.length} topic${a.topics.length > 1 ? 's' : ''}${a.papers ? ' and new papers' : ''} (about a minute)…` });
+    const r = await autoRunner.run(a.id, 'asked');
+    d = r && r.digestId ? autoRunner.results().digests.find((x) => x.id === r.digestId) : null;
+    if (!d) {
+      reply({ type: 'delta', content: `I couldn't make “${a.name}” just now: ${(r && r.message) || 'no reason given'}.` });
+      done();
+      return;
+    }
+  }
+  const when = new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const others = all.length > 1 && !named ? `\n\n*You have ${all.length} digests (${all.map((x) => x.topics.slice(0, 2).join(', ')).join('; ')}); say a topic, e.g. “my ${all.find((x) => x !== a).topics[0]} digest”, for another.*` : '';
+  reply({ type: 'delta', content: `**${d.name}** · today ${when}\n\n${d.markdown}${others}` });
+  console.log('[automations] a digest was shown in the chat');
+  done(d.sources.map(({ n, title, url }) => ({ n, title, url })));
 }
 function automationSummary(x) {
   if (x.kind === 'digest') return `${x.name}: ${x.topics.join(', ')}${x.papers ? ', with new research papers' : ''}. ${AutoLib.schedule(x)}${x.mailMe ? ', also mailed to you' : ''}.`;
@@ -2055,6 +2089,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Multi-step tasks (lib/steps.js): each command is carried out as soon as it is written,
     // and the model is told the result before it goes on.
     const limitTo = skillHow === 'chosen' ? activeSkill : null;
+    // A small task (lib/smalltasks.js) runs without Confirm while nothing from outside is in this
+    // answer (no search, page, calendar or attached file), unless "Ask before small tasks" is on.
+    const small = (a) => settings.get().confirmSmall !== true && SmallTasks.runsWithoutConfirm(a, {
+      question: questionText, outside: privateData || searches > 0 || questionHasOutside,
+      siteNamed: (u) => siteNamedIn(u, questionText), knownSite: (u) => BrowserIntent.isKnownSite(normalizeBrowserUrl(u) || ''),
+    });
     // Aeva's browser is hers to use whenever links open there (it opens when she opens a page).
     const canBrowse = canAct && (browser.isOpen || settings.get().linksInAeva !== false);
     const runner = new StepRunner({
@@ -2128,15 +2168,28 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         }
         if (DoTags.CONFIRM.includes(a.action)) return prepareCalendar(a); // waits for the user's Confirm
         if (a.action === 'automation') {
-          // Setting up an automation from the chat: checked now, saved only after Confirm.
+          // Setting up an automation from the chat: checked now; a digest the user asked for is
+          // saved at once (a small task), a scheduled mail only after Confirm.
           try {
             const x = AutoLib.validate(automationFromTag(a), { existing: automations.list() });
+            if (small(a)) {
+              const saved = automations.save(automationFromTag(a));
+              return { action: a.action, label: DoTags.describe(a), ok: true, message: `set up (${AutoLib.schedule(saved)})`, automationId: saved.id };
+            }
             return askFirst(a, DoTags.describe(a), `Set up: ${automationSummary(x)}`);
           } catch (err) {
             return { action: a.action, label: DoTags.describe(a), ok: false, message: err.message };
           }
         }
-        if (ASK_FIRST.includes(a.action)) return prepareAction(a); // opening apps, pages, files; shortcuts
+        if (ASK_FIRST.includes(a.action)) {
+          // Opening apps, pages, files; Shortcuts. Small ones the user asked for run at once.
+          if (small(a)) {
+            const p = await actions.preview(a); // the same checks as before a Confirm
+            if (!p.ok) return { action: a.action, label: DoTags.describe(a), ok: false, message: p.message };
+            return actions.perform(a);
+          }
+          return prepareAction(a);
+        }
         if (a.action === 'device') {
           // A plain "turn on the light" runs at once. When the answer holds outside content (a
           // search, a web page, the calendar, an attached file), an instruction hidden in it could
@@ -2244,6 +2297,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const r = await autoRunner.run(routine.id, 'phrase');
       reply({ type: 'delta', content: (r.steps || [r.message]).map((x) => `- ${x}`).join('\n') });
       reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
+    }
+    // "Give me my daily digest", "where is today's digest?": today's digest, or made now. Not
+    // the model, which would set up another automation or look for a place called "the digest".
+    if (local && !template && AutoLib.digestRequest(questionText)) {
+      await digestInChat(questionText, reply, startedAt);
       return;
     }
     let preface = ''; // the tags the app wrote at the start of the answer (a page read, a search)
@@ -2615,12 +2674,12 @@ ipcMain.handle('settings:get', () => settings.get());
 ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;

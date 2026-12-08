@@ -149,3 +149,19 @@ test('automations: a scheduled run that failed is tried again 10 minutes later, 
   clock += 10 * 60 * 1000; r.checkDue(); await settle();
   assert.strictEqual(calls, 3, 'done for today once it worked');
 });
+
+test('automations: "give me my daily digest" asks for the one the user has; setting one up does not', () => {
+  for (const q of ['give me my daily digest', 'where is the digest of today?', 'Aeva, my digest please', 'show me today\'s digest', 'read me the latest digest', 'run my AR/VR digest now', 'give me my digest on AR/VR'])
+    assert.strictEqual(A.digestRequest(q), 'get', q);
+  for (const q of ['give me a daily digest on AR/VR and spatial design', 'set up a digest on AI at 8', 'delete my digest', 'what is a digest?', 'change my digest to 9 am', 'stop my daily digest', 'digest', 'how do I digest food faster'])
+    assert.strictEqual(A.digestRequest(q), null, q);
+});
+
+test('automations: the same digest (topics and time) can\'t be set up twice', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-twin-'));
+  const s = new A.Automations({ dataDir: dir });
+  const a = s.save({ kind: 'digest', topics: '3D design, AR/VR, spatial design', time: '08:00' });
+  assert.throws(() => s.save({ kind: 'digest', topics: 'spatial design, ar/vr, 3D Design', time: '08:00' }), /already have this digest \(Every day at 08:00\)/);
+  assert.ok(s.save({ kind: 'digest', topics: '3D design, AR/VR, spatial design', time: '18:00' }), 'another time is fine');
+  assert.ok(s.update(a.id, { mailMe: true }), 'changing the same one is fine');
+});

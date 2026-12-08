@@ -46,11 +46,19 @@ const PATTERNS = [
 ];
 
 // Places: "where is ARN Residency", "directions to the airport", "show Indiranagar on the map".
-const PLACE = [
-  /\b(?:where is|where's|location of|locate|directions to|how (?:do|can) i get to|navigate to|take me to|route to)\s+(.+)$/i,
+// Asking the way (directions, "on the map") is about a place whatever follows. "Where is X" is
+// only when X can be a place: not "my …", Aeva's own things (a digest, a reminder, the
+// answer), news or anything with a day in it ("the digest of today").
+const PLACE_STRONG = [
+  /\b(?:directions to|how (?:do|can) i get to|navigate to|take me to|route to)\s+(.+)$/i,
   /\bshow (?:me )?(.+?) on (?:the |a )?map\b/i,
   /\bfind (.+?) on (?:the |a )?map\b/i,
 ];
+const PLACE_WEAK = [/\b(?:where is|where's|wheres|location of|locate)\s+(.+)$/i];
+const PLACE = [...PLACE_STRONG, ...PLACE_WEAK];
+function notPlaceWeak(q) {
+  return notPlace(q) || /\b(my|your|our|aeva'?s?|digests?|summary|summaries|brief|briefing|report|news|updates?|reminders?|timers?|alarms?|notes?|chats?|conversation|automations?|routines?|lists?|answers?|results?|links?|articles?|papers?|videos?|songs?|music|playlist|messages?|texts?|drafts?|today|todays|tonight|yesterday|tomorrow|this (?:morning|week|month)|the (?:problem|issue|error|bug|mistake|difference|catch|point|logic)|it|this|that)\b/i.test(String(q || ''));
+}
 const MAPS = 'https://www.google.com/maps/search/{q}';
 // "Where is my tax document / the settings button": a file or something on screen, not a place.
 function notPlace(q) {
@@ -60,7 +68,8 @@ function notPlace(q) {
 // { site, query, url, play } or null.
 function siteSearch(question) {
   const q = String(question || '').replace(/^\s*(hey |ok |okay )?(aeva|eva)[,!.]?\s+/i, '').trim().replace(/[.?!]+$/, '');
-  for (const re of notPlace(q) ? [] : PLACE) {
+  for (const re of PLACE) {
+    if (PLACE_WEAK.includes(re) ? notPlaceWeak(q) : notPlace(q)) continue;
     const m = q.match(re);
     if (!m) continue;
     const place = m[1].replace(/^(the )?(location|address) of /i, '').replace(/\s+(please|for me|now)$/i, '').trim();
@@ -108,7 +117,10 @@ function siteOf(url) {
   return hit ? { site: hit.names[0], template: hit.url } : null;
 }
 function placeQuestion(question) {
-  return !notPlace(question) && /\b(where|location|address|directions?|route|map|near me|nearby|how far|distance)\b/i.test(String(question || ''));
+  const q = String(question || '');
+  if (notPlace(q)) return false;
+  if (/\b(directions?|route|map|near me|nearby|how far|distance|address of)\b/i.test(q)) return true;
+  return /\b(where|location|address)\b/i.test(q) && !notPlaceWeak(q);
 }
 
 // The same address (ignoring "www." and a trailing slash).

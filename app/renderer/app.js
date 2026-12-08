@@ -1830,6 +1830,7 @@ function renderPage(name) {
     $('#set-factcheck').disabled = settings.webSearch === false;
     renderTorSetting();
     $('#set-actions').checked = settings.computerActions !== false;
+    $('#set-confirm-small').checked = settings.confirmSmall === true;
     $('#set-links-aeva').checked = settings.linksInAeva !== false;
     if (document.activeElement !== $('#set-prefs')) $('#set-prefs').value = settings.preferences || '';
   }
@@ -2541,6 +2542,7 @@ $('#set-websearch').onchange = (e) => { saveSetting({ webSearch: e.target.checke
 $('#set-factcheck').onchange = (e) => saveSetting({ factCheck: e.target.checked });
 $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
+$('#set-confirm-small').onchange = (e) => saveSetting({ confirmSmall: e.target.checked });
 $('#set-links-aeva').onchange = (e) => saveSetting({ linksInAeva: e.target.checked });
 $('#set-prefs').onchange = (e) => saveSetting({ preferences: e.target.value });
 $('#btn-prefs-reset').onclick = async () => {

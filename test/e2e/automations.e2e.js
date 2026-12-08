@@ -154,15 +154,40 @@ async function ask(win, text) {
   assert.match(g.text, /- ✓ set a timer for 3 minutes\n- ✓ make my spatial design digest/);
   ok('a routine: steps understood when saved; "Aeva, good morning" ran them and said how each went');
 
-  // From the chat: set up after Confirm.
+  // From the chat: a digest the user asked for is set up at once (a small task, no Confirm).
   const c = await ask(win, 'give me a daily digest on AR/VR and spatial design');
   assert.strictEqual(c.actions[0] && c.actions[0].action, 'automation', c.text);
-  assert.ok(c.actions[0].pending);
-  assert.match(c.actions[0].confirmText, /Set up: Digest: AR\/VR, spatial design: AR\/VR, spatial design, with new research papers\. Weekdays at 08:00\./);
-  await win.click('.msg:last-of-type .confirm-card .btn:not(.ghost)');
-  await win.waitForTimeout(800);
+  assert.ok(!c.actions[0].pending && c.actions[0].ok, JSON.stringify(c.actions));
+  assert.match(c.actions[0].message, /set up \(Weekdays at 08:00\)/);
   assert.ok((await A('list')).items.some((x) => x.kind === 'digest' && x.time === '08:00' && x.days.join() === '1,2,3,4,5'));
-  ok('"give me a daily digest on …" in the chat: set up after Confirm (weekdays at 08:00)');
+  ok('"give me a daily digest on …" in the chat: set up at once, no Confirm (weekdays at 08:00)');
+
+  // The same digest again: not set up twice.
+  const n0 = (await A('list')).items.length;
+  const c2 = await ask(win, 'give me a daily digest on AR/VR and spatial design');
+  assert.ok(c2.actions[0] && c2.actions[0].ok === false && /already have this digest/.test(c2.actions[0].message), JSON.stringify(c2.actions));
+  assert.strictEqual((await A('list')).items.length, n0);
+  ok('the same digest asked for again is not set up a second time');
+
+  // "Give me my daily digest": today's, shown in the chat; no new automation, no new searches.
+  const searchesBefore = searched.length;
+  const g1 = await ask(win, 'give me my daily digest');
+  assert.match(g1.text, /^\*\*Digest: AR\/VR, spatial design\*\* · today \d\d:\d\d( [AP]M)?\n\n##/, g1.text.slice(0, 200));
+  assert.strictEqual(g1.actions.length, 0);
+  assert.strictEqual((await A('list')).items.length, n0);
+  assert.strictEqual(searched.length, searchesBefore, 'today\'s digest is shown, not made again');
+  ok('"give me my daily digest": today\'s digest in the chat, nothing set up, nothing searched again');
+  // "Where is the digest of today?": the same, not Google Maps.
+  const g2 = await ask(win, 'where is the digest of today?');
+  assert.match(g2.text, /^\*\*Digest: AR\/VR, spatial design\*\*/);
+  assert.doesNotMatch(JSON.stringify(g2.actions) + ((await win.evaluate(() => pai.browserState())).url || ''), /maps/);
+  ok('"where is the digest of today?": the digest, not a map search');
+  // One not made yet today: made now, then shown.
+  await A('save', { kind: 'digest', topics: 'robotics', time: '23:58' });
+  const g3 = await ask(win, 'give me my robotics digest');
+  assert.match(g3.text, /^\*\*Digest: robotics\*\* · today/, g3.text.slice(0, 200));
+  assert.ok(searched.length > searchesBefore, 'searched for it now');
+  ok('"give me my robotics digest" (none today yet): made now and shown');
 
   // The page.
   await win.evaluate(() => openSettings('automations'));

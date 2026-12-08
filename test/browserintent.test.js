@@ -83,3 +83,13 @@ test('an app that is really a website: its address; real apps stay apps', () => 
   assert.strictEqual(websiteForApp('Google Maps'), 'https://maps.google.com');
   for (const n of ['Spotify', 'WhatsApp', 'Calculator', 'Safari', 'Maps', '']) assert.strictEqual(websiteForApp(n), '', n);
 });
+
+test('"where is …" goes to the map only for a place; asking the way always does', () => {
+  const { placeQuestion } = require('../app/lib/browserintent');
+  for (const q of ['where is the digest of today?', 'where is my digest', 'where is today\'s news', 'where is my reminder', 'where is the problem in this code', 'where is it'])
+    assert.ok(!siteSearch(q) && !placeQuestion(q), q);
+  for (const q of ['Where is Koramangala?', 'where is the nearest pharmacy', 'where is the Eiffel Tower', 'directions to MG Road', 'show me Indiranagar on the map', 'give me the location of Lalbagh']) {
+    assert.strictEqual(siteSearch(q).site, 'google maps', q);
+    assert.ok(placeQuestion(q), q);
+  }
+});

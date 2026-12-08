@@ -685,12 +685,50 @@ const autoResults = (() => {
     write: (r) => { try { file.set('results', r); mem = null; } catch { mem = r; } },
   };
 })();
-async function modelText(messages, maxTokens) {
+async function modelText(messages, maxTokens, { json = null } = {}) {
   if (state.phase !== 'ready') throw new Error('the model is not ready');
   if (thermal.level === 'critical') throw new Error('the computer is too hot');
   let text = '';
-  for await (const d of engine.chat({ messages, maxTokens, thinking: false, temperature: 0.3 })) text += d.content || '';
+  const responseFormat = json ? { type: 'json_schema', json_schema: { name: 'out', schema: json } } : undefined;
+  for await (const d of engine.chat({ messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) })) text += d.content || '';
   return text;
+}
+// Background research (lib/research.js): "look into X and let me know".
+const ResearchLib = require('./lib/research');
+const researchStore = (() => {
+  let file = null;
+  let mem = null;
+  const f = () => file || (file = new SecretFile({ dir: paths.data, name: 'research', cipher: keystore }));
+  return { read: () => mem || f().get('list') || [], write: (l) => { try { f().set('list', l); mem = null; } catch { mem = l; } } };
+})();
+const research = new ResearchLib.Research({
+  lookup: (q, first) => web.lookup(q, { tier: state.plan ? state.plan.tierId : 'standard', first }),
+  write: modelText,
+  store: researchStore,
+  log: (m) => console.log(m),
+  notify: (r) => {
+    const n = r.ok
+      ? { key: `research:${r.id}`, kind: 'research', researchId: r.id, title: 'Research ready', body: `I've finished looking into ${r.topic}. ${r.sources.length} sources.`, said: `I've finished looking into ${r.topic}. Say "show me what you found" when you want it.` }
+      : { key: `research:${r.id}`, kind: 'research-failed', title: 'Research didn\'t work', body: `${r.topic}: ${r.message}`, said: `I couldn't finish looking into ${r.topic}: ${r.message}.` };
+    sayHeadsUp(n);
+  },
+});
+// "Show me what you found": the newest report (or the one about the words asked), in the chat.
+function researchInChat(question, reply, startedAt) {
+  const r = research.find(question.replace(/^.*?\b(on|about|for)\b/i, ''));
+  const done = (sources = []) => reply({ type: 'done', memory: [], sources, actions: [], drafts: [], waitMs: Date.now() - startedAt });
+  if (!r) {
+    reply({ type: 'delta', content: research.active ? `I'm still looking into ${research.active.topic}. I'll tell you when it's ready.` : 'I haven\'t looked into anything for you yet. Say, for example: “Look into the best 3D printers under $500 and let me know.”' });
+    done();
+    return;
+  }
+  if (research.active && research.active.topic !== r.topic && !/\b(on|about|for)\b/i.test(question)) {
+    reply({ type: 'status', message: `Still looking into ${research.active.topic}.` });
+  }
+  research.markSeen(r.id);
+  if (!r.ok) { reply({ type: 'delta', content: `I couldn't finish looking into ${r.topic}: ${r.message}.` }); done(); return; }
+  reply({ type: 'delta', content: `**${r.topic}**\n\n${r.markdown}` });
+  done(r.sources.map(({ n, title, url }) => ({ n, title, url })));
 }
 // One step of a routine, carried out without asking: the user set the routine up themselves.
 async function runRoutineStep(a) {
@@ -2205,7 +2243,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // the battery, time away; the clipboard only when the question is about it.
     // Electron 45 reads the clipboard asynchronously (older versions return the text at once).
     const clipText = aware && refersToClipboard(questionText) ? await Promise.resolve(clipboard.readText()).catch(() => '') : '';
-    const sit = aware ? situation.note({ question: questionText, recent: activity.list(), clipboard: () => clipText, screenError }) : { text: '', outside: false };
+    const sit = aware ? situation.note({ question: questionText, recent: activity.list(), clipboard: () => clipText, screenError, more: research.note() }) : { text: '', outside: false };
     if (sit.outside) questionHasOutside = true;
     const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
@@ -2440,6 +2478,23 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       did(a, r, 'chat');
       reply({ type: 'delta', content: r.ok ? `OK. I'll remind you to ${moment.text} ${moment.app ? `when you open ${moment.app}` : 'when you\'re back at the computer'}.` : `I couldn't set that: ${r.message}.` });
       reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
+    }
+    // "Look into X and let me know": done in the background (lib/research.js), no model here.
+    const researchTopic = local && !template ? ResearchLib.researchRequest(questionText) : '';
+    if (researchTopic) {
+      if (!settings.get().webSearch) {
+        reply({ type: 'delta', content: 'I need web search for that, and it is off. Turn it on in Settings → Answers.' });
+      } else {
+        const j = research.start(researchTopic);
+        console.log(`[research] started${j.position ? ` (${j.position} ahead)` : ''}`);
+        reply({ type: 'delta', content: `On it. I'll look into ${researchTopic} in the background and tell you when it's ready${j.position ? ` (after ${j.position} other${j.position > 1 ? 's' : ''})` : ''}. Carry on meanwhile.` });
+      }
+      reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt });
+      return;
+    }
+    if (local && !template && ResearchLib.showRequest(questionText)) {
+      researchInChat(questionText, reply, startedAt);
       return;
     }
     // "Yes" to the offer Aeva just made ("You usually open Spotify now. Want me to?").

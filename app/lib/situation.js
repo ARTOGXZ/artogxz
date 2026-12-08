@@ -173,7 +173,7 @@ class Situation {
   // clipboard(): reads the clipboard text, only called when the question is about it.
   // Returns { text, outside }: outside is true when the note carries text from outside
   // (the clipboard), so actions in that answer wait for Confirm.
-  note({ question = '', recent = [], clipboard = null, screenError = '' } = {}) {
+  note({ question = '', recent = [], clipboard = null, screenError = '', more = '' } = {}) {
     const t = this.now();
     const lines = [];
     // The app the user is in, or was in until they turned to Aeva.
@@ -209,6 +209,7 @@ class Situation {
     let online = true;
     try { online = this.online() !== false; } catch { /* unknown: say nothing */ }
     if (!online) lines.push('No internet connection right now: web search, the weather and the calendar can\'t be reached');
+    if (more) lines.push(...String(more).split('\n').filter(Boolean));
     if (screenError) lines.push(`You tried to look at the user's screen for this question but couldn't: ${screenError}`);
     let outside = false;
     if (clipboard && refersToClipboard(question)) {

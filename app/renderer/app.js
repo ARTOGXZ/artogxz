@@ -2405,15 +2405,25 @@ pai.onTimer((t) => {
 
 // A heads-up Aeva gives by herself (lib/headsup.js): a meeting soon, a low battery.
 // An offer ("You usually open Spotify now. Want me to?") has a Do it button; "yes" works too.
+// Research ready (lib/research.js): Show puts "show me what you found" in the chat.
 function offerToast(n) {
+  const research = n.kind === 'research';
   const t = el('div', 'toast info offer');
   t.innerHTML = `<svg class="t-ico" viewBox="0 0 24 24">${ICONS.info}</svg>`;
   t.append(el('span', null, n.body));
-  const go = el('button', 'btn', 'Do it');
-  const no = el('button', 'btn ghost', 'Not now');
+  const go = el('button', 'btn', research ? 'Show' : 'Do it');
+  const no = el('button', 'btn ghost', research ? 'Later' : 'Not now');
   const close = () => t.remove();
   go.onclick = async (e) => {
     e.stopPropagation();
+    if (research) {
+      if (current) { toast('Wait for this answer to finish, then press Show again.', 'info'); return; }
+      close();
+      openPanelAndFocus();
+      input.value = 'show me what you found';
+      send();
+      return;
+    }
     close();
     const r = await pai.acceptOffer(n.offerId);
     toast(r.message, r.ok ? 'ok' : 'error');
@@ -2428,7 +2438,7 @@ function offerToast(n) {
   setTimeout(close, 3 * 60 * 1000);
 }
 if (pai.onHeadsUp) pai.onHeadsUp((n) => {
-  if (n.kind === 'offer') offerToast(n);
+  if (n.kind === 'offer' || n.kind === 'research') offerToast(n);
   else toast(`${n.title}. ${n.body}`, 'info', n.kind === 'welcome' ? 30000 : 20000);
   if (!n.speak) return;
   PaiListen.chime('note');

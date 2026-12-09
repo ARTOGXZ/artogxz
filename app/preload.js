@@ -25,7 +25,9 @@ contextBridge.exposeInMainWorld('pai', {
   dragMove: (x, y) => ipcRenderer.send('win:dragMove', { x, y }),
   dragEnd: () => ipcRenderer.send('win:dragEnd'),
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
-  send: (id, history, thinking, wake, template, voice, skill, direct, cloud) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct), cloud: cloud === true }),
+  send: (id, history, thinking, wake, template, voice, skill, direct, cloud, work) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct), cloud: cloud === true, work: work || null }),
+  // The Work tab (renderer/work-ui.js): its documents, saving a copy, running JavaScript.
+  work: (name, arg) => (['load', 'save', 'export', 'run'].includes(name) ? ipcRenderer.invoke(`work:${name}`, arg) : Promise.resolve(null)),
   automations: (name, ...args) => (['list', 'save', 'remove', 'toggle', 'run', 'digest', 'decide', 'understand'].includes(name) ? ipcRenderer.invoke(`automations:${name}`, ...args) : Promise.resolve(null)),
   speaker: (name, arg) => (['state', 'enroll', 'verify', 'forget'].includes(name) ? ipcRenderer.invoke(`speaker:${name}`, arg) : Promise.resolve(null)),
   sendMail: (to, subject, body) => ipcRenderer.invoke('mail:send', to, subject, body),

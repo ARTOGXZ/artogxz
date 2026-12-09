@@ -68,7 +68,7 @@ class Speaker {
     this.active = true;
     this.spoken = [];        // the sentences that have started playing (what the user heard)
     this.firstSoundAt = 0;
-    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDoTags.strip(PaiDraftTags.strip(typeof PaiMessageTags !== 'undefined' ? PaiMessageTags.strip(t) : t))), { linkable: false, speech: true }).text, { linkable: false }).text);
+    this.stream = new PaiSpeech.SentenceStream((t0) => { const t = typeof PaiWorkTags !== 'undefined' ? PaiWorkTags.strip(t0) : t0; return PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDoTags.strip(PaiDraftTags.strip(typeof PaiMessageTags !== 'undefined' ? PaiMessageTags.strip(t) : t))), { linkable: false, speech: true }).text, { linkable: false }).text; });
   }
 
   // full: the answer so far, as the model wrote it. Complete sentences are spoken.

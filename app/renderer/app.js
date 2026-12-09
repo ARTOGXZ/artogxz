@@ -1,5 +1,5 @@
 'use strict';
-/* global enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -109,7 +109,8 @@ document.addEventListener('click', (e) => {
 // The model's answer with its tags turned into clickable markers.
 // tor: the answer searched through Tor (shown in purple).
 function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false, memory = null) {
-  const acted = PaiDoTags.display(PaiDraftTags.display(PaiMessageTags.display(text, { streaming }), { streaming }), { streaming, results: actions });
+  const worked = typeof PaiWorkTags !== 'undefined' ? PaiWorkTags.display(text, { streaming }) : text;
+  const acted = PaiDoTags.display(PaiDraftTags.display(PaiMessageTags.display(worked, { streaming }), { streaming }), { streaming, results: actions });
   const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming, tor }), sources);
   const shown = PaiMemTags.display(searched, { results: memory && memory.length ? memory : null }).text;
   const r = PaiPoints.extract(shown, { imageSize: screen && screen.imageSize, linkable: Boolean(screen) });
@@ -939,6 +940,7 @@ function memoryCard(wrap, m) {
     card.replaceChildren(el('div', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message}`));
     const bubble = wrap.querySelector('.bubble');
     if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory).html;
+    if (bubble && typeof workDecorate === 'function') workDecorate(bubble);
     if (res.ok && !res.cancelled) {
       renderVault();
       const saved = m.memory.filter((x) => x.ok && x.kind === 'save').length;
@@ -1225,7 +1227,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   const isSkill = Boolean(tpl && tpl.kind === 'skill');
   const direct = directSearchOnce;
   directSearchOnce = false;
-  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake);
+  pai.send(id, PaiWorkTags.forModel(PaiDoTags.forModel(history)), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null);
   return { msg: userMsg, el: userEl };
 }
 
@@ -1340,6 +1342,9 @@ pai.onChat((ev) => {
     history.push(msg);
     const r = answerHtml(text, c.screen, msg.sources, false, msg.actions, msg.viaTor, msg.memory);
     c.bubble.innerHTML = r.html;
+    // Documents Aeva wrote for the Work tab (work-ui.js) go there now; code blocks get "→ Work".
+    if (typeof workApply === 'function' && !c.byWake) workApply(text);
+    if (typeof workDecorate === 'function') workDecorate(c.bubble);
     addMeta(c.wrap, msg);
     pai.saveChat(history);
     if (r.points.length && c.screen) {

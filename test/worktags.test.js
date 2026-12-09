@@ -1,0 +1,25 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const W = require('../app/renderer/worktags');
+
+test('work tags: parsed with name, language and mode; a code fence around the body is taken off', () => {
+  const t = 'Done. <work_doc name="app.py" lang="python">\n```python\nprint(1)\n```\n</work_doc> <work_doc name="Notes.md" mode="append">- more</work_doc>';
+  assert.deepStrictEqual(W.parse(t), [
+    { name: 'app.py', lang: 'python', mode: 'replace', text: 'print(1)' },
+    { name: 'Notes.md', lang: '', mode: 'append', text: '- more' },
+  ]);
+  assert.deepStrictEqual(W.parse('<work_doc name="../../etc/passwd">x</work_doc>')[0].name, '....etcpasswd', 'no path separators');
+  assert.deepStrictEqual(W.parse('<work_doc>no name</work_doc>'), []);
+});
+
+test('work tags: shown as a line, hidden while written, short for speech and for the model', () => {
+  const t = 'A <work_doc name="a.js">x</work_doc> B';
+  assert.match(W.display(t), /✎ Wrote “a\.js” in the Work tab/);
+  assert.match(W.display('A <work_doc name="a.js">par', { streaming: true }), /Writing in the Work tab…/);
+  assert.ok(!/par/.test(W.display('A <work_doc name="a.js">par', { streaming: true })));
+  assert.strictEqual(W.strip(t), 'A  (written in the Work tab: a.js)  B');
+  const h = W.forModel([{ role: 'user', parts: [{ type: 'text', text: '<work_doc name="u">kept</work_doc>' }] }, { role: 'assistant', parts: [{ type: 'text', text: t }] }]);
+  assert.strictEqual(h[1].parts[0].text, 'A [Wrote "a.js" in the Work tab.] B');
+  assert.match(h[0].parts[0].text, /kept/, 'only Aeva\'s own answers are shortened');
+});

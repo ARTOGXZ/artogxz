@@ -144,11 +144,17 @@ http.createServer((req, res) => {
       const skillName = (said.match(/\[Skill "([^"]+)"/) || [])[1];
       const wantsDraft = /\[If the user asks you to make, create, save or change a template or a skill/.test(said);
       const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '')
-        .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '');
+        .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '')
+        .replace(/\[The Work tab is open[\s\S]*?Don't repeat the document in the chat\.\]\n*/, '');
+      // The Work tab (main.js workNote): which document was open, and its text.
+      const workOpen = said.match(/\[The Work tab is open[\s\S]*?Open document: "([^"]*)"[^\n]*\n```[\w+#.-]*\n([\s\S]*?)\n```/);
       const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');
       const asked = /\[Saved notes[^\]]*relevant\]/.test(q3) ? q3.trim().split('\n\n').pop() : q3.trim();
       let text = `You said: **${asked}** (parts: ${kinds};${live}${notes}${skillName ? ` skill: ${skillName};` : ''} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
       if (process.env.MOCK_SITUATION) text += ` [[${situationText.replace(/\n/g, ' | ')}]] [[aware rule: ${/\[Situation\] note/.test(r.messages[0].content) ? 'yes' : 'no'}]]`;
+      if (workOpen) text += ` [[work: ${workOpen[1]} = ${workOpen[2].replace(/\n/g, ' / ')}]]`;
+      if (workOpen && /^fix my code/i.test(asked)) text = `Fixed it. <work_doc name="${workOpen[1]}" lang="javascript" mode="replace">\n\`\`\`js\n// fixed by Aeva\n${workOpen[2].replace('retrun', 'return')}\n\`\`\`\n</work_doc> I corrected the typo.`;
+      if (workOpen && /^write a todo list/i.test(asked)) text = 'Here you go. <work_doc name="Todo.md" lang="markdown">- [ ] Buy milk\n- [ ] Call Sam</work_doc> Two items.';
       // Asked to make a template or a skill: answer with a draft tag (lib/skills.js, drafttags.js).
       if (wantsDraft && /make a skill/i.test(asked)) {
         text = 'Here is a draft. <new_skill name="Weekly plan" icon="📅" when="when I ask for my plan for the week" commands="calendar_list, open_app">1. Read this week\'s events.\n2. Suggest when to do the important things.</new_skill> It plans your week from your calendar.';

@@ -939,3 +939,39 @@ html.swapping *, html.swapping *::before, html.swapping *::after { transition: n
 /* Settings → Vault: what the user taught Aeva (renderer/vault-ui.js) */
 .taught-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; }
 .taught-row .small { flex: 1; min-width: 0; }
+
+/* Web | Work switch and the Work tab (work-ui.js) */
+.bw-modes { display: flex; flex: none; background: var(--fill-2); border-radius: 8px; padding: 2px; gap: 2px; margin-right: 4px; }
+.bw-modes button { border: 0; background: transparent; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; font-weight: 500; color: var(--text); cursor: pointer; }
+.bw-modes button.on { background: var(--elevated); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 0 0 0.5px var(--hairline); font-weight: 600; }
+body.work-mode #browser-bar > :not(#bw-modes):not(#bw-close) { display: none; }
+body.work-mode #bw-close { margin-left: auto; }
+body.work-mode #browser-view, body.work-mode #bw-bookmarks, body.work-mode #bw-downloads, body.work-mode #bw-working { display: none !important; }
+#work-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 6px 6px; }
+#work-pane[hidden] { display: none; }
+#work-docs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 0 2px 6px; flex: none; }
+.work-tab, .work-add { flex: none; border: 0; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-tab { background: var(--fill-2); color: var(--text); }
+.work-tab.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.work-add { background: none; color: var(--accent); }
+#work-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.work-empty { color: var(--text-2); font-size: 13px; line-height: 1.5; padding: 18px 8px; }
+.work-head { display: flex; gap: 6px; }
+.work-name { flex: 1; min-width: 0; border: 0; border-radius: 8px; background: var(--fill-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; padding: 5px 9px; outline: none; user-select: text; }
+.work-name:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.work-lang { flex: none; max-width: 140px; }
+.work-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.work-actions .btn { padding: 3px 9px; font-size: 12px; }
+.work-actions .btn.danger { color: var(--red, #d33); }
+.work-editor { flex: 1; min-height: 120px; resize: none; border: 0; border-radius: 12px; background: var(--fill-2); color: var(--text); padding: 12px; outline: none; user-select: text; tab-size: 2; }
+.work-editor.code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow: auto; }
+.work-editor.note { font: 14px/1.55 inherit; font-family: inherit; }
+.work-editor:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.work-preview { flex: 1; min-height: 120px; overflow: auto; border: 0; border-radius: 12px; background: var(--fill-2); padding: 12px; }
+iframe.work-preview { background: #fff; padding: 0; }
+.work-output { flex: none; max-height: 35%; overflow: auto; margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--fill-2); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; user-select: text; }
+.work-output.bad { color: var(--red, #d33); }
+.work-foot { flex: none; font-size: 11px; color: var(--text-2); padding: 0 4px; }
+.msg pre { position: relative; }
+.work-send { position: absolute; top: 6px; right: 6px; border: 0; border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 11px; background: var(--elevated); color: var(--accent); cursor: pointer; opacity: 0; transition: opacity var(--t-fast, 0.15s); }
+.msg pre:hover .work-send, .work-send:focus { opacity: 1; }

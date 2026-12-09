@@ -39,6 +39,7 @@ const STATIC = {
   '/static/remote.css': ['remote.css', 'text/css; charset=utf-8'],
   '/static/speech.js': ['speech.js', 'text/javascript; charset=utf-8'],
   '/static/memtags.js': ['memtags.js', 'text/javascript; charset=utf-8'],
+  '/static/filetags.js': ['filetags.js', 'text/javascript; charset=utf-8'],
   '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
   '/static/mathsymbols.js': ['mathsymbols.js', 'text/javascript; charset=utf-8'],
   // Documents on the phone: PDF and Word text is read on the phone, as on the computer.
@@ -442,6 +443,14 @@ class RemoteServer {
       if (!this.handlers.decideMemory) { this.json(res, 404, { error: 'Not available.' }); return; }
       const body = JSON.parse((await readBody(req, 4096)) || '{}');
       this.json(res, 200, await this.handlers.decideMemory(String(body.id || ''), body.keep === true));
+      return;
+    }
+
+    // Confirm (or not) a file or folder change in the vault Aeva asked for in an answer to this device.
+    if (p === '/api/files' && req.method === 'POST') {
+      if (!this.handlers.decideFile) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const body = JSON.parse((await readBody(req, 4096)) || '{}');
+      this.json(res, 200, await this.handlers.decideFile(String(body.id || ''), body.keep === true));
       return;
     }
 

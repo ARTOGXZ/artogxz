@@ -2,13 +2,16 @@
 // The tag the model writes to put a note or a code file into the Work tab (work-ui.js):
 //   <work_doc name="plan.md" lang="markdown" mode="replace">the whole text</work_doc>
 //   mode="append" adds to the end of that document instead.
+//   mode="edit" changes parts of it: <find>exact old text</find><replace>new text</replace>, repeated
+//   (far less to write than the whole document again).
+// partial() reads the tag still being written, so the Work tab shows the code as it is written.
 // The app writes it into the Work tab at once (with Undo); nothing leaves the computer.
 // parse() lists them; display() turns them into a short line for the chat; strip() is for speech.
 (function (root) {
   const TAG = /<work_doc\b([^>]*)>([\s\S]*?)<\/work_doc\s*>/gi;
   const OPEN_END = /<work_doc\b[\s\S]*$/i; // a tag still being written
   const PARTIAL_END = /<\/?(w|wo|wor|work|work_\w*)?$/i;
-  const MAX = 4;
+  const MAX = 8;
   const MAX_CHARS = 200000;
 
   function readAttrs(s) {
@@ -33,10 +36,59 @@
       const a = readAttrs(attrs);
       const name = String(a.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 80);
       if (!name || out.length >= MAX) return m;
-      out.push({ name, lang: String(a.lang || '').toLowerCase().slice(0, 20), mode: a.mode === 'append' ? 'append' : 'replace', text: unfence(body).slice(0, MAX_CHARS) });
+      const mode = ['append', 'edit'].includes(a.mode) ? a.mode : 'replace';
+      const item = { name, lang: String(a.lang || '').toLowerCase().slice(0, 20), mode, text: mode === 'edit' ? '' : unfence(body).slice(0, MAX_CHARS) };
+      if (mode === 'edit') item.edits = edits(body);
+      out.push(item);
       return m;
     });
     return out;
+  }
+
+  // <find>…</find><replace>…</replace> pairs of an edit.
+  function edits(body) {
+    const out = [];
+    String(body || '').replace(/<find>\n?([\s\S]*?)\n?<\/find>\s*<replace>\n?([\s\S]*?)\n?<\/replace>/gi, (m, f, r) => { if (f) out.push({ find: f, replace: r }); return m; });
+    return out;
+  }
+
+  // Apply edits to a text: { text, missed: [find texts not found] }. Exact match first, then
+  // ignoring differences in spaces at line ends and indentation.
+  function applyEdits(text, list) {
+    let t = String(text || '');
+    const missed = [];
+    for (const e of list || []) {
+      if (t.includes(e.find)) { t = t.replace(e.find, () => e.replace); continue; }
+      const norm = (s) => s.split('\n').map((l) => l.trim()).join('\n');
+      const lines = t.split('\n');
+      const want = norm(e.find).split('\n');
+      let hit = -1;
+      for (let i = 0; i + want.length <= lines.length && hit < 0; i++) {
+        if (lines.slice(i, i + want.length).map((l) => l.trim()).join('\n') === want.join('\n')) hit = i;
+      }
+      if (hit < 0) { missed.push(e.find); continue; }
+      lines.splice(hit, want.length, ...String(e.replace).split('\n'));
+      t = lines.join('\n');
+    }
+    return { text: t, missed };
+  }
+
+  // The tag being written right now (an answer still streaming): { name, lang, mode, text } with
+  // the text so far, or null. For mode="edit" the text is empty (the edits apply at the end).
+  function partial(text) {
+    const s = String(text || '');
+    const at = s.search(/<work_doc\b[^>]*>(?![\s\S]*<\/work_doc\s*>)[\s\S]*$/i);
+    if (at < 0) return null;
+    const m = s.slice(at).match(/^<work_doc\b([^>]*)>([\s\S]*)$/i);
+    if (!m) return null;
+    const a = readAttrs(m[1]);
+    const name = String(a.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 80);
+    if (!name) return null;
+    const mode = ['append', 'edit'].includes(a.mode) ? a.mode : 'replace';
+    // The body so far: an opening code fence taken off, and a closing tag being typed left out.
+    let body = m[2].replace(/^\n+/, '').replace(/^```[\w+#.-]*\n?/, '').replace(/<\/?w?o?r?k?_?d?o?c?$/i, '');
+    body = body.replace(/\n```\s*$/, '');
+    return { name, lang: String(a.lang || '').toLowerCase().slice(0, 20), mode, text: mode === 'edit' ? '' : body };
   }
 
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
@@ -45,7 +97,7 @@
     let out = String(text || '').replace(TAG, (m, attrs) => {
       const a = readAttrs(attrs);
       if (!a.name) return '';
-      return `\n\n*✎ ${a.mode === 'append' ? 'Added to' : 'Wrote'} “${esc(a.name)}” in the Work tab*\n\n`;
+      return `\n\n*✎ ${a.mode === 'append' ? 'Added to' : a.mode === 'edit' ? 'Changed' : 'Wrote'} “${esc(a.name)}” in the Work tab*\n\n`;
     });
     if (streaming) out = out.replace(OPEN_END, '\n\n*✎ Writing in the Work tab…*').replace(PARTIAL_END, '');
     return out;
@@ -63,7 +115,7 @@
     }));
   }
 
-  const api = { parse, display, strip, forModel, readAttrs, unfence, MAX };
+  const api = { parse, partial, edits, applyEdits, display, strip, forModel, readAttrs, unfence, MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiWorkTags = api;
 })(typeof self !== 'undefined' ? self : this);

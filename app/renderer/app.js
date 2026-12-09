@@ -1,5 +1,5 @@
 'use strict';
-/* global PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiFileTags, workStream, PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -108,8 +108,9 @@ document.addEventListener('click', (e) => {
 
 // The model's answer with its tags turned into clickable markers.
 // tor: the answer searched through Tor (shown in purple).
-function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false, memory = null) {
-  const worked = typeof PaiWorkTags !== 'undefined' ? PaiWorkTags.display(text, { streaming }) : text;
+function answerHtml(text, screen, sources, streaming = false, actions = null, tor = false, memory = null, files = null) {
+  const filed = typeof PaiFileTags !== 'undefined' ? PaiFileTags.display(text, { streaming, results: files && files.length ? files : null }) : text;
+  const worked = typeof PaiWorkTags !== 'undefined' ? PaiWorkTags.display(filed, { streaming }) : filed;
   const acted = PaiDoTags.display(PaiDraftTags.display(PaiMessageTags.display(worked, { streaming }), { streaming }), { streaming, results: actions });
   const searched = PaiSearchTags.linkCitations(PaiSearchTags.display(acted, { streaming, tor }), sources);
   const shown = PaiMemTags.display(searched, { results: memory && memory.length ? memory : null }).text;
@@ -867,7 +868,7 @@ function renderMessage(m, animate = false) {
   } else {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
-    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory);
+    const r = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory, m.files);
     b.innerHTML = r.html;
     if (r.points.length && m.screen) pointsByLink.set(wrap, { points: r.points, screen: m.screen });
     if (m.memory) memoryByLink.set(wrap, m.memory);
@@ -919,6 +920,7 @@ function addMeta(wrap, m) {
   wrap.append(meta);
   if (typeof calendarCards === 'function') calendarCards(wrap, m); // calendar changes to confirm (mail-ui.js)
   memoryCard(wrap, m);
+  fileCard(wrap, m);
   if (typeof draftCards === 'function') draftCards(wrap, m); // templates and skills to save (skills-ui.js)
   if (typeof messageCards === 'function') messageCards(wrap, m); // email and WhatsApp drafts (messages-ui.js)
   searchCard(wrap, m);
@@ -948,7 +950,7 @@ function memoryCard(wrap, m) {
     memoryByLink.set(wrap, m.memory);
     card.replaceChildren(el('div', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message}`));
     const bubble = wrap.querySelector('.bubble');
-    if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory).html;
+    if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory, m.files).html;
     if (bubble && typeof workDecorate === 'function') workDecorate(bubble);
     if (res.ok && !res.cancelled) {
       renderVault();
@@ -962,6 +964,41 @@ function memoryCard(wrap, m) {
   no.onclick = () => decide(false);
   row.append(yes, no);
   card.append(row);
+  wrap.append(card);
+}
+
+// Files and folders in the vault waiting for Confirm (main.js files:decide): a delete, or a change
+// asked for after outside content. One card, a Confirm and Cancel for each.
+function fileCard(wrap, m) {
+  const list = (m.files || []).filter((r) => r.pending && r.confirmId);
+  if (!list.length) return;
+  const card = el('div', 'confirm-card');
+  card.append(el('div', 'confirm-title', '🗂 Do this in your vault?'));
+  const verb = { folder: 'Make the folder', file: 'Save', edit: 'Change', move: 'Move', delete: 'Delete' };
+  const where = (p) => String(p || '').split('/').join(' › ');
+  for (const r of list) {
+    const row = el('div', 'confirm-row');
+    row.append(el('div', 'confirm-text', `${verb[r.op] || r.op} ${r.op === 'move' ? `${where(r.from)} → ${where(r.to)}` : where(r.path)}${r.preview ? `: ${r.preview.slice(0, 160)}${r.preview.length > 160 ? '…' : ''}` : ''}`));
+    const actions = el('div', 'confirm-actions');
+    const yes = el('button', r.op === 'delete' ? 'btn danger' : 'btn', r.op === 'delete' ? 'Delete' : 'Confirm');
+    const no = el('button', 'btn ghost', 'Cancel');
+    const decide = async (keep) => {
+      yes.disabled = true; no.disabled = true;
+      const res = await pai.decideFile(r.confirmId, keep);
+      const i = m.files.indexOf(r);
+      if (i >= 0) m.files[i] = { ...r, pending: false, ok: Boolean(res.ok), message: res.ok ? '' : res.cancelled ? 'cancelled' : res.message, replaced: res.replaced };
+      actions.replaceChildren(el('span', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message || ''}`));
+      const bubble = wrap.querySelector('.bubble');
+      if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory, m.files).html;
+      if (res.ok && typeof renderVault === 'function') renderVault();
+      try { pai.saveChat(history); } catch { /* not saved */ }
+    };
+    yes.onclick = () => decide(true);
+    no.onclick = () => decide(false);
+    actions.append(yes, no);
+    row.append(actions);
+    card.append(row);
+  }
   wrap.append(card);
 }
 
@@ -1311,7 +1348,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   const compacted = PaiCompact.forModel(history);
   current.sentFrom = history.length - compacted.history.length;
   renderQueue(); // what is still queued stays under the new question
-  pai.send(id, PaiWorkTags.forModel(PaiDoTags.forModel(compacted.history)), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null, compacted.summary ? { text: compacted.summary, count: compacted.count } : null);
+  pai.send(id, PaiFileTags.forModel(PaiWorkTags.forModel(PaiDoTags.forModel(compacted.history))), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null, compacted.summary ? { text: compacted.summary, count: compacted.count } : null);
   return { msg: userMsg, el: userEl };
 }
 
@@ -1319,6 +1356,8 @@ function paint() {
   if (!current) return;
   current.frame = 0;
   if (current.text) current.bubble.innerHTML = answerHtml(current.text, current.screen, current.sources, true, current.actions, current.viaTor).html;
+  // A document being written for the Work tab shows there as it is written (work-ui.js).
+  if (current.text && typeof workStream === 'function' && !current.byWake && current.text.includes('<work_doc')) workStream(current.text, current.id);
   if (current.reasoning) { current.thinkEl.hidden = false; current.thinkEl.textContent = current.reasoning; }
   scrollDown(false);
 }
@@ -1412,6 +1451,7 @@ pai.onChat((ev) => {
     return;
   }
   if (ev.type === 'error' || (ev.stopped && !c.text.trim())) {
+    if (typeof workApply === 'function') workApply('', c.id); // a document being written stops there
     speaker.stop();
     // Take the question back so it can be edited or retried; it was never answered.
     history.pop();
@@ -1430,16 +1470,16 @@ pai.onChat((ev) => {
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
       tps: ev.tokensPerSecond, cloud: ev.cloud || null, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), talkedOver: Boolean(ev.stopped && Date.now() - lastBargeAt < 5000), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
-      actions: ev.actions || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
+      actions: ev.actions || [], files: ev.files || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
     memoryByLink.set(c.wrap, msg.memory);
     history.push(msg);
-    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions, msg.viaTor, msg.memory);
+    const r = answerHtml(text, c.screen, msg.sources, false, msg.actions, msg.viaTor, msg.memory, msg.files);
     c.bubble.innerHTML = r.html;
     // Documents Aeva wrote for the Work tab (work-ui.js) go there now; code blocks get "→ Work".
-    if (typeof workApply === 'function' && !c.byWake) workApply(text);
+    if (typeof workApply === 'function' && !c.byWake) workApply(text, c.id);
     if (typeof workDecorate === 'function') workDecorate(c.bubble);
     addMeta(c.wrap, msg);
     pai.saveChat(history);

@@ -120,8 +120,9 @@ function renderHeader(reachable) {
 // ---------- messages ----------
 const renderMarkdown = (text) => DOMPurify.sanitize(marked.parse(PaiMath.convert(text || '')), { ADD_ATTR: ['target'] });
 
-function answerHtml(text, sources, streaming = false, tor = false, memory = null) {
-  let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(text, { streaming }), { streaming, tor }), sources);
+function answerHtml(text, sources, streaming = false, tor = false, memory = null, files = null) {
+  const filed = typeof PaiFileTags !== 'undefined' ? PaiFileTags.display(text, { streaming, results: files && files.length ? files : null }) : text;
+  let t = PaiSearchTags.linkCitations(PaiSearchTags.display(PaiDraftTags.display(filed, { streaming }), { streaming, tor }), sources);
   t = PaiMemTags.display(t, { linkable: true, results: memory && memory.length ? memory : null }).text;
   t = PaiPoints.extract(t, { linkable: false }).text;
   // Web searches and memories are notes about what Aeva did, not part of the answer:
@@ -178,10 +179,11 @@ function renderMessage(m) {
   } else {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
-    b.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory);
+    b.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory, m.files);
     wrap.append(b);
     for (const d of m.drafts || []) wrap.append(draftCard(d));
     if ((m.memory || []).some((r) => r.pending && r.memId)) wrap.append(memoryCard(m, b));
+    if ((m.files || []).some((r) => r.pending && r.confirmId)) wrap.append(fileCard(m, b));
     if (m.searchFailed && !m.searchRetried) wrap.append(searchCard(m));
     if (m.sources && m.sources.length) wrap.append(sourcesRow(m.sources));
     const meta = el('div', 'meta');
@@ -252,13 +254,43 @@ function memoryCard(m, bubble) {
     const out = r.results || list.map((x) => ({ kind: x.kind, ok: false, error: r.message }));
     m.memory = m.memory.map((x) => (x.memId === list[0].memId ? (out.shift() || { ...x, pending: false }) : x));
     card.replaceChildren(el('div', r.ok ? 'draft-done' : 'draft-sub', `${r.ok ? '✓' : r.cancelled ? '✗' : '⚠️'} ${r.message || ''}`));
-    bubble.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory);
+    bubble.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory, m.files);
     saveHistory();
   };
   yes.onclick = () => decide(true);
   no.onclick = () => decide(false);
   row.append(yes, no);
   card.append(row);
+  return card;
+}
+
+// File and folder changes in the vault waiting for Confirm (a delete, or after outside content).
+function fileCard(m, bubble) {
+  const card = el('div', 'draft-card');
+  card.append(el('div', 'draft-title', '🗂 Do this in your vault?'));
+  const verb = { folder: 'Make the folder', file: 'Save', edit: 'Change', move: 'Move', delete: 'Delete' };
+  const where = (p) => String(p || '').split('/').join(' › ');
+  for (const r of m.files.filter((x) => x.pending && x.confirmId)) {
+    card.append(el('div', 'draft-sub', `${verb[r.op] || r.op} ${r.op === 'move' ? `${where(r.from)} → ${where(r.to)}` : where(r.path)}`));
+    const row = el('div', 'draft-actions');
+    const yes = el('button', 'draft-yes', r.op === 'delete' ? 'Delete' : 'Confirm');
+    const no = el('button', 'draft-no', 'Cancel');
+    const decide = async (keep) => {
+      yes.disabled = true; no.disabled = true;
+      let res;
+      try { res = await (await api('/api/files', { method: 'POST', body: JSON.stringify({ id: r.confirmId, keep }) })).json(); } catch { res = null; }
+      if (!res) { yes.disabled = false; no.disabled = false; toast('Can\'t reach the computer.'); return; }
+      const i = m.files.indexOf(r);
+      if (i >= 0) m.files[i] = { ...r, pending: false, ok: Boolean(res.ok), message: res.ok ? '' : res.cancelled ? 'cancelled' : res.message };
+      row.replaceChildren(el('div', res.ok ? 'draft-done' : 'draft-sub', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message || ''}`));
+      bubble.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory, m.files);
+      saveHistory();
+    };
+    yes.onclick = () => decide(true);
+    no.onclick = () => decide(false);
+    row.append(yes, no);
+    card.append(row);
+  }
   return card;
 }
 
@@ -598,7 +630,7 @@ function finish(ev) {
   } else {
     const text = c.text.trim() || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && !r.pending && r.error !== 'not found');
-    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [] };
+    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [], files: ev.files || [] };
     if (ev.stopped) msg.note = 'Stopped';
     else if (failed.length) msg.note = failed[0].error === 'locked' ? 'Not saved: the vault is locked on the computer' : 'Not saved to the vault';
     history.push(msg);
@@ -751,7 +783,7 @@ class Speaker {
 
   begin() {
     this.stop();
-    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDraftTags.strip(t)), { linkable: false, speech: true }).text, { linkable: false }).text);
+    this.stream = new PaiSpeech.SentenceStream((t) => PaiPoints.extract(PaiMemTags.display(PaiSearchTags.strip(PaiDraftTags.strip(typeof PaiFileTags !== 'undefined' ? PaiFileTags.strip(t) : t)), { linkable: false, speech: true }).text, { linkable: false }).text);
   }
 
   feed(full, final = false) {

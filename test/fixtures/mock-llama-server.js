@@ -157,6 +157,17 @@ http.createServer((req, res) => {
       const sumIn = String(r.messages[0].content).match(/Summary of the earlier part of this chat \((\d+) older messages\)[\s\S]*?\n([\s\S]*)\]$/);
       if (sumIn) text += ` [[summary of ${sumIn[1]}: ${sumIn[2].slice(0, 80).replace(/\n/g, ' / ')}]]`;
       if (workOpen && /^fix my code/i.test(asked)) text = `Fixed it. <work_doc name="${workOpen[1]}" lang="javascript" mode="replace">\n\`\`\`js\n// fixed by Aeva\n${workOpen[2].replace('retrun', 'return')}\n\`\`\`\n</work_doc> I corrected the typo.`;
+      if (workOpen && /^change the greeting/i.test(asked)) text = `Changed. <work_doc name="${workOpen[1]}" mode="edit"><find>Hello</find><replace>Welcome</replace></work_doc> Done.`;
+      if (/^write a long page/i.test(asked)) text = `Here it is. <work_doc name="page.html" lang="html">\n${Array.from({ length: 30 }, (_, i) => `<p>Line ${i + 1}</p>`).join('\n')}\n</work_doc> A page with 30 lines.`;
+      // Files in the vault (lib/vaultfiles.js): the rules are in the instructions.
+      const sys0 = String(r.messages[0].content);
+      if (/<vault_file path=/.test(sys0)) {
+        if (/^make my website files/i.test(asked)) text = 'Made it. <vault_folder path="Projects/Site"/>\n<vault_file path="Projects/Site/index.html">\n```html\n<h1>Hello</h1>\n```\n</vault_file>\n<vault_file path="Projects/Site/style.css">h1 { color: red; }</vault_file> Saved in Projects › Site.';
+        if (/^fix the heading/i.test(asked)) text = `${/Contents of "Projects\/Site\/index\.html"/.test(sys0) ? 'I can see it. ' : 'I can\'t see it. '}<vault_edit path="Projects/Site/index.html"><find><h1>Hello</h1></find><replace><h1>Hello, world</h1></replace></vault_edit> Fixed.`;
+        if (/^rename the css/i.test(asked)) text = 'Renamed. <vault_move from="Projects/Site/style.css" to="Projects/Site/main.css"/>';
+        if (/^delete the css/i.test(asked)) text = 'Deleting it once you confirm. <vault_delete path="Projects/Site/main.css"/>';
+        if (/^what files/i.test(asked)) text = `Files: ${(sys0.match(/Files \(newest first\):\n([\s\S]*?)(?:\n[A-Z]|$)/) || [, 'none'])[1].replace(/\n/g, ' ')}`;
+      }
       if (workOpen && /^write a todo list/i.test(asked)) text = 'Here you go. <work_doc name="Todo.md" lang="markdown">- [ ] Buy milk\n- [ ] Call Sam</work_doc> Two items.';
       // Asked to make a template or a skill: answer with a draft tag (lib/skills.js, drafttags.js).
       if (wantsDraft && /make a skill/i.test(asked)) {

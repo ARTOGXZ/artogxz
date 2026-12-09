@@ -117,7 +117,10 @@ function workNote(work, maxChars) {
   others.length ? `Other documents in the Work tab: ${others.map((n) => `"${n}"`).join(', ')}.` : '',
   'To write or change a document in the Work tab, use this tag (the app puts it there at once, and the user can undo it):',
   '<work_doc name="file name with extension" lang="python|javascript|html|markdown|…" mode="replace">the whole new text</work_doc>',
-  'With mode="replace", write the complete document, not only the changed part; mode="append" adds to its end. Use the open document\'s name to change it, or a new name for a new one. '
+  'With mode="replace", write the complete document; mode="append" adds to its end. To change part of an existing document, use mode="edit" with only the changes: '
+    + '<work_doc name="same name" mode="edit"><find>exact text now in it</find><replace>new text</replace></work_doc> (repeat find/replace for several changes). Prefer this to rewriting a long document. '
+    + 'Use the open document\'s name to change it, or a new name for a new one; for a website or project, one tag per file (index.html, style.css, script.js). '
+    + 'The user sees it written line by line in the Work tab. To keep it, the user presses Save to vault, or you save it with the vault file tags if they ask. '
     + 'Use the tag when the user asks you to write, draft, fix, change, finish or tidy code or notes, or for any code longer than about 20 lines. '
     + 'After the tag, say in one or two sentences what you wrote or changed. Don\'t repeat the document in the chat.]'].filter(Boolean).join('\n');
 }
@@ -887,6 +890,8 @@ async function modelText(messages, maxTokens, { json = null } = {}) {
 // kept encrypted on the drive; requests go through the network guard ('cloud' hosts).
 const Cloud = require('./lib/cloud');
 const Compact = require('./lib/compact');
+const VaultFilesLib = require('./lib/vaultfiles');
+const FileTags = require('./renderer/filetags');
 const cloudKeys = new SecretFile({ dir: paths.data, name: 'cloud', cipher: keystore });
 // Each service keeps its own key, so switching between them doesn't lose one.
 const CLOUD_KEY_NAMES = { claude: 'apiKey', gemini: 'geminiKey', openai: 'otherKey' };
@@ -1246,6 +1251,27 @@ async function decideMemory(memId, keep) {
 }
 ipcMain.handle('memory:decide', (_e, memId, keep) => decideMemory(memId, Boolean(keep)));
 
+// Files and folders in the vault the model asked to make, change or delete (lib/vaultfiles.js).
+const vaultFiles = new VaultFilesLib.VaultFiles({ vault });
+const pendingFiles = new Map();
+function holdFileOp(o) {
+  const confirmId = require('crypto').randomBytes(9).toString('hex');
+  dropExpired(pendingFiles, MEMORY_WAIT_MS);
+  pendingFiles.set(confirmId, { o, at: Date.now() });
+  const base = o.op === 'move' ? { op: 'move', from: o.from, to: o.to } : { op: o.op, path: o.path };
+  return { ...base, ok: false, pending: true, confirmId, preview: o.op === 'file' ? String(o.text || '').slice(0, 300) : '' };
+}
+ipcMain.handle('files:decide', (_e, confirmId, keep) => decideFile(confirmId, keep));
+async function decideFile(confirmId, keep) {
+  const p = pendingFiles.get(String(confirmId || ''));
+  pendingFiles.delete(String(confirmId || ''));
+  if (!p || Date.now() - p.at > MEMORY_WAIT_MS) return { ok: false, message: 'This has expired. Ask Aeva again.' };
+  if (!keep) return { ok: false, cancelled: true, message: 'Not done' };
+  const r = await vaultFiles.apply(p.o);
+  if (r.ok) publish({ vault: vaultState() });
+  return { ...r, message: r.ok ? 'Done in your vault' : r.message };
+}
+
 // Calendar changes the model asked for, waiting for the user to confirm (30 minutes).
 const pendingCalendar = new Map();
 const CALENDAR_WAIT_MS = 30 * 60 * 1000;
@@ -1507,6 +1533,7 @@ const remote = new RemoteServer({
     skills: () => skills.list().map(({ id, icon, name }) => ({ id, icon, name })),
     decideDraft: (id, save) => decideDraft(id, save),
     decideMemory: (id, keep) => decideMemory(id, keep),
+    decideFile: (id, keep) => decideFile(id, keep === true),
     useModel: (id) => {
       if (id !== null && !(state.plan && state.plan.options.some((o) => o.id === id))) return { error: 'That model is not on this drive.' };
       if (['detecting', 'loading', 'starting'].includes(state.phase)) return { error: 'Aeva is still loading a model. Try again in a moment.' };
@@ -2396,6 +2423,15 @@ ipcMain.handle('work:export', async (_e, { name, text } = {}) => {
   fs.writeFileSync(r.filePath, String(text || ''));
   return { ok: true, path: r.filePath };
 });
+// Save a Work document in the vault's Files › Work (the earlier version is kept).
+ipcMain.handle('work:toVault', async (_e, { name, text } = {}) => {
+  const path0 = FileTags.cleanPath(`Work/${String(name || 'Untitled.txt')}`);
+  if (!vault.exists()) return { ok: false, message: 'Set up the vault first (the lock button at the top).' };
+  if (!vault.unlocked) return { ok: false, message: 'Unlock the vault first.' };
+  const r = await vaultFiles.apply({ op: 'file', path: path0, text: String(text || '') });
+  if (r.ok) publish({ vault: vaultState() });
+  return r.ok ? { ok: true, rel: `Files/${path0}` } : { ok: false, message: r.message };
+});
 // Run JavaScript from the Work tab: in a hidden, sandboxed page of its own (no Node, no internet,
 // no permissions, nothing kept), stopped after a few seconds. What it logs comes back.
 const WorkRun = require('./lib/workrun');
@@ -2502,6 +2538,23 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     // Online AI without "share my memories": nothing from the vault or what the user is doing.
     if (!shareWithCloud) { memoryBlock = CLOUD_NO_MEMORY; notes = ''; }
+    // Files and folders in the vault (lib/vaultfiles.js): how to make and change them, and (when
+    // the vault may be shared with this AI) what is there, with the text of files the question names.
+    if (!(local && incognito) && vault.exists()) {
+      if (!vault.unlocked) {
+        memoryBlock = [memoryBlock, 'Files in the vault: the vault is locked, so you can\'t save or change files there now. If the user asks you to save or change a file, tell them to unlock the vault (the lock button at the top) and ask again.'].filter(Boolean).join('\n');
+      } else {
+        try {
+          const lastU = [...history].reverse().find((m) => m.role === 'user');
+          const q = lastU ? lastU.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
+          const small = !useCloud && plan.tier.contextTokens < 8192;
+          const listing = shareWithCloud ? await vaultFiles.promptBlock(q, { maxFiles: small ? 20 : 60, maxChars: useCloud ? 60000 : small ? 2500 : plan.tier.contextTokens >= 16384 ? 14000 : 6000 }) : '';
+          memoryBlock = [memoryBlock, VaultFilesLib.RULES, listing].filter(Boolean).join('\n');
+        } catch (err) {
+          console.error(`[files] ${err.message}`);
+        }
+      }
+    }
     const canSearch = Boolean(settings.get().webSearch);
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
@@ -3059,6 +3112,20 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // What the model asked to remember, forget or save waits for the user's Keep (lib/memory.js
     // carries it out then): a page, mail or document can't plant a lasting "fact" by itself.
     const memActions = useMemory ? MemTags.parse(full) : [];
+    // Files and folders in the vault (renderer/filetags.js, lib/vaultfiles.js): done at once when
+    // the user asked in their own words; deleting, or anything after outside content (a page, a
+    // mail, a document), waits for Confirm.
+    const fileOps = FileTags.parse(full);
+    const fileResults = [];
+    for (const o of fileOps) {
+      if (local && incognito) { fileResults.push({ op: o.op, path: o.path || o.from, ok: false, message: 'Incognito mode is on' }); continue; }
+      if (o.op === 'delete' || questionHasOutside) { fileResults.push(holdFileOp(o)); continue; }
+      fileResults.push(await vaultFiles.apply(o));
+    }
+    if (fileOps.length) {
+      console.log(`[files] ${fileResults.map((r) => `${r.op}: ${r.pending ? 'waiting for Confirm' : r.ok ? 'ok' : r.message}`).join('; ')}`);
+      if (fileResults.some((r) => r.ok)) publish({ vault: vaultState() });
+    }
     const memoryResults = memActions.length
       ? (vault.exists() ? holdMemory(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
       : [];
@@ -3091,7 +3158,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // How long each step before the first word took (numbers only), to find what is slow.
     console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}${shots ? `; ${shots} page screenshot${shots > 1 ? 's' : ''}` : ''}`);
     reply({
-      type: 'done', tokensPerSecond, cloud: cloudUsage, memory: memoryResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
+      type: 'done', tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,

@@ -495,14 +495,23 @@ A thin strip runs along the right side of Aeva's panel (4 px, turns blue on hove
 
 **Tested** here on Linux in the real app with the stand-in model and a local test page (`test/e2e/browser.e2e.js`): the window grows for the pane with the panel staying put; Aeva filled in a name and a country through the real command pipeline; the pre-filled password and a PIN field never reached the model; typing into the password field was refused; "Save profile" waited for Confirm and Confirm clicked it; the visit was logged by host only; the orb closed the pane; the sign-in cookie was saved encrypted (no plain text in the file), came back after a restart, and Sign out of everything removed it. Unit tests (`test/browser.test.js`) cover the secret-field rules, the Confirm rules, the model's copy of a page, refusals before anything runs, stale numbers, and the prompt. **Not tested:** a real model doing this (Gemma 4 E4B or 12B may click the wrong number or need more steps), real sites with sign-ins (Google may refuse sign-in in an embedded browser), and anything on a Mac (how the pane looks there, the macOS key store, Retina scaling of clicks).
 
+### Files and folders in the vault
+
+Ask Aeva to save, make or change files and folders ("make a folder Projects/Website and save the page there", "rename budget.csv to 2027 budget.csv", "fix the heading in index.html") and she does it in the vault's **Files**, encrypted (`app/lib/vaultfiles.js`, tags in `app/renderer/filetags.js`). Whenever something is to be saved, it goes to the vault unless you name another place.
+
+- She knows the folders and files in Files (names only), and reads the text of a file your question names, so she can change it. A change to part of a file rewrites only that part.
+- A file she replaces, changes or deletes is kept first in the vault's `.versions`, so nothing is lost.
+- Done at once when you asked in your own words. **Deleting always waits for Confirm**, and so does everything when the question carried a web page, a mail or a document (which could hold instructions of its own).
+- With the vault locked she says so and writes nothing. Not in Incognito mode. Online AIs get the list of files only with "Share my memories and notes".
+
 ### Work tab: notes and code next to the chat (the browser pane → Work)
 
 The browser pane has two sides: **Web** and **Work**. Work holds notes and code files for your session: **+ Note** (Markdown) or **+ Code** (pick the language, or name the file `something.py`, `.js`, `.html`…). Documents are saved like the chat (in the vault once there is one; never in Incognito mode) and stay until you delete them.
 
 - **Aeva sees the open document** while Work is shown, so "what does this do?", "fix my code", "tidy these notes" are about it. Closed, it is sent only when the question names it ("… in Work", "in the Work tab"). Large documents are cut to what the model can read (much more with an online AI).
-- **Aeva writes into it**: asked to write, fix or change code or notes, she puts the whole document in the Work tab (a `<work_doc>` tag, `app/renderer/worktags.js`) instead of the chat; **Undo Aeva** puts the previous text back. Code blocks in any answer have **→ Work**.
+- **Aeva writes into it, live**: asked to write, fix or change code or notes, she writes the document in the Work tab (a `<work_doc>` tag, `app/renderer/worktags.js`) instead of the chat, and you see it fill line by line as it is written. To change part of a document she writes only the changes (find and replace), not the whole document again. **Undo Aeva** puts the previous text back. Code blocks in any answer have **→ Work**.
 - **▶ Run** (JavaScript, Ctrl+Enter): runs in a hidden sandboxed page of its own with no internet, no files, no Node and no permissions, stopped after 5 seconds; what it logs and returns is shown under the code (`app/lib/workrun.js`). Other languages aren't run.
-- **Preview** for Markdown and HTML (HTML with scripts off), **Copy**, **Save copy…** to a file.
+- **Save to vault** (Files › Work, encrypted), **Export…** to a folder you choose, **Copy**, and **Preview** for Markdown and HTML (HTML with scripts off).
 
 ### Check everything (Settings → Check everything)
 

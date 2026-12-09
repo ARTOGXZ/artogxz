@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('pai', {
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
   send: (id, history, thinking, wake, template, voice, skill, direct, cloud, work, summary) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct), cloud: cloud === true, work: work || null, summary: summary || null }),
   // The Work tab (renderer/work-ui.js): its documents, saving a copy, running JavaScript.
-  work: (name, arg) => (['load', 'save', 'export', 'run'].includes(name) ? ipcRenderer.invoke(`work:${name}`, arg) : Promise.resolve(null)),
+  work: (name, arg) => (['load', 'save', 'export', 'run', 'toVault'].includes(name) ? ipcRenderer.invoke(`work:${name}`, arg) : Promise.resolve(null)),
   automations: (name, ...args) => (['list', 'save', 'remove', 'toggle', 'run', 'digest', 'decide', 'understand'].includes(name) ? ipcRenderer.invoke(`automations:${name}`, ...args) : Promise.resolve(null)),
   speaker: (name, arg) => (['state', 'enroll', 'verify', 'forget'].includes(name) ? ipcRenderer.invoke(`speaker:${name}`, arg) : Promise.resolve(null)),
   sendMail: (to, subject, body) => ipcRenderer.invoke('mail:send', to, subject, body),
@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('pai', {
   skills: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`skills:${name}`, arg) : Promise.resolve(null)),
   decideDraft: (id, save) => ipcRenderer.invoke('drafts:decide', id, Boolean(save)),
   decideMemory: (id, keep) => ipcRenderer.invoke('memory:decide', String(id || ''), Boolean(keep)),
+  decideFile: (id, keep) => ipcRenderer.invoke('files:decide', String(id || ''), Boolean(keep)),
   devices: (name, ...args) => (['list', 'discover', 'add', 'rename', 'password', 'remove', 'try', 'installApk', 'apps', 'uninstall'].includes(name) ? ipcRenderer.invoke(`devices:${name}`, ...args) : Promise.resolve(null)),
   backup: (name) => (['info', 'choose', 'now', 'show', 'off'].includes(name) ? ipcRenderer.invoke(`backup:${name}`) : Promise.resolve(null)),
   selfTest: (fromWindow) => ipcRenderer.invoke('selftest:run', fromWindow || {}),

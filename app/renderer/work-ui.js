@@ -80,23 +80,64 @@ function workContext(question = '') {
 }
 
 // Aeva's <work_doc> tags in a finished answer: written in at once, each with Undo.
-function workApply(text) {
+// While an answer streams: the document being written shows in the Work tab line by line.
+// live: { key (the answer), base: { docId: text before this answer } } so Undo and append work.
+let workLive = null;
+function workStream(text, key) {
+  if (typeof PaiWorkTags === 'undefined' || workLocked) return;
+  const p = PaiWorkTags.partial(text);
+  if (!p || p.mode === 'edit') return;
+  if (!workLive || workLive.key !== key) workLive = { key, base: {} };
+  let d = ws.docs.find((x) => x.name.toLowerCase() === p.name.toLowerCase());
+  if (!d) { d = newDoc(isNote(langOf(p.name, p.lang)) ? 'note' : 'code', p.name, p.lang, ''); d.liveNew = true; }
+  if (!(d.id in workLive.base)) workLive.base[d.id] = d.text;
+  const base = workLive.base[d.id];
+  d.text = p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
+  if (p.lang) d.lang = langOf(d.name, p.lang);
+  d.writing = true;
+  if (ws.active !== d.id || !workMode || !document.body.classList.contains('browser-open')) { ws.active = d.id; workView = 'edit'; openWork(); return; }
+  // Only the text changes: the box is updated in place and kept scrolled to the end.
+  const ta = $('#work-body textarea');
+  if (ta && document.activeElement !== ta) { ta.value = d.text; ta.scrollTop = ta.scrollHeight; ta.classList.add('writing'); }
+  else if (!ta) renderWork();
+}
+
+function workApply(text, key) {
   if (typeof PaiWorkTags === 'undefined') return [];
   const items = PaiWorkTags.parse(text);
-  if (!items.length) return [];
+  const live = workLive && workLive.key === key ? workLive : null;
+  workLive = null;
+  for (const d of ws.docs) d.writing = false;
+  if (live) {
+    // Stopped while writing: what was written stays, and Undo goes back to before.
+    for (const [id, base] of Object.entries(live.base)) { const d = ws.docs.find((x) => x.id === id); if (d && d.text !== base) d.prev = base; }
+  }
+  if (!items.length) { if (live) { saveWork(); renderWork(); } return []; }
   if (workLocked) { toast('Unlock the vault to let Aeva write in the Work tab.', 'warn', 5000); return []; }
   const done = [];
   for (const it of items) {
     let d = ws.docs.find((x) => x.name.toLowerCase() === it.name.toLowerCase());
     if (!d) d = newDoc(isNote(langOf(it.name, it.lang)) ? 'note' : 'code', it.name, it.lang, '');
-    d.prev = d.text;
-    d.text = it.mode === 'append' && d.text ? `${d.text.replace(/\s+$/, '')}\n\n${it.text}` : it.text;
+    const before = live && d.id in live.base ? live.base[d.id] : d.text;
+    if (it.mode === 'edit') {
+      const r = PaiWorkTags.applyEdits(before, it.edits);
+      if (r.missed.length) toast(`${r.missed.length} of Aeva's changes to ${d.name} didn't match the text and were left out.`, 'warn', 6000);
+      if (r.text === before) continue;
+      d.prev = before;
+      d.text = r.text;
+    } else {
+      d.prev = before;
+      d.text = it.mode === 'append' && before ? `${before.replace(/\s+$/, '')}\n\n${it.text}` : it.text;
+    }
     if (it.lang) d.lang = langOf(d.name, it.lang);
     d.updated = Date.now();
     d.byAeva = true;
+    delete d.liveNew;
     ws.active = d.id;
     done.push(d.name);
   }
+  // A document only started while streaming, never finished (the answer stopped): kept as it got.
+  for (const d of ws.docs) delete d.liveNew;
   workOutput = null;
   workView = 'edit';
   saveWork();
@@ -222,7 +263,12 @@ function renderWork() {
   });
   if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { const t = d.text; d.text = d.prev; d.prev = null; d.redo = t; saveWork(); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
   btn('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
-  btn('Save copy…', 'Save it as a file', async () => { const r = await pai.work('export', { name: d.name, text: d.text }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); else if (r && r.error) toast(r.error, 'error'); });
+  btn('Save to vault', 'Save it in the vault\'s Files › Work (encrypted)', async () => {
+    const r = await pai.work('toVault', { name: d.name, text: d.text });
+    if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
+    else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
+  });
+  btn('Export…', 'Save a copy outside the vault, where you choose', async () => { const r = await pai.work('export', { name: d.name, text: d.text }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); else if (r && r.error) toast(r.error, 'error'); });
   btn('Delete', 'Delete this document', () => {
     if (d.text.trim() && !confirm(`Delete “${d.name}”?`)) return;
     ws.docs = ws.docs.filter((x) => x !== d);
@@ -272,7 +318,8 @@ function renderWork() {
     const words = (d.text.match(/\S+/g) || []).length;
     let pos = '';
     if (ta) { const before = ta.value.slice(0, ta.selectionStart).split('\n'); pos = ` · line ${before.length}, column ${before[before.length - 1].length + 1}`; }
-    foot.textContent = `${lines} line${lines === 1 ? '' : 's'} · ${words} word${words === 1 ? '' : 's'}${pos} · Aeva can see this while the Work tab is open${d.byAeva ? ' · last written by Aeva' : ''}`;
+    foot.textContent = d.writing ? `Aeva is writing… ${lines} line${lines === 1 ? '' : 's'} so far`
+      : `${lines} line${lines === 1 ? '' : 's'} · ${words} word${words === 1 ? '' : 's'}${pos} · Aeva can see this while the Work tab is open${d.byAeva ? ' · last written by Aeva' : ''}`;
   };
   footer();
 }

@@ -153,6 +153,9 @@ http.createServer((req, res) => {
       let text = `You said: **${asked}** (parts: ${kinds};${live}${notes}${skillName ? ` skill: ${skillName};` : ''} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
       if (process.env.MOCK_SITUATION) text += ` [[${situationText.replace(/\n/g, ' | ')}]] [[aware rule: ${/\[Situation\] note/.test(r.messages[0].content) ? 'yes' : 'no'}]]`;
       if (workOpen) text += ` [[work: ${workOpen[1]} = ${workOpen[2].replace(/\n/g, ' / ')}]]`;
+      // A compacted chat (lib/compact.js): the summary is in the instructions.
+      const sumIn = String(r.messages[0].content).match(/Summary of the earlier part of this chat \((\d+) older messages\)[\s\S]*?\n([\s\S]*)\]$/);
+      if (sumIn) text += ` [[summary of ${sumIn[1]}: ${sumIn[2].slice(0, 80).replace(/\n/g, ' / ')}]]`;
       if (workOpen && /^fix my code/i.test(asked)) text = `Fixed it. <work_doc name="${workOpen[1]}" lang="javascript" mode="replace">\n\`\`\`js\n// fixed by Aeva\n${workOpen[2].replace('retrun', 'return')}\n\`\`\`\n</work_doc> I corrected the typo.`;
       if (workOpen && /^write a todo list/i.test(asked)) text = 'Here you go. <work_doc name="Todo.md" lang="markdown">- [ ] Buy milk\n- [ ] Call Sam</work_doc> Two items.';
       // Asked to make a template or a skill: answer with a draft tag (lib/skills.js, drafttags.js).
@@ -160,6 +163,11 @@ http.createServer((req, res) => {
         text = 'Here is a draft. <new_skill name="Weekly plan" icon="📅" when="when I ask for my plan for the week" commands="calendar_list, open_app">1. Read this week\'s events.\n2. Suggest when to do the important things.</new_skill> It plans your week from your calendar.';
       } else if (wantsDraft && /make a template/i.test(asked)) {
         text = 'Here is a draft. <new_template name="Meeting notes" icon="📝" length="short">Turn my notes into decisions and to-dos, as two short lists.</new_template> It sorts meeting notes.';
+      }
+      // Asked to summarize the older part of a long chat (lib/compact.js).
+      if (/^You compress a conversation/.test(String(r.messages[0].content))) {
+        const secret = (said.match(/secret word is (\w+)/) || [])[1] || 'none';
+        text = `Topic: a long test chat. Facts: the secret word is ${secret}. It read ${(said.match(/^User:/gm) || []).length} questions${/Summary of the part before this/.test(said) ? ', with the summary before' : ''}.`;
       }
       // Memory: the system prompt carries the instructions, so answer with tags.
       if (/<remember section=/.test(r.messages[0].content)) {

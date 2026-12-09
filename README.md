@@ -322,6 +322,10 @@ Each service keeps its own key, encrypted on the drive. One question at a time: 
 
 What is sent: the question and the chat, the time, your approximate city and the weather, and a screenshot or file when the question has one. Memories, notes, habits and what you're doing are sent only with "Share my memories and notes with it". "Use it for research, digests and the morning summary" moves that background work online too (no heat on this computer). Settings → Online AI is locked with the Aeva password like the rest of Settings. Answers stream word by word through Aeva's network guard, which only reaches the chosen services (`app/lib/cloud.js`, `app/lib/netguard.js`).
 
+### Long chats are summarized, not forgotten (Settings → Answers → "Summarize long chats")
+
+Each AI can read only so much at once: the model on this computer 4,096 to 16,384 tokens (by mode), an online AI far more (Aeva sends up to 150,000). When a chat fills about three quarters of that, the AI that is answering first summarizes the older part (topic, facts and exact values, what you want, what's done, what's still open) and from then on reads the summary plus the newest messages word for word. So with the local model it happens after a few long exchanges; with Claude or Gemini, rarely. Summaries build on each other as the chat grows. You still see every message; a line in the chat marks where the summary begins and shows it when clicked. It is saved with the chat. Off, or if a summary fails, the oldest messages are left out as before (`app/lib/compact.js`). Phone chats are trimmed, not summarized.
+
 ### Your questions first
 
 The engine answers one request at a time. Background work (the morning summary, digests, research, scheduled mails) waits while a question is being answered, on this computer or a phone, and a question that arrives while background work is running stops it; that step is done again right after (`app/lib/priority.js`). Before this, a phone question asked during background research waited behind it with only the typing dots showing.

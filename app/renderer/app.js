@@ -1,5 +1,5 @@
 'use strict';
-/* global workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -842,6 +842,15 @@ async function askAboutScreen(text) {
 // ---------- messages ----------
 function renderMessage(m, animate = false) {
   const wrap = el('div', `msg ${m.role}${animate ? ' enter' : ''}`);
+  if (m.role === 'compact') {
+    // Where a summary begins: the messages above are read as a summary by the AI (compact.js).
+    const d = el('details', 'compact-line');
+    const n = Number(m.count || m.covers) || 0;
+    d.append(el('summary', null, `${n} earlier message${n === 1 ? '' : 's'} summarized${m.by ? ` by ${m.by}` : ''} · the AI reads the summary from here on`), el('div', 'compact-text', m.text || ''));
+    wrap.append(d);
+    messagesEl.append(wrap);
+    return wrap;
+  }
   if (m.role === 'user') {
     const d = m.display || {};
     if (d.thumbs && d.thumbs.length) {
@@ -1227,7 +1236,10 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   const isSkill = Boolean(tpl && tpl.kind === 'skill');
   const direct = directSearchOnce;
   directSearchOnce = false;
-  pai.send(id, PaiWorkTags.forModel(PaiDoTags.forModel(history)), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null);
+  // A compacted chat (compact.js): only the messages after the newest summary, and the summary.
+  const compacted = PaiCompact.forModel(history);
+  current.sentFrom = history.length - compacted.history.length;
+  pai.send(id, PaiWorkTags.forModel(PaiDoTags.forModel(compacted.history)), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null, compacted.summary ? { text: compacted.summary, count: compacted.count } : null);
   return { msg: userMsg, el: userEl };
 }
 
@@ -1245,6 +1257,16 @@ pai.onChat((ev) => {
   if (ev.type === 'status') {
     // As text: a status can hold a file name, which must not become markup.
     if (!c.text) c.bubble.replaceChildren(el('span', 'muted small', String(ev.message || '')));
+    return;
+  }
+  if (ev.type === 'compact') {
+    // The older part was summarized (main.js, lib/compact.js): a marker goes in where it ends.
+    const at = Math.max(0, Math.min(history.length, c.sentFrom + Number(ev.covers || 0)));
+    history = PaiCompact.insert(history, c.sentFrom, Number(ev.covers || 0), { text: String(ev.text || ''), covers: ev.covers, count: ev.count, by: ev.by, at: Date.now() });
+    const before = messagesEl.querySelectorAll(':scope > .msg:not(.dictation)')[at];
+    const node = renderMessage(history[at]);
+    if (before) messagesEl.insertBefore(node, before);
+    c.sentFrom = at + 1;
     return;
   }
   if (ev.type === 'sources') {
@@ -1963,6 +1985,7 @@ function renderPage(name) {
     $('#thinking-note').textContent = f.thinking ? 'Better answers to hard questions, but slower.' : 'Available in Full mode, on a more capable computer.';
     $('#set-websearch').checked = settings.webSearch !== false;
     $('#set-factcheck').checked = settings.factCheck !== false;
+    $('#set-compact-chats').checked = settings.compactChats !== false;
     $('#set-factcheck').disabled = settings.webSearch === false;
     renderTorSetting();
     $('#set-actions').checked = settings.computerActions !== false;
@@ -2770,6 +2793,7 @@ $('#set-thinking').onchange = (e) => saveSetting({ thinking: e.target.checked })
 $('#set-remote').onchange = async (e) => { await saveSetting({ remoteAccess: e.target.checked }); setTimeout(renderRemoteSetting, 400); };
 $('#set-websearch').onchange = (e) => { saveSetting({ webSearch: e.target.checked }); $('#set-factcheck').disabled = !e.target.checked; };
 $('#set-factcheck').onchange = (e) => saveSetting({ factCheck: e.target.checked });
+$('#set-compact-chats').onchange = (e) => saveSetting({ compactChats: e.target.checked });
 $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
 $('#set-confirm-small').onchange = (e) => saveSetting({ confirmSmall: e.target.checked });

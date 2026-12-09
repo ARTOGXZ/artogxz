@@ -241,6 +241,10 @@
             <label class="cell"><span class="label">Check the web before answering facts</span><input id="set-factcheck" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Hide my IP address (Tor)</span><input id="set-hideip" type="checkbox" class="switch"></label>
           </div>
+          <div class="group">
+            <label class="cell"><span class="label">Summarize long chats</span><input id="set-compact-chats" type="checkbox" class="switch"></label>
+          </div>
+          <p class="footnote">When a chat gets longer than the AI answering can read at once, that AI summarizes the older part and reads the summary instead, so names, decisions and open tasks aren&rsquo;t forgotten. The point depends on the AI: sooner with the model on this computer, much later with an online AI. You still see every message; a line marks where the summary begins. Off: the oldest messages are left out.</p>
           <p class="footnote" id="tor-note"></p>
           <div class="group">
             <label class="cell"><span class="label">Let Aeva do things on this computer</span><input id="set-actions" type="checkbox" class="switch"></label>
@@ -348,6 +352,7 @@
   <script src="dotags.js"></script>
   <script src="drafttags.js"></script>
   <script src="worktags.js"></script>
+  <script src="compact.js"></script>
   <script src="messagetags.js"></script>
   <script src="speech.js"></script>
   <script src="voiceconfirm.js"></script>

@@ -187,6 +187,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
   fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
   confirmSmall: false,  // ask before small tasks too (lib/smalltasks.js); off: they run at once when nothing outside is in the answer
+  compactChats: true,   // long chats: the older part is summarized by the AI answering (lib/compact.js)
   compactMemory: true,  // the engine keeps the conversation at 8 bits (about half the memory; lib/engine.js COMPACT)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
@@ -885,6 +886,7 @@ async function modelText(messages, maxTokens, { json = null } = {}) {
 // models/cloud; node_modules in development), or an OpenAI-compatible service. The API key is
 // kept encrypted on the drive; requests go through the network guard ('cloud' hosts).
 const Cloud = require('./lib/cloud');
+const Compact = require('./lib/compact');
 const cloudKeys = new SecretFile({ dir: paths.data, name: 'cloud', cipher: keystore });
 // Each service keeps its own key, so switching between them doesn't lose one.
 const CLOUD_KEY_NAMES = { claude: 'apiKey', gemini: 'geminiKey', openai: 'otherKey' };
@@ -2364,9 +2366,9 @@ ipcMain.handle('chat:save', async (_e, history) => {
   return true;
 });
 
-ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct, cloud: askCloud, work }) => {
+ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct, cloud: askCloud, work, summary }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
-  runChat({ id, history, thinking, reply, wake: byWake === 'follow' ? 'follow' : Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct), cloud: askCloud === true, work: work && typeof work === 'object' ? work : null });
+  runChat({ id, history, thinking, reply, wake: byWake === 'follow' ? 'follow' : Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct), cloud: askCloud === true, work: work && typeof work === 'object' ? work : null, summary: summary && typeof summary === 'object' ? summary : null });
 });
 
 // The Work tab's documents (renderer/work-ui.js): in the vault once there is one, like the chat.
@@ -2401,7 +2403,7 @@ ipcMain.handle('work:run', (_e, code) => WorkRun.run(String(code || ''), { Brows
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
 // sources and finally done or error. signal: the caller went away (phone closed).
-async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false, cloud: cloudAsked = false, work = null }) {
+async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false, cloud: cloudAsked = false, work = null, summary: summaryIn = null }) {
   // A question picked up by the wake word may not have been meant for Aeva. The model is
   // told to answer <ignore/> then; nothing is shown until the start of the answer says which.
   let gate = byWake ? { held: [] } : null;
@@ -2583,9 +2585,42 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
+    // Automatic compaction (lib/compact.js, Settings → Answers → "Summarize long chats"): when the
+    // chat fills most of what the AI answering can read (the model on this computer, or the online
+    // AI's bigger context), that AI summarizes the older part, and the summary is read instead.
+    let chatSummary = summaryIn && typeof summaryIn.text === 'string' ? summaryIn.text.slice(0, 20000) : '';
+    let summaryCount = summaryIn ? Number(summaryIn.count) || 0 : 0;
+    if (local && !byWake && settings.get().compactChats !== false) {
+      const ctx = useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens;
+      const room = ctx - (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens)
+        - Math.ceil((system.length + liveNote().length + Compact.note(chatSummary, summaryCount).length) / 3.5) - 64;
+      const k = Compact.cutPoint(history, room);
+      if (k) {
+        const t0 = Date.now();
+        reply({ type: 'status', message: 'Summarizing the earlier part of this chat…' });
+        const words = useCloud ? 700 : ctx >= 32000 ? 400 : 250;
+        const messages = Compact.prompt({ messages: history.slice(0, k), previous: chatSummary, words, maxChars: Math.max(4000, Math.floor((ctx - 1200 - words * 2) * 3.2)) });
+        try {
+          let s = '';
+          for await (const d of (useCloud ? cloudChat : engine.chat)({ purpose: 'compacting', messages, maxTokens: words * 2 + 200, thinking: false, temperature: 0.2, signal: controller.signal, ...(useCloud ? { provider: cloudProvider } : {}) })) s += d.content || '';
+          s = s.replace(/<\/?think[^>]*>/gi, '').trim();
+          if (s.length >= 40) {
+            chatSummary = s;
+            summaryCount += k;
+            history = history.slice(k);
+            const by = useCloud ? cloud.label(cloudProvider) : plan.model.name;
+            reply({ type: 'compact', covers: k, text: s, count: summaryCount, by });
+            console.log(`[compact] summarized ${k} older messages with ${by} in ${Date.now() - t0} ms (${s.length} characters)`);
+          }
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          console.log(`[compact] couldn't summarize: ${err.message}`); // the oldest messages are left out instead, as before
+        }
+      }
+    }
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
-      system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens, liveNote: liveNote(),
+      system: chatSummary ? `${system}\n\n${Compact.note(chatSummary, summaryCount)}` : system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens, liveNote: liveNote(),
     });
     let tokensPerSecond;
     let cloudUsage = null; // tokens and estimated cost when the online AI answered (lib/cloud.js)
@@ -3238,12 +3273,12 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('cloudProvider' in patch && !['claude', 'gemini', 'openai'].includes(patch.cloudProvider)) delete patch.cloudProvider;
   for (const k of ['cloudModel', 'geminiModel', 'cloudOtherModel']) if (k in patch) patch[k] = String(patch[k] || '').trim().slice(0, 120);
   if ('cloudBaseUrl' in patch) { const b = String(patch.cloudBaseUrl || '').trim().slice(0, 300); if (b && !/^https:\/\/[^\s/]+/i.test(b)) delete patch.cloudBaseUrl; else patch.cloudBaseUrl = b; }

@@ -504,6 +504,12 @@ Ask Aeva to save, make or change files and folders ("make a folder Projects/Webs
 - Done at once when you asked in your own words. **Deleting always waits for Confirm**, and so does everything when the question carried a web page, a mail or a document (which could hold instructions of its own).
 - With the vault locked she says so and writes nothing. Not in Incognito mode. Online AIs get the list of files only with "Share my memories and notes".
 
+### Drawings (SVG) and Work → Design
+
+Aeva can draw: for a diagram, icon, logo, simple chart or illustration she writes SVG, and the chat shows the picture, with **Code** to see the SVG and **Save to vault** (Files › Drawings). An SVG you attach goes to the model as its code and, for a model that sees images, as a picture. The vault shows SVG files as pictures. SVGs are always shown as images, so nothing inside one (scripts, links) runs (`app/renderer/svg.js`).
+
+**Work → Design** is a space for designing and iterating: the drawing is shown large (white, transparent or dark background; fit or actual size), Aeva's drawing appears as she writes it, and each change she makes keeps the earlier version in a strip underneath, to look at and **Use this version** again. **+ New design**, **+ Add SVG…**, **Code** (edit the SVG under Documents), **Save to vault**, **Export…**. While Design is open, Aeva sees the design you're looking at, so "make the text bigger" or "try it in blue" is about it.
+
 ### Work tab: notes and code next to the chat (the browser pane → Work)
 
 The browser pane has two sides: **Web** and **Work**. Work holds notes and code files for your session: **+ Note** (Markdown) or **+ Code** (pick the language, or name the file `something.py`, `.js`, `.html`…). Documents are saved like the chat (in the vault once there is one; never in Incognito mode) and stay until you delete them.
@@ -522,6 +528,9 @@ Tries each part of Aeva on this computer in one to three minutes and shows ✓, 
 The vault exists only on the drive. Choose a folder on the computer or in a cloud folder (iCloud Drive, Dropbox…; not on the drive itself), and Aeva copies the **encrypted** vault folder there: nothing is decrypted, so a backup opens only with the vault password or recovery code. Weekly while the vault is locked (when nothing in it changes), or **Back up now**; the newest 3 are kept, each in a folder "Aeva vault backup YYYY-MM-DD HH.MM" that appears only when complete. On a computer where the folder isn't there, it is skipped. **To restore:** quit Aeva, rename "AI Vault" on the drive, copy a backup to the drive and name it "AI Vault" (`app/lib/backup.js`).
 
 ### Using less memory (Settings → This device)
+
+**Free the memory when unused** (default: after 10 minutes): the model is most of the memory Aeva uses (the 12B about 9–10 GB, which macOS shows as "wired memory"). After that long with no questions or background work it is unloaded, so other apps get the memory back; the header says "unloaded to free memory", and the next question loads it again first (seconds to half a minute from the drive). The wake word keeps working. On a computer with 16 GB or less, a 12B or bigger model also gets a smaller conversation room (8,192 tokens instead of 16,384), which uses less memory; long chats are summarized instead.
+
 
 - **Compact conversation memory** (on by default): the conversation the engine holds while it answers (llama.cpp's KV cache) is stored at 8 bits instead of 16: `-fa on --cache-type-k q8_0 --cache-type-v q8_0` (app/lib/engine.js). About half the memory for the same conversation; the model file itself is not changed. If an engine refuses these settings, Aeva starts it again without them and the page says why. Quality at 8 bits is usually indistinguishable, but **it is not measured with Gemma on your Mac**: if answers seem worse, turn it off (the model reloads).
 - **Helper models unload when idle:** the natural voice (Kokoro) and the note-search model (nomic-embed) stop after 10 minutes unused and load again (a few seconds) the next time Aeva speaks or searches notes or skills by meaning. The chat model stays loaded. Settings → Voice says when the voice is unloaded.

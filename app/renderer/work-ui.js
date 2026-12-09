@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, placeBrowserView, input, autoSize */
+/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, placeBrowserView, input, autoSize */
 // The Work tab: next to the chat, in the browser pane ("Web | Work"), notes and code for this
 // session. Aeva sees the open document while the tab is shown (main.js workNote) and writes into
 // it with <work_doc> tags (worktags.js), which can be undone. JavaScript runs in a sandboxed page
@@ -8,7 +8,7 @@
 
 const WORK_LANGS = [
   ['markdown', 'Note (Markdown)', 'md'], ['text', 'Plain text', 'txt'], ['javascript', 'JavaScript', 'js'], ['typescript', 'TypeScript', 'ts'],
-  ['python', 'Python', 'py'], ['html', 'HTML', 'html'], ['css', 'CSS', 'css'], ['json', 'JSON', 'json'], ['bash', 'Shell', 'sh'],
+  ['python', 'Python', 'py'], ['html', 'HTML', 'html'], ['svg', 'SVG drawing', 'svg'], ['css', 'CSS', 'css'], ['json', 'JSON', 'json'], ['bash', 'Shell', 'sh'],
   ['swift', 'Swift', 'swift'], ['java', 'Java', 'java'], ['c', 'C', 'c'], ['cpp', 'C++', 'cpp'], ['csharp', 'C#', 'cs'], ['go', 'Go', 'go'],
   ['rust', 'Rust', 'rs'], ['sql', 'SQL', 'sql'], ['yaml', 'YAML', 'yml'], ['php', 'PHP', 'php'], ['ruby', 'Ruby', 'rb'], ['kotlin', 'Kotlin', 'kt'],
 ];
@@ -28,10 +28,14 @@ let workLocked = false;
 let workLoaded = false;
 let workMode = false;
 let workView = 'edit'; // 'edit' | 'preview'
+let workSub = 'docs'; // 'docs' | 'design' (SVG drawings shown large, with their versions)
+let designBg = 'white'; // 'white' | 'checker' | 'dark'
+let designZoom = 'fit'; // 'fit' | '1'
+let designShowVersion = null; // index into the drawing's versions being looked at, or null for the current one
 let workOutput = null; // { ok, output } of the last run
 let workSaveTimer = null;
 
-try { workMode = localStorage.getItem('aeva.workMode') === '1'; } catch { /* storage off */ }
+try { workMode = localStorage.getItem('aeva.workMode') === '1'; workSub = localStorage.getItem('aeva.workSub') === 'design' ? 'design' : 'docs'; } catch { /* storage off */ }
 
 const newId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const activeDoc = () => ws.docs.find((d) => d.id === ws.active) || ws.docs[0] || null;
@@ -73,10 +77,11 @@ const NAMES_WORK = /\b(?:in|to|into|on|from)\s+(?:the\s+|my\s+)?(?:work(?:\s+tab
 function workContext(question = '') {
   if (workLocked) return null;
   const shown = workMode && document.body.classList.contains('browser-open');
+  const design = shown && workSub === 'design';
   if (!shown && !NAMES_WORK.test(String(question))) return null;
   const d = activeDoc();
-  if (!d) return { name: '', lang: '', text: '', others: [], shown };
-  return { name: d.name, lang: d.lang, text: d.text, others: ws.docs.filter((x) => x !== d).map((x) => x.name), shown };
+  if (!d || (design && d.lang !== 'svg')) return { name: '', lang: design ? 'svg' : '', text: '', others: ws.docs.filter((x) => x !== d).map((x) => x.name), shown, design };
+  return { name: d.name, lang: d.lang, text: d.text, others: ws.docs.filter((x) => x !== d).map((x) => x.name), shown, design };
 }
 
 // Aeva's <work_doc> tags in a finished answer: written in at once, each with Undo.
@@ -95,6 +100,13 @@ function workStream(text, key) {
   d.text = p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
   if (p.lang) d.lang = langOf(d.name, p.lang);
   d.writing = true;
+  if (d.lang === 'svg') {
+    // A drawing: shown in Design, redrawn as it is written (the last good picture stays meanwhile).
+    designShowVersion = null;
+    if (workSub !== 'design' || ws.active !== d.id || !workMode || !document.body.classList.contains('browser-open')) { ws.active = d.id; setWorkSub('design', false); openWork(); return; }
+    designLive(d);
+    return;
+  }
   if (ws.active !== d.id || !workMode || !document.body.classList.contains('browser-open')) { ws.active = d.id; workView = 'edit'; openWork(); return; }
   // Only the text changes: the box is updated in place and kept scrolled to the end.
   const ta = $('#work-body textarea');
@@ -130,6 +142,8 @@ function workApply(text, key) {
       d.text = it.mode === 'append' && before ? `${before.replace(/\s+$/, '')}\n\n${it.text}` : it.text;
     }
     if (it.lang) d.lang = langOf(d.name, it.lang);
+    // A drawing keeps its earlier versions (Design shows them to compare and go back to).
+    if (d.lang === 'svg' && before && before.trim() && before !== d.text) d.versions = [...(d.versions || []), { text: before, at: Date.now() }].slice(-20);
     d.updated = Date.now();
     d.byAeva = true;
     delete d.liveNew;
@@ -196,9 +210,193 @@ function setWorkMode(on) {
   if (workMode) renderWork();
 }
 
+function setWorkSub(sub, render = true) {
+  workSub = sub === 'design' ? 'design' : 'docs';
+  try { localStorage.setItem('aeva.workSub', workSub); } catch { /* storage off */ }
+  for (const b of document.querySelectorAll('#work-sub button')) b.classList.toggle('on', b.dataset.sub === workSub);
+  if (workSub === 'design') { const d = activeDoc(); if (!d || d.lang !== 'svg') { const s = ws.docs.filter((x) => x.lang === 'svg').pop(); if (s) ws.active = s.id; } }
+  designShowVersion = null;
+  if (render) renderWork();
+}
+
+const BLANK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">\n  <rect width="400" height="300" fill="#ffffff"/>\n</svg>';
+
+// An SVG still being written, closed off so it can be drawn so far (null if it can't be yet).
+function closeSvg(t) {
+  let s = String(t || '');
+  if (!/<svg[\s>]/i.test(s)) return null;
+  if (/<\/svg>\s*$/i.test(s)) return s;
+  s = s.replace(/<[^>]*$/, ''); // a tag cut in the middle
+  // Close the elements left open, innermost first.
+  const open = [];
+  s.replace(/<(\/?)([a-zA-Z][\w:-]*)[^>]*?(\/?)>/g, (m, close, name, self) => {
+    if (self) return m;
+    if (close) { const i = open.lastIndexOf(name); if (i >= 0) open.splice(i); } else open.push(name);
+    return m;
+  });
+  return s + open.reverse().map((n) => `</${n}>`).join('');
+}
+
+let designLastGood = '';
+function designLive(d) {
+  const img = $('#design-canvas img');
+  if (!img) { renderWork(); return; }
+  const t = closeSvg(d.text);
+  if (!t) return;
+  const url = PaiSvg.toDataUrl(t);
+  const probe = new Image();
+  probe.onload = () => { img.src = url; designLastGood = url; };
+  probe.src = url;
+  const foot = $('#design-foot');
+  if (foot) foot.textContent = `Aeva is drawing… ${d.text.split('\n').length} lines so far`;
+}
+
+function renderDesign(tabs, body) {
+  const drawings = ws.docs.filter((x) => x.lang === 'svg');
+  for (const d of drawings) {
+    const t = el('button', `work-tab design-thumb${d.id === (activeDoc() || {}).id ? ' on' : ''}`);
+    t.type = 'button';
+    t.title = d.name;
+    const im = el('img');
+    im.alt = '';
+    im.src = PaiSvg.toDataUrl(closeSvg(d.text) || BLANK_SVG);
+    t.append(im, el('span', null, d.name.replace(/\.svg$/i, '')));
+    t.onclick = () => { ws.active = d.id; designShowVersion = null; saveWork(); renderWork(); };
+    tabs.append(t);
+  }
+  const add = el('button', 'work-add', '+ New design');
+  add.type = 'button';
+  add.onclick = () => { newDoc('code', uniqueName('Design.svg'), 'svg', BLANK_SVG); renderWork(); };
+  const file = el('input');
+  file.type = 'file';
+  file.accept = '.svg,image/svg+xml';
+  file.hidden = true;
+  file.onchange = async () => {
+    const f = file.files && file.files[0];
+    if (!f) return;
+    const text = await f.text();
+    if (!PaiSvg.looksLikeSvg(text)) { toast(`${f.name} isn't an SVG.`, 'error'); return; }
+    newDoc('code', uniqueName(f.name.replace(/[\\/:*?"<>|]/g, '')), 'svg', text);
+    renderWork();
+  };
+  const imp = el('button', 'work-add', '+ Add SVG…');
+  imp.type = 'button';
+  imp.onclick = () => file.click();
+  tabs.append(add, imp, file);
+
+  const d = activeDoc();
+  if (!d || d.lang !== 'svg') {
+    body.append(el('p', 'work-empty', 'A space to design: logos, icons, diagrams, layouts, illustrations. Start a design or add an SVG, or ask Aeva ("design a logo for my bakery", "draw a flowchart of my morning routine"). She draws it here as she writes it; then ask for changes ("make the text bigger", "try it in blue") and every version is kept so you can compare and go back.'));
+    return;
+  }
+  const versions = d.versions || [];
+  const viewing = designShowVersion != null && versions[designShowVersion] ? versions[designShowVersion] : null;
+  const shownText = viewing ? viewing.text : d.text;
+
+  const head = el('div', 'work-head');
+  const name = el('input', 'work-name');
+  name.value = d.name.replace(/\.svg$/i, '');
+  name.setAttribute('aria-label', 'Design name');
+  name.onchange = () => { const v = name.value.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 76); if (v) { d.name = uniqueName(`${v}.svg`, d); saveWork(); } renderWork(); };
+  const bg = el('select', 'work-lang');
+  bg.setAttribute('aria-label', 'Background');
+  for (const [v, t] of [['white', 'White'], ['checker', 'Transparent'], ['dark', 'Dark']]) { const o = el('option', null, t); o.value = v; bg.append(o); }
+  bg.value = designBg;
+  bg.onchange = () => { designBg = bg.value; renderWork(); };
+  const zoom = el('select', 'work-lang');
+  zoom.setAttribute('aria-label', 'Size');
+  for (const [v, t] of [['fit', 'Fit'], ['1', 'Actual size']]) { const o = el('option', null, t); o.value = v; zoom.append(o); }
+  zoom.value = designZoom;
+  zoom.onchange = () => { designZoom = zoom.value; renderWork(); };
+  head.append(name, bg, zoom);
+
+  const actions = el('div', 'work-actions');
+  const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
+  btn('Ask Aeva', 'Ask for a change to this design', () => {
+    if (!input.value.trim()) input.value = 'Improve this design: ';
+    if (typeof autoSize === 'function') autoSize();
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  if (viewing) btn('Use this version', 'Go back to this version (the current one is kept as a version too)', () => {
+    d.versions = [...versions, { text: d.text, at: Date.now() }].slice(-20);
+    d.prev = d.text;
+    d.text = viewing.text;
+    designShowVersion = null;
+    saveWork(); renderWork();
+    toast('That version is the design again.', 'ok', 2000);
+  });
+  btn('Code', 'See and edit the SVG code', () => { setWorkSub('docs', false); workView = 'edit'; renderWork(); });
+  btn('Save to vault', 'Save it in the vault\'s Files › Drawings (encrypted)', async () => {
+    const r = await pai.work('toVault', { name: d.name, text: shownText, folder: 'Drawings' });
+    if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
+    else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
+  });
+  btn('Export…', 'Save a copy where you choose', async () => { const r = await pai.work('export', { name: d.name, text: shownText }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); });
+  btn('Delete', 'Delete this design', () => {
+    if (!confirm(`Delete “${d.name}” and its versions?`)) return;
+    ws.docs = ws.docs.filter((x) => x !== d);
+    const next = ws.docs.filter((x) => x.lang === 'svg').pop();
+    ws.active = next ? next.id : (ws.docs[0] || {}).id || null;
+    saveWork(); renderWork();
+  }, 'danger');
+  body.append(head, actions);
+
+  // The canvas: the drawing as a picture (an <img>, so nothing in it runs).
+  const canvas = el('div', `design-canvas bg-${designBg}${designZoom === 'fit' ? ' fit' : ''}`);
+  canvas.id = 'design-canvas';
+  const img = el('img');
+  img.alt = d.name;
+  const t = closeSvg(shownText);
+  img.src = PaiSvg.toDataUrl(t || BLANK_SVG);
+  img.onerror = () => { if (designLastGood) img.src = designLastGood; else canvas.replaceChildren(el('p', 'work-empty', 'This SVG has a mistake and can\'t be drawn. Ask Aeva to fix it, or open Code.')); };
+  img.onload = () => { if (!viewing) designLastGood = img.src; };
+  canvas.append(img);
+  body.append(canvas);
+
+  // Versions: Aeva's earlier ones, oldest first, then the current one.
+  if (versions.length) {
+    const strip = el('div', 'design-versions');
+    versions.forEach((v, i) => {
+      const b = el('button', `design-version${designShowVersion === i ? ' on' : ''}`);
+      b.type = 'button';
+      b.title = `Version ${i + 1}, ${new Date(v.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+      const im = el('img');
+      im.alt = '';
+      im.src = PaiSvg.toDataUrl(closeSvg(v.text) || BLANK_SVG);
+      b.append(im, el('span', null, String(i + 1)));
+      b.onclick = () => { designShowVersion = i; renderWork(); };
+      strip.append(b);
+    });
+    const cur = el('button', `design-version${designShowVersion == null ? ' on' : ''}`);
+    cur.type = 'button';
+    cur.title = 'The current version';
+    const im = el('img');
+    im.alt = '';
+    im.src = PaiSvg.toDataUrl(closeSvg(d.text) || BLANK_SVG);
+    cur.append(im, el('span', null, 'Now'));
+    cur.onclick = () => { designShowVersion = null; renderWork(); };
+    strip.append(cur);
+    body.append(strip);
+  }
+  const foot = el('div', 'work-foot');
+  foot.id = 'design-foot';
+  const size = (shownText.match(/viewBox="([^"]+)"/) || [])[1];
+  foot.textContent = d.writing ? 'Aeva is drawing…' : viewing ? `Version ${designShowVersion + 1} of ${versions.length + 1} · "Use this version" to go back to it` : `${versions.length + 1} version${versions.length ? 's' : ''}${size ? ` · viewBox ${size}` : ''} · Aeva can see this design while Design is open`;
+  body.append(foot);
+}
+
 function renderWork() {
   const pane = $('#work-pane');
   if (!pane || !workMode) return;
+  if (workSub === 'design' && !workLocked) {
+    $('#work-docs').replaceChildren();
+    $('#work-body').replaceChildren();
+    $('#work-docs').classList.add('design');
+    renderDesign($('#work-docs'), $('#work-body'));
+    return;
+  }
+  $('#work-docs').classList.remove('design');
   const tabs = $('#work-docs');
   const body = $('#work-body');
   tabs.replaceChildren();
@@ -252,8 +450,8 @@ function renderWork() {
   const actions = el('div', 'work-actions');
   const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
   if (d.lang === 'javascript') btn('▶ Run', 'Run it here, sandboxed: no internet, no files (Ctrl+Enter)', () => runDoc(d), 'work-run');
-  if (['markdown', 'html'].includes(d.lang)) {
-    btn(workView === 'preview' ? 'Edit' : 'Preview', d.lang === 'html' ? 'See the page (scripts don\'t run in the preview)' : 'See it formatted', () => { workView = workView === 'preview' ? 'edit' : 'preview'; renderWork(); });
+  if (['markdown', 'html', 'svg'].includes(d.lang)) {
+    btn(workView === 'preview' ? 'Edit' : 'Preview', d.lang === 'html' ? 'See the page (scripts don\'t run in the preview)' : d.lang === 'svg' ? 'See the drawing' : 'See it formatted', () => { workView = workView === 'preview' ? 'edit' : 'preview'; renderWork(); });
   }
   btn('Ask Aeva', 'Ask about this document', () => {
     if (!input.value.trim()) input.value = isNote(d.lang) ? 'Tidy up these notes and fix any mistakes.' : 'Review this code: anything wrong or worth improving?';
@@ -280,6 +478,15 @@ function renderWork() {
   if (workView === 'preview' && d.lang === 'markdown') {
     const pv = el('div', 'work-preview bubble');
     pv.innerHTML = renderMarkdown(d.text);
+    body.append(pv);
+  } else if (workView === 'preview' && d.lang === 'svg') {
+    // As an <img>: nothing in the SVG runs.
+    const pv = el('div', 'work-preview svg-preview');
+    const img = el('img');
+    img.alt = d.name;
+    img.src = PaiSvg.toDataUrl(d.text);
+    img.onerror = () => pv.replaceChildren(el('p', 'work-empty', 'This SVG has a mistake and can\'t be drawn.'));
+    pv.append(img);
     body.append(pv);
   } else if (workView === 'preview' && d.lang === 'html') {
     // Sandboxed, scripts off (the app's content policy applies too): only how the page looks.
@@ -333,6 +540,10 @@ async function runDoc(d) {
   if (!workOutput || workOutput.error) workOutput = { ok: false, output: (workOutput && workOutput.error) || 'It couldn\'t run.' };
   renderWork();
 }
+
+// Documents | Design inside Work
+for (const b of document.querySelectorAll('#work-sub button')) b.onclick = () => setWorkSub(b.dataset.sub);
+for (const b of document.querySelectorAll('#work-sub button')) b.classList.toggle('on', b.dataset.sub === workSub);
 
 // Web | Work switch in the browser pane's toolbar
 for (const b of document.querySelectorAll('#bw-modes button')) b.onclick = () => setWorkMode(b.dataset.mode === 'work');

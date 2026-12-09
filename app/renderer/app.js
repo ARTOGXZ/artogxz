@@ -219,7 +219,7 @@ function applyState(s) {
 
   const p = s.plan;
   if (s.phase === 'ready' && p && p.smaller && before.phase !== 'ready') smallerModelNote(p.smaller);
-  $('#mode-line').textContent = s.phase === 'ready' && p ? `${p.tier.label} mode · ${p.model.name}` : s.message;
+  $('#mode-line').textContent = s.phase === 'ready' && p ? `${p.tier.label} mode · ${p.model.name}${s.engineAsleep ? ' · unloaded to free memory' : ''}` : s.message;
   $('#orb').setAttribute('aria-label', s.phase === 'ready' && p ? `Aeva, ${p.tier.label} mode. Click to open.` : `Aeva: ${s.message}`);
   $('#orb').title = $('#orb').getAttribute('aria-label');
 
@@ -872,6 +872,7 @@ function renderMessage(m, animate = false) {
     b.innerHTML = r.html;
     if (r.points.length && m.screen) pointsByLink.set(wrap, { points: r.points, screen: m.screen });
     if (m.memory) memoryByLink.set(wrap, m.memory);
+    svgDecorate(b);
     wrap.append(b);
     addMeta(wrap, m);
   }
@@ -951,6 +952,7 @@ function memoryCard(wrap, m) {
     card.replaceChildren(el('div', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message}`));
     const bubble = wrap.querySelector('.bubble');
     if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory, m.files).html;
+    svgDecorate(bubble);
     if (bubble && typeof workDecorate === 'function') workDecorate(bubble);
     if (res.ok && !res.cancelled) {
       renderVault();
@@ -965,6 +967,19 @@ function memoryCard(wrap, m) {
   row.append(yes, no);
   card.append(row);
   wrap.append(card);
+}
+
+// SVG drawings in answers (svg.js): shown as pictures; "Save to vault" keeps one in Files › Drawings.
+function svgDecorate(bubble) {
+  if (!bubble || typeof PaiSvg === 'undefined') return;
+  PaiSvg.decorate(bubble, {
+    onSave: async (svgText) => {
+      const title = ((svgText.match(/<title>([^<]{1,60})<\/title>/i) || [])[1] || 'Drawing').replace(/[\\/:*?"<>|]/g, '').trim() || 'Drawing';
+      const r = await pai.work('toVault', { name: `${title} ${new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.')}.svg`, text: svgText, folder: 'Drawings' });
+      if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
+      else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
+    },
+  });
 }
 
 // Files and folders in the vault waiting for Confirm (main.js files:decide): a delete, or a change
@@ -990,6 +1005,7 @@ function fileCard(wrap, m) {
       actions.replaceChildren(el('span', res.ok ? 'confirm-done' : 'confirm-text', `${res.ok ? '✓' : res.cancelled ? '✗' : '⚠️'} ${res.message || ''}`));
       const bubble = wrap.querySelector('.bubble');
       if (bubble) bubble.innerHTML = answerHtml(m.display ? m.display.text : '', m.screen, m.sources, false, m.actions, m.viaTor, m.memory, m.files).html;
+      svgDecorate(bubble);
       if (res.ok && typeof renderVault === 'function') renderVault();
       try { pai.saveChat(history); } catch { /* not saved */ }
     };
@@ -1121,6 +1137,26 @@ async function addFile(file) {
   const f = app.features;
   const type = file.type || '';
   const name = file.name || 'file';
+  // An SVG drawing: its code (it is text) and, for a model that sees images, the picture.
+  if (type === 'image/svg+xml' || /\.svg$/i.test(name)) {
+    const item = addPending({ label: name, busy: true });
+    try {
+      const text = await file.text();
+      if (!PaiSvg.looksLikeSvg(text)) throw new Error('not an SVG');
+      const code = text.length > 40000 ? `${text.slice(0, 40000)}\n… (cut here; ${text.length.toLocaleString()} characters in all)` : text;
+      const parts = [{ type: 'text', text: `SVG drawing "${name}", its code:\n\`\`\`svg\n${code}\n\`\`\`` }];
+      let thumb = PaiSvg.toDataUrl(text);
+      if (f.vision) {
+        const url = await PaiSvg.toRaster(text);
+        parts.push({ type: 'text', text: 'How it looks:' }, { type: 'image', url });
+        thumb = url;
+      }
+      Object.assign(item, { busy: false, thumb, kind: 'image', label: name, parts });
+    } catch (e) { removePending(item.id); toast(`Couldn't read ${name}: ${e.message}`, 'error'); return; }
+    renderPending();
+    updateSend();
+    return;
+  }
   if (type.startsWith('image/')) {
     if (!f.vision) return deny('Images');
     const item = addPending({ label: name, busy: true });
@@ -1480,6 +1516,7 @@ pai.onChat((ev) => {
     c.bubble.innerHTML = r.html;
     // Documents Aeva wrote for the Work tab (work-ui.js) go there now; code blocks get "→ Work".
     if (typeof workApply === 'function' && !c.byWake) workApply(text, c.id);
+    svgDecorate(c.bubble);
     if (typeof workDecorate === 'function') workDecorate(c.bubble);
     addMeta(c.wrap, msg);
     pai.saveChat(history);
@@ -2206,6 +2243,19 @@ function renderDevice() {
   const cm = app.plan && app.plan.compact;
   const cmState = cm ? (cm.on ? ' In use now.' : cm.why && cm.why !== 'turned off in Settings' ? ` Not in use: ${cm.why}.` : '') : '';
   body.append(gm, el('p', 'footnote', `The conversation the AI keeps in memory while it answers is stored at 8 bits instead of 16, about half the memory, so long chats and documents need less RAM. The quality difference is usually too small to notice; turn it off if answers seem worse. Turning it on or off reloads the model.${cmState}`));
+
+  // Free the memory when unused (lib/engine.js sleep).
+  const gz = el('div', 'group');
+  const zRow = el('label', 'cell');
+  const zSel = el('select');
+  zSel.id = 'set-free-memory';
+  for (const [v, t] of [[5, 'After 5 minutes'], [10, 'After 10 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour'], [0, 'Never']]) { const o = el('option', null, t); o.value = String(v); zSel.append(o); }
+  zSel.value = String(settings.freeMemoryMinutes == null ? 10 : settings.freeMemoryMinutes);
+  zSel.onchange = () => saveSetting({ freeMemoryMinutes: Number(zSel.value) });
+  zRow.append(el('span', 'label', 'Free the memory when unused'), zSel);
+  gz.append(zRow);
+  const capped = app.plan && app.plan.contextCapped ? ` On this ${app.hw && app.hw.totalRamGB ? `${app.hw.totalRamGB} GB ` : ''}computer the ${app.plan.model.name} also gets a smaller conversation room (8,192 tokens) to use less memory; long chats are summarized instead.` : '';
+  body.append(gz, el('p', 'footnote', `The model takes most of the memory Aeva uses (the 12B about 9–10 GB, shown by macOS as “wired memory”). After this long with no questions or background work, it is unloaded so other apps get the memory back; the next question loads it again first (a few seconds to half a minute from the drive). The wake word keeps working.${capped}`));
 
   // Faster answers (main.js draftFor): a small helper model drafts, the big one checks.
   const gf = el('div', 'group');

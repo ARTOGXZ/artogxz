@@ -89,8 +89,20 @@ class Engine extends EventEmitter {
   }
 
   // Resolves when the model is loaded; rejects with the engine's last log lines if it fails.
-  async start({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false }) {
+  async start(opts) {
     await this.stop();
+    this.lastOpts = opts; // to load the same again after sleep()
+    this.sleeping = false;
+    this.starting = true;
+    try {
+      return await this.startNow(opts);
+    } finally {
+      this.starting = false;
+      this.lastUsed = Date.now();
+    }
+  }
+
+  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false }) {
     const port = await freePort();
     const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact });
     // A new random key each start. It goes in the environment (llama.cpp reads LLAMA_API_KEY),
@@ -197,6 +209,27 @@ class Engine extends EventEmitter {
     return Buffer.from(await res.arrayBuffer());
   }
 
+  // Free the memory while unused: the model is unloaded, and loaded again (the same way) by the
+  // next chat() or wake(). Not while an answer is being written.
+  async sleep() {
+    if (!this.running || this.inflight > 0 || !this.lastOpts || this.waking || this.starting) return false;
+    await this.stop();
+    this.sleeping = true;
+    this.emit('sleep');
+    return true;
+  }
+
+  wake() {
+    if (!this.sleeping) return Promise.resolve(true);
+    if (!this.waking) {
+      this.emit('waking');
+      this.lastUsed = Date.now();
+      this.waking = this.start(this.lastOpts).then(() => { this.emit('awake'); return true; })
+        .finally(() => { this.waking = null; });
+    }
+    return this.waking;
+  }
+
   async stop() {
     const proc = this.proc;
     if (!proc) return;
@@ -224,7 +257,19 @@ class Engine extends EventEmitter {
 
   // responseFormat: an OpenAI-style response_format; the engine then only writes output
   // that matches it (a JSON schema is turned into a grammar).
-  async *chat({ messages, maxTokens, thinking, signal, responseFormat = null, temperature = null }) {
+  async *chat(opts) {
+    if (this.sleeping) await this.wake();
+    this.inflight = (this.inflight || 0) + 1;
+    this.lastUsed = Date.now();
+    try {
+      yield* this.chatNow(opts);
+    } finally {
+      this.inflight--;
+      this.lastUsed = Date.now();
+    }
+  }
+
+  async *chatNow({ messages, maxTokens, thinking, signal, responseFormat = null, temperature = null }) {
     const res = await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
       method: 'POST',
       headers: this.headers({ 'Content-Type': 'application/json' }),

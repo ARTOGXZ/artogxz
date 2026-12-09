@@ -992,3 +992,31 @@ iframe.work-preview { background: #fff; padding: 0; }
 
 .confirm-row { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
 .confirm-row + .confirm-row { border-top: 1px solid var(--hairline); }
+
+/* SVG drawings in answers (svg.js) */
+.svg-figure { margin: 8px 0; padding: 10px; border-radius: 12px; background: #fff; border: 1px solid var(--hairline); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.svg-figure img { max-width: 100%; max-height: 420px; }
+.svg-bar { display: flex; gap: 12px; align-self: flex-end; }
+.svg-bar button { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
+.svg-broken { color: var(--text-2); font-size: 12px; }
+.svg-preview { display: flex; align-items: center; justify-content: center; background: #fff; }
+.svg-preview img { max-width: 100%; max-height: 100%; }
+
+/* Work → Design (work-ui.js renderDesign) */
+.work-sub { align-self: flex-start; margin: 0 0 6px 2px; }
+#work-docs.design .design-thumb { display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; }
+.design-thumb img { width: 26px; height: 26px; object-fit: contain; background: #fff; border-radius: 5px; }
+.design-canvas { flex: 1; min-height: 160px; border-radius: 12px; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 12px; }
+.design-canvas.fit img { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; }
+.design-canvas.bg-white { background: #fff; }
+.design-canvas.bg-dark { background: #1c1c1e; }
+.design-canvas.bg-checker { background-color: #fff; background-image: linear-gradient(45deg, #ddd 25%, transparent 25%), linear-gradient(-45deg, #ddd 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ddd 75%), linear-gradient(-45deg, transparent 75%, #ddd 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.design-versions { display: flex; gap: 6px; overflow-x: auto; flex: none; padding: 2px; }
+.design-version { flex: none; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; border-radius: 8px; padding: 4px; background: var(--fill-2); cursor: pointer; font: inherit; font-size: 10.5px; color: var(--text-2); }
+.design-version.on { box-shadow: 0 0 0 2px var(--accent); color: var(--accent); }
+.design-version img { width: 54px; height: 40px; object-fit: contain; background: #fff; border-radius: 5px; }
+
+/* Thin scrollbars in Work and Design, like the chat's (not the default light ones) */
+.work-editor::-webkit-scrollbar, .work-output::-webkit-scrollbar, .work-preview::-webkit-scrollbar, .design-canvas::-webkit-scrollbar, .design-versions::-webkit-scrollbar, .compact-text::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+.work-editor::-webkit-scrollbar-track, .work-output::-webkit-scrollbar-track, .work-preview::-webkit-scrollbar-track, .design-canvas::-webkit-scrollbar-track, .design-versions::-webkit-scrollbar-track, .work-editor::-webkit-scrollbar-corner { background: transparent; }
+.work-editor::-webkit-scrollbar-thumb, .work-output::-webkit-scrollbar-thumb, .work-preview::-webkit-scrollbar-thumb, .design-canvas::-webkit-scrollbar-thumb, .design-versions::-webkit-scrollbar-thumb, .compact-text::-webkit-scrollbar-thumb { background: var(--fill); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }

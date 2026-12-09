@@ -40,6 +40,7 @@ const STATIC = {
   '/static/speech.js': ['speech.js', 'text/javascript; charset=utf-8'],
   '/static/memtags.js': ['memtags.js', 'text/javascript; charset=utf-8'],
   '/static/filetags.js': ['filetags.js', 'text/javascript; charset=utf-8'],
+  '/static/svg.js': ['svg.js', 'text/javascript; charset=utf-8'],
   '/static/searchtags.js': ['searchtags.js', 'text/javascript; charset=utf-8'],
   '/static/mathsymbols.js': ['mathsymbols.js', 'text/javascript; charset=utf-8'],
   // Documents on the phone: PDF and Word text is read on the phone, as on the computer.

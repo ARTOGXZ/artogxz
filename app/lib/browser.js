@@ -70,6 +70,13 @@ function addressOrSearch(input) {
 
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 
+const PAGE_SCROLLBAR_CSS = `
+::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background-color: rgba(128, 128, 128, 0.45); border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(128, 128, 128, 0.7); }
+`;
+
 class AevaBrowser extends EventEmitter {
   // electron: { WebContentsView, session }; getWindow(): the main BrowserWindow.
   // store: a SecretFile for the saved sign-ins. guard: NetGuard (for the log).
@@ -177,6 +184,9 @@ class AevaBrowser extends EventEmitter {
       this.emitState();
     });
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, () => this.emitState());
+    // A thin, see-through scrollbar on every page, so a dark page doesn't get a white bar down
+    // its side (Chromium's default is light unless the page says it is dark).
+    wc.on('dom-ready', () => { wc.insertCSS(PAGE_SCROLLBAR_CSS).catch(() => {}); });
     wc.on('render-process-gone', () => { this.log('[browser] the page stopped'); this.emitState(); });
     this.view = view;
     this.restoring = this.restore().catch(() => {});

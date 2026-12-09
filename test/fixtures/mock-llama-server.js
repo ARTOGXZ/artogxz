@@ -158,6 +158,9 @@ http.createServer((req, res) => {
       if (sumIn) text += ` [[summary of ${sumIn[1]}: ${sumIn[2].slice(0, 80).replace(/\n/g, ' / ')}]]`;
       if (workOpen && /^fix my code/i.test(asked)) text = `Fixed it. <work_doc name="${workOpen[1]}" lang="javascript" mode="replace">\n\`\`\`js\n// fixed by Aeva\n${workOpen[2].replace('retrun', 'return')}\n\`\`\`\n</work_doc> I corrected the typo.`;
       if (workOpen && /^change the greeting/i.test(asked)) text = `Changed. <work_doc name="${workOpen[1]}" mode="edit"><find>Hello</find><replace>Welcome</replace></work_doc> Done.`;
+      if (/^draw a circle/i.test(asked)) text = 'Here is a circle.\n\n```svg\n<svg viewBox="0 0 100 100" width="100" height="100"><title>Red circle</title><circle cx="50" cy="50" r="40" fill="red"/></svg>\n```\n\nA red circle.';
+      if (/^design a logo/i.test(asked)) text = `A first logo. <work_doc name="logo.svg" lang="svg">\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" width="200" height="100">\n${Array.from({ length: 12 }, (_, i) => `  <rect x="${i * 15}" y="20" width="10" height="60" fill="green"/>`).join('\n')}\n  <text x="10" y="95" font-family="system-ui">Bakery</text>\n</svg>\n</work_doc> Twelve green bars and the name.`;
+      if (/^make it blue/i.test(asked) && workOpen) text = `Blue now. <work_doc name="${workOpen[1]}" lang="svg">\n${workOpen[2].replace(/green/g, 'blue')}\n</work_doc> Changed the colour.`;
       if (/^write a long page/i.test(asked)) text = `Here it is. <work_doc name="page.html" lang="html">\n${Array.from({ length: 30 }, (_, i) => `<p>Line ${i + 1}</p>`).join('\n')}\n</work_doc> A page with 30 lines.`;
       // Files in the vault (lib/vaultfiles.js): the rules are in the instructions.
       const sys0 = String(r.messages[0].content);

@@ -140,6 +140,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
       ? `Right now you are answering through ${online}, an online AI the user chose for this; their messages and the notes the app adds are sent to it. Everything else (actions, search, the browser) still runs on their computer through the tags below.`
       : `You are running in ${plan.tier.label} mode on the ${plan.model.name} model.`,
     'Answer in the language the user writes in. Be clear and direct. Use Markdown for lists, tables and code.',
+    'Pictures: you can draw. For a diagram, icon, logo, simple chart, flowchart or illustration, write it as SVG in a ```svg code block (with a viewBox and width/height); the app shows it as the picture, with its code one click away. Keep it simple and valid. You can see an SVG file the user attaches, as a picture and as its code.',
     'The app adds a [Live info] note in front of the user\'s latest message with the current local time, their approximate location and the weather forecast. Use it for questions about the time, date, weather or their area, and for anything time-sensitive. Do not mention the note otherwise.',
     aware ? AWARE_RULE : '',
     canSearch ? SEARCH_RULES : 'You cannot browse the internet (web search is off in Settings → Answers). For news, prices, sports results or anything else not in the live info, say you cannot check it. When you are not sure a fact is right or current, say so plainly instead of guessing.',

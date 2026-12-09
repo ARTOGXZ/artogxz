@@ -115,6 +115,8 @@ function workNote(work, maxChars) {
   work.name ? `Open document: "${name}"${lang ? ` (${lang})` : ''}, ${lines} line${lines === 1 ? '' : 's'}:` : 'No document is open yet.',
   work.name ? (text ? `\`\`\`${lang}\n${text}\n\`\`\`` : '(empty)') : '',
   others.length ? `Other documents in the Work tab: ${others.map((n) => `"${n}"`).join(', ')}.` : '',
+  lang === 'svg' || work.design ? 'The user is in Work → Design, a space for designing with SVG: the open document is the drawing they see large. When they ask for a design, a drawing or a change to it, write the whole SVG in a work_doc tag with a name ending in .svg (a new name for a new design, the same name to change it; every earlier version is kept for them to compare). '
+    + 'Give it a viewBox and width/height, use clear shapes, text with a common font (system-ui, sans-serif), and keep it tidy so it can be changed step by step. For a small change, mode="edit" with find/replace is enough. Say in a sentence what you made or changed.' : '',
   'To write or change a document in the Work tab, use this tag (the app puts it there at once, and the user can undo it):',
   '<work_doc name="file name with extension" lang="python|javascript|html|markdown|…" mode="replace">the whole new text</work_doc>',
   'With mode="replace", write the complete document; mode="append" adds to its end. To change part of an existing document, use mode="edit" with only the changes: '
@@ -188,6 +190,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   shortVoice: true,     // answers to spoken questions are short and made to be heard
   skillsAuto: true,     // use a skill by itself when the question matches it (lib/skills.js)
   coolMode: false,      // Keep it cool: lighter engine settings, breaks, no 12B unless chosen, a slower summary
+  freeMemoryMinutes: 10, // unload the model after this many minutes unused (0: never); it loads again when needed
   fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
   confirmSmall: false,  // ask before small tasks too (lib/smalltasks.js); off: they run at once when nothing outside is in the answer
   compactChats: true,   // long chats: the older part is summarized by the AI answering (lib/compact.js)
@@ -1783,6 +1786,12 @@ async function startEngine(hw, installed, gen) {
   let lastError = null;
   for (const model of candidates) {
     if (model.id !== plan.model.id) plan = makePlan(catalog, installed, hw.budget, model.id, { cool });
+    // A 12B or bigger on a computer with 16 GB or less: half the conversation room (8,192 tokens),
+    // so the engine holds less memory and macOS keeps room for other apps. Long chats are
+    // summarized (lib/compact.js) instead of cut.
+    if (model.needGB >= 9 && hw.totalRamGB && hw.totalRamGB <= 16 && plan.tier.contextTokens > 8192) {
+      plan = { ...plan, tier: { ...plan.tier, contextTokens: 8192 }, contextCapped: true };
+    }
     const files = modelFiles(model, paths.models);
     for (const engineDir of engineDirs) {
       if (gen !== bootGen) throw new Error('superseded');
@@ -1844,7 +1853,8 @@ async function boot() {
     if (installed.length === 0) throw new Error(`No models found in ${paths.models}. Run the drive setup (make-drive) first.`);
     const { plan, inputs } = await startEngine(hw, installed, gen);
     if (gen !== bootGen) return;
-    publish({ phase: 'ready', plan, inputs, features: featuresFor(plan, inputs), message: 'Ready', error: null });
+    publish({ phase: 'ready', plan, inputs, features: featuresFor(plan, inputs), message: 'Ready', error: null, engineAsleep: false });
+    engineReadyAt = Date.now();
     console.log(`[engine] ready: ${plan.model.name}, ${plan.tier.label} mode, hears audio: ${inputs.includes('audio') ? 'yes' : 'no'}`);
     applyWake();
     // The voice loads after the main model, so the two don't compete for the drive.
@@ -1863,6 +1873,19 @@ async function boot() {
 }
 
 engine.on('loading', (s) => publish({ loadSeconds: s }));
+// Free the memory when unused (Settings → This device): the model is unloaded after a while
+// with no questions or background work, and loaded again by the next one (lib/engine.js sleep).
+engine.on('sleep', () => { publish({ engineAsleep: true }); console.log(`[engine] unloaded after ${settings.get().freeMemoryMinutes} min unused, to free memory`); });
+engine.on('awake', () => { publish({ engineAsleep: false }); console.log('[engine] loaded again'); });
+const FREE_CHECK_MS = Number(process.env.PORTABLE_AI_FREE_CHECK_MS) || 30000;
+setInterval(() => {
+  const mins = Number(settings.get().freeMemoryMinutes);
+  if (!mins || state.phase !== 'ready' || !engine.running || engine.sleeping || engine.waking || engine.starting || engine.inflight > 0) return;
+  const idleMs = Number(process.env.PORTABLE_AI_FREE_AFTER_MS) || mins * 60000;
+  if (Date.now() - (engine.lastUsed || engineReadyAt) < idleMs) return;
+  engine.sleep().catch(() => {});
+}, FREE_CHECK_MS).unref();
+let engineReadyAt = Date.now();
 // The engine stopped by itself (not stopped by Aeva): started again once, at most once every
 // 10 minutes, so a crash (e.g. after the Mac wakes) doesn't need the Retry button; one that
 // keeps crashing shows the error.
@@ -2424,8 +2447,8 @@ ipcMain.handle('work:export', async (_e, { name, text } = {}) => {
   return { ok: true, path: r.filePath };
 });
 // Save a Work document in the vault's Files › Work (the earlier version is kept).
-ipcMain.handle('work:toVault', async (_e, { name, text } = {}) => {
-  const path0 = FileTags.cleanPath(`Work/${String(name || 'Untitled.txt')}`);
+ipcMain.handle('work:toVault', async (_e, { name, text, folder } = {}) => {
+  const path0 = FileTags.cleanPath(`${folder === 'Drawings' ? 'Drawings' : 'Work'}/${String(name || 'Untitled.txt')}`);
   if (!vault.exists()) return { ok: false, message: 'Set up the vault first (the lock button at the top).' };
   if (!vault.unlocked) return { ok: false, message: 'Unlock the vault first.' };
   const r = await vaultFiles.apply({ op: 'file', path: path0, text: String(text || '') });
@@ -2638,6 +2661,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, notes, template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
+    // Unloaded to free memory (Settings → This device): loaded again first.
+    if (!useCloud && engine.sleeping) {
+      reply({ type: 'status', message: `Loading ${plan.model.name} again (it was unloaded to free memory)…` });
+      try { await engine.wake(); } catch (err) { reply({ type: 'error', message: `The model couldn't be loaded again: ${err.message.split('\n')[0]}` }); return; }
+    }
     // Automatic compaction (lib/compact.js, Settings → Answers → "Summarize long chats"): when the
     // chat fills most of what the AI answering can read (the model on this computer, or the online
     // AI's bigger context), that AI summarizes the older part, and the summary is read instead.
@@ -3340,13 +3368,15 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
   for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('cloudProvider' in patch && !['claude', 'gemini', 'openai'].includes(patch.cloudProvider)) delete patch.cloudProvider;
+  if ('freeMemoryMinutes' in patch && ![0, 5, 10, 30, 60].includes(Number(patch.freeMemoryMinutes))) delete patch.freeMemoryMinutes;
+  else if ('freeMemoryMinutes' in patch) patch.freeMemoryMinutes = Number(patch.freeMemoryMinutes);
   for (const k of ['cloudModel', 'geminiModel', 'cloudOtherModel']) if (k in patch) patch[k] = String(patch[k] || '').trim().slice(0, 120);
   if ('cloudBaseUrl' in patch) { const b = String(patch.cloudBaseUrl || '').trim().slice(0, 300); if (b && !/^https:\/\/[^\s/]+/i.test(b)) delete patch.cloudBaseUrl; else patch.cloudBaseUrl = b; }
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
@@ -4105,6 +4135,8 @@ vaultCall('read', async (rel) => {
   const item = vault.find(rel);
   if (!item) return { error: 'Not found.' };
   const name = rel.split('/').pop();
+  // An SVG is shown as the picture (an <img>, so nothing in it runs).
+  if (/\.svg$/i.test(rel) && item.size <= 5 * 1024 * 1024) return { kind: 'image', name, rel, size: item.size, dataUrl: `data:image/svg+xml;base64,${(await vault.readBuffer(rel)).toString('base64')}` };
   if (textLike(item.type, rel) && item.size <= 2 * 1024 * 1024) return { kind: 'text', name, rel, size: item.size, text: await vault.readText(rel) };
   if (/^image\//.test(item.type) && item.size <= 25 * 1024 * 1024) {
     return { kind: 'image', name, rel, size: item.size, dataUrl: `data:${item.type};base64,${(await vault.readBuffer(rel)).toString('base64')}` };

@@ -42,7 +42,7 @@
     <div id="bw-working" hidden><span class="bw-pulse"></span><span>Aeva is working on this page</span><button class="btn ghost" id="bw-stop">Stop</button></div>
     <div id="browser-view"></div>
     <!-- The Work tab (work-ui.js): notes and code, shown instead of the page -->
-    <div id="work-pane" hidden aria-label="Work"><div id="work-docs"></div><div id="work-body"></div></div>
+    <div id="work-pane" hidden aria-label="Work"><div id="work-sub" class="bw-modes work-sub" role="tablist" aria-label="Documents or Design"><button type="button" role="tab" data-sub="docs" class="on">Documents</button><button type="button" role="tab" data-sub="design">Design</button></div><div id="work-docs"></div><div id="work-body"></div></div>
   </div>
 
   <!-- Expanded: the assistant -->
@@ -353,6 +353,7 @@
   <script src="drafttags.js"></script>
   <script src="worktags.js"></script>
   <script src="filetags.js"></script>
+  <script src="svg.js"></script>
   <script src="compact.js"></script>
   <script src="messagetags.js"></script>
   <script src="speech.js"></script>

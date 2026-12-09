@@ -180,6 +180,7 @@ function renderMessage(m) {
     if (m.skill) wrap.append(skillNote(m.skill));
     const b = el('div', 'bubble');
     b.innerHTML = answerHtml(m.parts[0].text, m.sources, false, m.viaTor, m.memory, m.files);
+    if (typeof PaiSvg !== 'undefined') PaiSvg.decorate(b); // SVG drawings shown as pictures
     wrap.append(b);
     for (const d of m.drafts || []) wrap.append(draftCard(d));
     if ((m.memory || []).some((r) => r.pending && r.memId)) wrap.append(memoryCard(m, b));

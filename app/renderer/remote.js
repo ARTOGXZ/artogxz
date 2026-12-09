@@ -343,8 +343,77 @@ const input = $('#input');
 function updateSend() {
   const busy = Boolean(current);
   document.body.classList.toggle('busy', busy);
-  $('#btn-send').disabled = !busy && !input.value.trim() && !pending.length && !pendingDocs.length;
-  $('#btn-send').setAttribute('aria-label', busy ? 'Stop' : 'Send');
+  const typed = Boolean(input.value.trim());
+  $('#btn-send').disabled = !busy && !typed && !pending.length && !pendingDocs.length;
+  // While Aeva answers, something typed is queued (sent when she finishes); nothing typed: Stop.
+  document.body.classList.toggle('queue-ready', busy && typed);
+  $('#btn-send').setAttribute('aria-label', busy ? (typed ? 'Send after this answer' : 'Stop') : 'Send');
+}
+
+// ---------- follow-ups typed while Aeva answers ----------
+// Sent one by one when she finishes (after reading the answer aloud); "Send now" stops the answer.
+let queued = []; // [{ text, images, docs }]
+function queueText() {
+  const t = input.value.trim();
+  if (!t && !pending.length && !pendingDocs.length) return false;
+  if (pendingDocs.some((d) => d.busy)) { toast('Still reading the document…'); return false; }
+  queued.push({ text: t, images: pending, docs: pendingDocs });
+  input.value = '';
+  pending = [];
+  pendingDocs = [];
+  renderAttachments();
+  autoSize();
+  renderQueued();
+  scrollDown(true);
+  return true;
+}
+function renderQueued() {
+  for (const n of document.querySelectorAll('#messages > .msg.queued')) n.remove();
+  queued.forEach((q, i) => {
+    const wrap = el('div', 'msg user queued');
+    const extra = q.images.length + q.docs.length;
+    wrap.append(el('div', 'bubble', `${q.text}${extra ? `${q.text ? ' ' : ''}📎${extra}` : ''}`));
+    const bar = el('div', 'queued-bar');
+    bar.append(el('span', null, 'Sends when Aeva finishes'));
+    const now = el('button', 'link', 'Send now');
+    now.type = 'button';
+    now.onclick = () => { queued = [q, ...queued.filter((_, j) => j !== i)]; if (current) stop(); else sendQueued(); };
+    const x = el('button', 'link', '×');
+    x.type = 'button';
+    x.setAttribute('aria-label', 'Take it back to edit');
+    x.onclick = () => {
+      queued = queued.filter((_, j) => j !== i);
+      if (!input.value.trim()) input.value = q.text;
+      pending = [...pending, ...q.images];
+      pendingDocs = [...pendingDocs, ...q.docs];
+      renderAttachments();
+      autoSize();
+      renderQueued();
+    };
+    bar.append(now, x);
+    wrap.append(bar);
+    $('#messages').append(wrap);
+  });
+}
+let queueTimer = null;
+let queueWaitFrom = 0; // waiting for the answer to be read aloud: at most a minute
+function sendQueued() {
+  clearTimeout(queueTimer);
+  if (!queued.length) return;
+  if (current || !info || info.phase !== 'ready' || (document.body.classList.contains('speaking') && Date.now() - queueWaitFrom < 60000)) { queueTimer = setTimeout(sendQueued, 500); return; }
+  const q = queued.shift();
+  // Its own attachments, not what is in the box now (that stays there).
+  const keep = { images: pending, docs: pendingDocs };
+  pending = q.images;
+  pendingDocs = q.docs;
+  send({ text: q.text }).then((ok) => {
+    pending = ok ? keep.images : [...keep.images, ...q.images];
+    pendingDocs = ok ? keep.docs : [...keep.docs, ...q.docs];
+    if (!ok && q.text && !input.value.trim()) input.value = q.text;
+    renderAttachments();
+    autoSize();
+    renderQueued();
+  });
 }
 
 function autoSize() {
@@ -358,7 +427,7 @@ input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 
-$('#btn-send').onclick = () => (current ? stop() : send());
+$('#btn-send').onclick = () => (current && !input.value.trim() ? stop() : send());
 
 function takeDirect() { const d = directOnce; directOnce = false; return d; }
 
@@ -366,9 +435,10 @@ function takeDirect() { const d = directOnce; directOnce = false; return d; }
 // aloud" off) and kept short when the computer's "Short spoken answers" is on.
 // audio: a spoken question as a WAV clip (base64), sent to a model that hears audio when
 // speech-to-text is off on the computer.
-async function send({ byVoice = false, audio = null, follow = false } = {}) {
+async function send({ byVoice = false, audio = null, follow = false, text: queuedText = null } = {}) {
+  if (current && !byVoice && !audio && queuedText == null) return queueText();
   if (current) return false;
-  const text = input.value.trim();
+  const text = queuedText != null ? queuedText : input.value.trim();
   if (!text && !pending.length && !pendingDocs.length && !audio) return false;
   if (pendingDocs.some((d) => d.busy)) { toast('Still reading the document…'); return false; }
   if (!info || info.phase !== 'ready') {
@@ -396,7 +466,7 @@ async function send({ byVoice = false, audio = null, follow = false } = {}) {
   history.push(userMsg);
   if (history.length === 1) $('#messages').replaceChildren();
   const userEl = renderMessage(userMsg);
-  input.value = '';
+  if (queuedText == null) input.value = '';
   const sentDocs = pendingDocs;
   pending = [];
   pendingDocs = [];
@@ -412,6 +482,7 @@ async function send({ byVoice = false, audio = null, follow = false } = {}) {
 
   const controller = new AbortController();
   const speak = speakOn || byVoice;
+  renderQueued(); // what is still queued stays under the new question
   current = { text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), docs: sentDocs, tpl: usedTpl } };
   updateSend();
   if (speak) speaker.begin();
@@ -544,6 +615,7 @@ function finish(ev) {
   }
   updateSend();
   scrollDown(false);
+  if (queued.length) { queueWaitFrom = Date.now(); setTimeout(sendQueued, 150); }
 }
 
 function stop() {

@@ -326,6 +326,10 @@ What is sent: the question and the chat, the time, your approximate city and the
 
 Each AI can read only so much at once: the model on this computer 4,096 to 16,384 tokens (by mode), an online AI far more (Aeva sends up to 150,000). When a chat fills about three quarters of that, the AI that is answering first summarizes the older part (topic, facts and exact values, what you want, what's done, what's still open) and from then on reads the summary plus the newest messages word for word. So with the local model it happens after a few long exchanges; with Claude or Gemini, rarely. Summaries build on each other as the chat grows. You still see every message; a line in the chat marks where the summary begins and shows it when clicked. It is saved with the chat. Off, or if a summary fails, the oldest messages are left out as before (`app/lib/compact.js`). Phone chats are trimmed, not summarized.
 
+### Keep typing while Aeva answers
+
+While an answer is being written you can type the next message and press Enter (the send button reads "Send after this answer"); with the box empty, the button stops the answer. Messages typed this way wait under the chat, faded, and go one by one, in order, as soon as she finishes (after reading the answer aloud, at most a minute), so each one sees the answer before it. **Send now** stops the current answer and sends that message at once; **×** takes it back into the box to edit. The same on the phone page.
+
 ### Your questions first
 
 The engine answers one request at a time. Background work (the morning summary, digests, research, scheduled mails) waits while a question is being answered, on this computer or a phone, and a question that arrives while background work is running stops it; that step is done again right after (`app/lib/priority.js`). Before this, a phone question asked during background research waited behind it with only the typing dots showing.

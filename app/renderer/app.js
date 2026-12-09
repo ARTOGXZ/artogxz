@@ -1011,6 +1011,7 @@ function renderHistory() {
   messagesEl.replaceChildren();
   if (!history.length) { renderWelcome(); return; }
   history.forEach((m) => renderMessage(m));
+  renderQueue();
   scrollDown(true);
 }
 
@@ -1157,6 +1158,14 @@ function updateSend() {
   const hasContent = Boolean(input.value.trim() || pending.length);
   composer.classList.toggle('has-text', hasContent);
   composer.classList.toggle('generating', Boolean(current));
+  // While Aeva answers, something typed is queued (sent when she finishes); nothing typed: Stop.
+  if (current && hasContent) {
+    btn.classList.remove('stop');
+    btn.setAttribute('aria-label', 'Send after this answer');
+    btn.title = 'Send after this answer (Enter)';
+    btn.disabled = pending.some((p) => p.busy);
+    return;
+  }
   if (current) {
     btn.classList.add('stop');
     btn.setAttribute('aria-label', 'Stop');
@@ -1175,7 +1184,69 @@ function updateSend() {
 // Set by "Search once without Tor": the next question's searches skip Tor (main.js webDirect).
 let directSearchOnce = false;
 
+// ---------- follow-ups typed while Aeva answers ----------
+// Queued in order and sent one by one when she finishes (or at once with "Send now", which stops
+// the answer). Each shows under the chat, faded, until it is sent; × takes it back to the box.
+let queued = []; // [{ id, text, pending }]
+let queueTimer = null;
+let queueWaitFrom = 0; // waiting for the answer to be read aloud: at most a minute
+function queueMessage() {
+  const text = input.value.trim();
+  if (!text && !pending.length) return null;
+  if (pending.some((p) => p.busy)) return null;
+  queued.push({ id: `q${Date.now()}${Math.random().toString(36).slice(2, 5)}`, text, pending });
+  input.value = '';
+  pending = [];
+  renderPending();
+  autoSize();
+  updateSend();
+  renderQueue();
+  scrollDown(true);
+  return true;
+}
+function renderQueue() {
+  for (const n of messagesEl.querySelectorAll(':scope > .msg.queued')) n.remove();
+  for (const q of queued) {
+    const wrap = el('div', 'msg user queued');
+    const b = el('div', 'bubble', q.text || (q.pending.length ? q.pending.map((p) => p.label || p.kind).join(', ') : ''));
+    const bar = el('div', 'queued-bar');
+    bar.append(el('span', null, current ? 'Sends when Aeva finishes' : 'Sending…'));
+    const now = el('button', 'link', 'Send now');
+    now.type = 'button';
+    now.title = 'Stop the current answer and send this';
+    now.onclick = () => { queued = [q, ...queued.filter((x) => x !== q)]; if (current) pai.stop(current.id); else sendNextQueued(); };
+    const x = el('button', 'link', '×');
+    x.type = 'button';
+    x.title = 'Take it back to edit';
+    x.setAttribute('aria-label', 'Take it back to edit');
+    x.onclick = () => {
+      queued = queued.filter((y) => y !== q);
+      if (!input.value.trim()) { input.value = q.text; pending = [...pending, ...q.pending]; renderPending(); autoSize(); updateSend(); input.focus(); }
+      renderQueue();
+    };
+    bar.append(now, x);
+    wrap.append(b, bar);
+    messagesEl.append(wrap);
+  }
+}
+// The next queued message, once Aeva is free (and done reading the last answer aloud).
+function sendNextQueued() {
+  clearTimeout(queueTimer);
+  if (!queued.length) return;
+  if (current || app.phase !== 'ready' || (document.body.classList.contains('speaking') && Date.now() - queueWaitFrom < 60000)) { queueTimer = setTimeout(sendNextQueued, 500); return; }
+  const q = queued.shift();
+  const keepPending = pending;
+  pending = q.pending;
+  const r = send(undefined, undefined, false, false, q.text);
+  pending = r ? keepPending : [...keepPending, ...q.pending];
+  if (!r && q.text && !input.value.trim()) input.value = q.text; // couldn't be sent: back in the box
+  renderPending();
+  updateSend();
+  renderQueue();
+}
+
 function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken = null) {
+  if (current && spoken == null && !extraParts && !byVoice && !byWake) return queueMessage();
   if (current || app.phase !== 'ready') return null;
   if (pending.some((p) => p.busy)) return null;
   const text = spoken != null ? spoken : input.value.trim();
@@ -1239,6 +1310,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   // A compacted chat (compact.js): only the messages after the newest summary, and the summary.
   const compacted = PaiCompact.forModel(history);
   current.sentFrom = history.length - compacted.history.length;
+  renderQueue(); // what is still queued stays under the new question
   pai.send(id, PaiWorkTags.forModel(PaiDoTags.forModel(compacted.history)), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null, compacted.summary ? { text: compacted.summary, count: compacted.count } : null);
   return { msg: userMsg, el: userEl };
 }
@@ -1251,6 +1323,8 @@ function paint() {
   scrollDown(false);
 }
 
+// When an answer ends (done, stopped or failed), the next queued message goes.
+pai.onChat(() => { if (queued.length) setTimeout(() => { if (!current) { queueWaitFrom = Date.now(); sendNextQueued(); } else renderQueue(); }, 150); });
 pai.onChat((ev) => {
   if (!current || ev.id !== current.id) return;
   const c = current;
@@ -1263,7 +1337,7 @@ pai.onChat((ev) => {
     // The older part was summarized (main.js, lib/compact.js): a marker goes in where it ends.
     const at = Math.max(0, Math.min(history.length, c.sentFrom + Number(ev.covers || 0)));
     history = PaiCompact.insert(history, c.sentFrom, Number(ev.covers || 0), { text: String(ev.text || ''), covers: ev.covers, count: ev.count, by: ev.by, at: Date.now() });
-    const before = messagesEl.querySelectorAll(':scope > .msg:not(.dictation)')[at];
+    const before = messagesEl.querySelectorAll(':scope > .msg:not(.dictation):not(.queued)')[at];
     const node = renderMessage(history[at]);
     if (before) messagesEl.insertBefore(node, before);
     c.sentFrom = at + 1;
@@ -2694,7 +2768,7 @@ const ping = () => { const now = Date.now(); if (now - lastPing > 15000) { lastP
 document.addEventListener('keydown', ping, true);
 document.addEventListener('pointerdown', ping, true);
 
-$('#btn-send').onclick = () => (current ? pai.stop(current.id) : send());
+$('#btn-send').onclick = () => (current && !input.value.trim() && !pending.length ? pai.stop(current.id) : send());
 $('#btn-collapse').onclick = () => collapse();
 $('#btn-new').onclick = async () => {
   const v = app.vault || {};

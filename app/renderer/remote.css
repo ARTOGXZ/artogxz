@@ -257,3 +257,9 @@ button.cell { color: var(--text); }
 .doc-thumb .x { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
 .doc-chip { align-self: flex-end; max-width: 80%; margin-bottom: 4px; padding: 6px 12px; border-radius: 14px; background: var(--fill); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachments { flex-wrap: wrap; }
+
+/* Messages typed while Aeva answers, waiting their turn */
+.msg.user.queued .bubble { opacity: 0.55; }
+.queued-bar { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-2, #888); margin-top: 3px; }
+.queued-bar .link { border: 0; background: none; padding: 4px 0; font: inherit; color: var(--accent); cursor: pointer; }
+body.busy.queue-ready .i-send { display: inline; } body.busy.queue-ready .i-stop { display: none; }

@@ -480,6 +480,19 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
     }
   }
 
+  // The Mac's own speech recognition (app/lib/macspeech.js): its helper is built here when Apple's
+  // Command Line Tools are installed; otherwise Settings → Voice offers to set it up later.
+  if (process.platform === 'darwin') {
+    const { MacSpeech } = require(path.join(APP_DIR, 'lib', 'macspeech.js'));
+    const ms = new MacSpeech({ dir: path.join(root, layout.SYSTEM, 'data', 'apple-speech') });
+    if (await ms.canBuild()) {
+      const r = await ms.build();
+      console.log(r.ok ? '  Mac speech recognition helper: built' : `  Mac speech recognition helper: ${r.message}`);
+    } else {
+      console.log('  Mac speech recognition helper: not built (needs Apple\'s Command Line Tools); Settings → Voice can set it up later');
+    }
+  }
+
   // 4. Tidy up: hide the system folder, then name the drive (last: on a Mac its path changes).
   const hidden = layout.hideSystem(root);
   let where = root;

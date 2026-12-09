@@ -141,7 +141,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   compactMemory: true,  // the engine keeps the conversation at 8 bits (about half the memory; lib/engine.js COMPACT)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
-  sttModel: 'accurate', // 'accurate' (Parakeet) or 'fast' (Moonshine tiny), when both are on the drive
+  sttModel: 'accurate', // 'accurate' (Parakeet), 'fast' (Moonshine tiny), or 'apple' (the Mac's own, lib/macspeech.js)
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
   linksInAeva: true,    // web links (from the chat and from the model's open_url) open in Aeva's browser pane, not the default browser
   browserStaySignedIn: true, // the browser pane keeps sign-ins, encrypted with this computer's key store (lib/browser.js)
@@ -282,7 +282,34 @@ let priority = null;
 const voiceEngine = new Engine(paths.logs, 'voice.log'); // Kokoro text-to-speech, a second llama-server
 const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by meaning (a third, small one)
 const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' ? 'fast' : 'accurate') });
-stt.on('state', (s) => publish({ stt: s }));
+// The Mac's own speech recognition (lib/macspeech.js), when chosen in Settings → Voice and set up.
+const { MacSpeech } = require('./lib/macspeech');
+const macSpeech = new MacSpeech({ dir: path.join(paths.data, 'apple-speech'), log: (m) => console.log(m) });
+const appleChosen = () => settings.get().sttModel === 'apple' && macSpeech.installed;
+// What Settings and the window see: Aeva's own speech-to-text, or the Mac's when it is in use.
+function sttState() {
+  const s = stt.state();
+  const apple = macSpeech.state();
+  if (!appleChosen()) return { ...s, apple };
+  return { ...s, available: true, ready: true, model: 'Apple, on this Mac', kind: 'accurate', using: 'apple', error: macSpeech.error, apple };
+}
+// Writes down a recording: with the Mac's own recognition when chosen, else Aeva's. If the Mac's
+// fails (no permission, a language it can't do on the device), Aeva's is used for that one.
+async function transcribeSpeech(samples) {
+  if (appleChosen()) {
+    try { return await macSpeech.transcribe(samples); } catch (err) {
+      console.log(`[speech] the Mac's recognition didn't work (${err.message.split(';')[0].slice(0, 120)}); Aeva's own was used`);
+      publish({ stt: sttState() });
+      if (!stt.available) throw err;
+    }
+  }
+  return stt.transcribe(samples);
+}
+stt.on('state', () => publish({ stt: sttState() }));
+ipcMain.handle('speech:apple', async (_e, what) => {
+  if (what === 'build') { const r = await macSpeech.build(); publish({ stt: sttState() }); return r; }
+  return { ...macSpeech.state(), canBuild: await macSpeech.canBuild() };
+});
 // Timings of a spoken question from the window (numbers and fixed words only; nothing said).
 ipcMain.on('voice:log', (_e, line) => console.log(`[voice] ${String(line || '').replace(/[^a-z0-9 ,:.\-]/gi, '').slice(0, 300)}`)); // numbers keep their decimal point
 // Listening started: load speech-to-text now if it isn't yet (it takes a second or two, while
@@ -299,7 +326,7 @@ ipcMain.handle('stt:transcribe', async (_e, samples) => {
   }
   try {
     const started = Date.now();
-    const text = await stt.transcribe(Float32Array.from(samples));
+    const text = await transcribeSpeech(Float32Array.from(samples));
     console.log(`[stt] ${(samples.length / 16000).toFixed(1)} s of speech written down in ${Date.now() - started} ms (${text ? text.split(/\s+/).length : 0} words)`);
     return { text };
   } catch (err) {
@@ -322,7 +349,7 @@ async function writeDown({ data, samples }) {
     })) text += d.content || '';
     return text.trim();
   }
-  if (stt.available && samples && samples.length) return (await stt.transcribe(Float32Array.from(samples))) || '';
+  if ((stt.available || appleChosen()) && samples && samples.length) return (await transcribeSpeech(Float32Array.from(samples))) || '';
   throw new Error('this mode can\'t hear recordings and speech-to-text isn\'t on this drive');
 }
 ipcMain.handle('notes:start', () => notes.start());
@@ -1348,7 +1375,7 @@ const remote = new RemoteServer({
     brief: async () => brief.latest(),
     transcribe: async (samples) => {
       if (!state.stt.ready) return { error: 'Speech-to-text is off on the computer (Settings → Voice).' };
-      try { return { text: await stt.transcribe(samples) }; } catch (err) { return { error: err.message }; }
+      try { return { text: await transcribeSpeech(samples) }; } catch (err) { return { error: err.message }; }
     },
   },
 });
@@ -1656,7 +1683,7 @@ async function boot() {
     publish({ speaker: speakerId.state() });
     if (speakerId.voicePrint()) setTimeout(() => { speakerId.start().then(() => publish({ speaker: speakerId.state() })).catch(() => {}); }, 8000);
     // Speech-to-text loads in about a second; start it early so the first question isn't slower.
-    publish({ stt: stt.state() });
+    publish({ stt: sttState() });
     if (settings.get().speechToText && stt.available) setTimeout(() => { stt.start().catch(() => {}); }, 6000);
   } catch (err) {
     if (gen !== bootGen) return; // a newer boot is under way
@@ -2323,8 +2350,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const lastMsg = history[history.length - 1];
     // Not with the accurate speech-to-text (Parakeet): its words are as good, and writing them
     // first would hold the answer back by about a second.
-    const sttState = stt.state();
-    const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false && !(sttState.available && sttState.kind === 'accurate')
+    const sttNow = sttState();
+    const heardFilter = local && inputs.includes('audio') && settings.get().speechToText !== false && !(sttNow.available && sttNow.kind === 'accurate')
       && lastMsg && lastMsg.role === 'user' && lastMsg.parts.some((p) => p.type === 'audio') ? new HeardFilter() : null;
     // The browser pane, every answer: what it shows now, and for "play X on YouTube" the address
     // of that search (lib/browserintent.js). A question about the page shown is read first (below).
@@ -3015,7 +3042,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
-  if ('sttModel' in patch && !['accurate', 'fast'].includes(patch.sttModel)) delete patch.sttModel;
+  if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
   for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
@@ -3027,7 +3054,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('toggleHotkey' in clean || 'screenHotkey' in clean || 'talkHotkey' in clean) registerHotkeys();
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();
-  if ('sttModel' in clean) { stt.reload(); publish({ stt: stt.state() }); }
+  if ('sttModel' in clean) { stt.reload(); publish({ stt: sttState() }); }
   if ('browserStaySignedIn' in clean) { if (clean.browserStaySignedIn) browser.save(true); else browser.forgetSaved(); sendBrowserState(); }
   // Keep it cool changes the engine's settings and maybe the model: load it again.
   if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)

@@ -2116,8 +2116,21 @@ function renderVoiceSetting() {
   $('#set-stt').checked = settings.speechToText !== false;
   const st = app.stt || {};
   const kinds = st.kinds || [];
-  $('#stt-model-cell').hidden = kinds.length < 2;
-  $('#set-stt-model').value = settings.sttModel === 'fast' ? 'fast' : 'accurate';
+  // The Mac's own speech recognition (lib/macspeech.js): a choice on a Mac, set up once.
+  const apple = st.apple || {};
+  $('#stt-apple-option').hidden = !apple.supported;
+  $('#stt-model-cell').hidden = kinds.length < 2 && !apple.supported;
+  $('#set-stt-model').value = settings.sttModel === 'fast' ? 'fast' : settings.sttModel === 'apple' && apple.supported ? 'apple' : 'accurate';
+  const appleOn = settings.sttModel === 'apple' && apple.supported;
+  $('#apple-speech').hidden = !appleOn;
+  if (appleOn) {
+    $('#apple-speech-build').hidden = Boolean(apple.installed) || Boolean(apple.building);
+    $('#apple-speech-note').textContent = apple.building
+      ? 'Setting it up on this Mac… (a minute or two)'
+      : !apple.installed
+        ? 'Uses the speech recognition behind your Mac\'s Dictation, on this Mac only (nothing goes to Apple). It needs a one-time setup that builds a small helper, "Aeva Speech", with Apple\'s free Command Line Tools; if they aren\'t installed, macOS offers to install them. Until then, Aeva\'s own speech-to-text is used.'
+        : `In use: your Mac's own speech recognition, on this Mac only. The first time, macOS asks to allow Speech Recognition for "Aeva Speech". If it doesn't work for a recording, Aeva's own speech-to-text is used for that one.${apple.error ? ` Last problem: ${apple.error}` : ''}`;
+  }
   $('#stt-note').textContent = !st.available
     ? 'Speech-to-text isn\'t on this drive. Run the drive setup again to add it (about 0.8 GB).'
     : `Writes down what you said, offline, in English (${st.model}). A recording with no words in it isn't sent, and saying “stop” or “never mind” cancels. The model gets the written-down question${(app.features || {}).voice ? ' (with the fast model, your recording too, so it can correct the words)' : ''}.${kinds.length === 1 && kinds[0] === 'fast' ? ' For better accuracy (especially with accents), run the drive setup again: it adds the accurate model (661 MB).' : ''}`;
@@ -2664,6 +2677,17 @@ $('#set-conversation').onchange = (e) => saveSetting({ conversation: e.target.ch
 $('#set-shortvoice').onchange = (e) => saveSetting({ shortVoice: e.target.checked });
 $('#set-stt').onchange = (e) => saveSetting({ speechToText: e.target.checked });
 $('#set-stt-model').onchange = (e) => saveSetting({ sttModel: e.target.value });
+$('#apple-speech-build').onclick = async () => {
+  $('#apple-speech-build').disabled = true;
+  $('#apple-speech-note').textContent = 'Setting it up on this Mac… (a minute or two)';
+  try {
+    const r = await pai.appleSpeech('build');
+    toast(r.message, r.ok ? 'ok' : 'warn', 12000);
+  } finally {
+    $('#apple-speech-build').disabled = false;
+    refreshSettings(true);
+  }
+};
 $('#set-bargein').onchange = (e) => saveSetting({ bargeIn: e.target.checked });
 // The microphone is opened again so the change takes effect at once.
 $('#set-denoise').onchange = (e) => { listener.closeMic(); saveSetting({ noiseReduction: e.target.checked }); };

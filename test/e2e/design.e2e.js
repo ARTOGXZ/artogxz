@@ -35,9 +35,17 @@ const ok = (m) => console.log(`ok - ${m}`);
   const errors = [];
   win.on('pageerror', (e) => { errors.push(e.message); console.log('pageerror:', e.message); });
   win.on('dialog', (d) => { errors.push(`dialog: ${d.message()}`); d.dismiss(); });
+  // Sent again if it didn't go (on a busy computer the first question can come before the model
+  // answers); then wait for the answer.
   const ask = async (text) => {
-    await win.evaluate((t) => { document.querySelector('#input').value = t; send(); }, text);
-    for (let i = 0; i < 200; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(100); }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const n0 = await win.evaluate(() => history.filter((m) => m.role === 'assistant').length);
+      await win.evaluate((t) => { document.querySelector('#input').value = t; send(); }, text);
+      for (let i = 0; i < 200; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(100); }
+      if (await win.evaluate((n) => history.filter((m) => m.role === 'assistant').length > n, n0)) return;
+      await win.waitForTimeout(1000);
+    }
+    throw new Error(`no answer to "${text}"`);
   };
   try {
     for (let i = 0; i < 80; i++) { if (await win.evaluate(() => typeof app !== 'undefined' && app.phase).catch(() => '') === 'ready') break; await win.waitForTimeout(500); }

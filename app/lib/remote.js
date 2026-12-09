@@ -463,6 +463,7 @@ class RemoteServer {
           template: body.template ? String(body.template).slice(0, 64) : null,
           skill: body.skill ? String(body.skill).slice(0, 64) : null,
           direct: body.direct === true, // search without Tor for this one question (the user chose to)
+          cloud: body.cloud === true, // this question to the online AI (Settings → Online AI on the computer)
           reply,
           signal: controller.signal,
           device: device.name,

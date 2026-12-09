@@ -703,6 +703,8 @@ body.phase-cooling .loader span { background: var(--orange); }
 #btn-speak:not(.on) .i-on { display: none; }
 #btn-speak:not(.on) .i-off { display: block; }
 #btn-speak.on { color: var(--accent); }
+#btn-cloud.on { color: var(--accent); background: var(--fill-2); }
+.meta .cloud-meta { color: var(--accent); }
 body.speaking #btn-speak.on svg { animation: pulse 1.2s ease-in-out infinite; }
 body.motion-off #btn-speak svg { animation: none; }
 

@@ -24,6 +24,9 @@ const HOSTS = {
   google: ['oauth2.googleapis.com', 'www.googleapis.com'],
   mail: ['imap.gmail.com', 'smtp.gmail.com'],
   research: ['export.arxiv.org'], // new papers for digest automations (lib/arxiv.js)
+  // Online AI (lib/cloud.js): Anthropic's API, and the OpenAI-compatible services offered by name;
+  // the address of another service is added when the user sets it up (main.js).
+  cloud: ['api.anthropic.com', 'generativelanguage.googleapis.com', 'api.openai.com', 'openrouter.ai'],
 };
 
 // Literal addresses that point inside this computer or the home network.
@@ -163,6 +166,58 @@ function electronTransport(net, { maxBytes = 8 * 1024 * 1024, session = null } =
   });
 }
 
+// Like electronTransport, but the answer is a standard Response whose body streams as it arrives
+// (for online AI answers, read word by word, and for SDKs that expect fetch's Response).
+// Headers may be a plain object or a Headers instance.
+function streamingTransport(net, { maxBytes = 64 * 1024 * 1024, session = null } = {}) {
+  return (url, opts = {}) => new Promise((resolve, reject) => {
+    const req = net.request({ url, method: opts.method || 'GET', redirect: 'manual', useSessionCookies: false, credentials: 'omit', ...(session ? { session } : {}) });
+    const hdrs = opts.headers instanceof Headers ? [...opts.headers.entries()] : Array.isArray(opts.headers) ? opts.headers : Object.entries(opts.headers || {});
+    for (const [k, v] of hdrs) if (v != null) req.setHeader(k, String(v));
+    const signal = opts.signal;
+    let controller = null;
+    let settled = false;
+    const fail = (e) => {
+      if (!settled) { settled = true; reject(e); return; }
+      if (controller) { try { controller.error(e); } catch { /* already closed */ } controller = null; }
+    };
+    const onAbort = () => { req.abort(); const e = new Error('Aborted.'); e.name = 'AbortError'; fail(e); };
+    if (signal) {
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    const done = () => { if (signal) signal.removeEventListener('abort', onAbort); };
+    req.on('redirect', (status, _method, redirectUrl) => {
+      done();
+      req.abort();
+      settled = true;
+      resolve(new Response(null, { status, headers: { location: redirectUrl } }));
+    });
+    req.on('response', (res) => {
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) headers.set(k, Array.isArray(v) ? v.join(', ') : String(v));
+      let size = 0;
+      const body = new ReadableStream({
+        start(c) { controller = c; },
+        cancel() { done(); req.abort(); controller = null; },
+      });
+      res.on('data', (c) => {
+        size += c.length;
+        if (size > maxBytes) { done(); req.abort(); fail(new Error('The response was too large.')); return; }
+        if (controller) controller.enqueue(new Uint8Array(c));
+      });
+      res.on('end', () => { done(); if (controller) { try { controller.close(); } catch { /* closed */ } controller = null; } });
+      res.on('error', (e) => { done(); fail(e); });
+      settled = true;
+      const nullBody = [204, 205, 304].includes(res.statusCode);
+      resolve(new Response(nullBody ? null : body, { status: res.statusCode, headers }));
+    });
+    req.on('error', (e) => { done(); fail(e); });
+    if (opts.body != null) req.write(typeof opts.body === 'string' ? opts.body : Buffer.from(opts.body instanceof ArrayBuffer ? new Uint8Array(opts.body) : opts.body));
+    req.end();
+  });
+}
+
 function makeResponse(url, status, headers, buf) {
   return {
     url,
@@ -195,4 +250,4 @@ function blockRenderers(session, guard) {
   });
 }
 
-module.exports = { NetGuard, HOSTS, isPrivateHost, rendererAllowed, blockRenderers, nodeTransport, electronTransport, makeResponse };
+module.exports = { NetGuard, HOSTS, isPrivateHost, rendererAllowed, blockRenderers, nodeTransport, electronTransport, streamingTransport, makeResponse };

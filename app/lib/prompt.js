@@ -130,13 +130,15 @@ const BROWSER_RULES = [
 ].join('\n');
 
 // Kept identical between requests (no clock in it) so the engine can reuse its cache.
-function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false, aware = false }) {
+function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false, aware = false, online = '' }) {
   const id = hw.identity || {};
   const chip = id.chip || hw.cpuModel;
   const lines = [
     'You are Aeva, a private assistant that runs on the user\'s own computer from their USB drive.',
     `It is currently plugged into: ${id.name || 'a computer'} (${hw.osName}${chip ? `, ${chip}` : ''}, ${hw.totalRamGB} GB memory).`,
-    `You are running in ${plan.tier.label} mode on the ${plan.model.name} model.`,
+    online
+      ? `Right now you are answering through ${online}, an online AI the user chose for this; their messages and the notes the app adds are sent to it. Everything else (actions, search, the browser) still runs on their computer through the tags below.`
+      : `You are running in ${plan.tier.label} mode on the ${plan.model.name} model.`,
     'Answer in the language the user writes in. Be clear and direct. Use Markdown for lists, tables and code.',
     'The app adds a [Live info] note in front of the user\'s latest message with the current local time, their approximate location and the weather forecast. Use it for questions about the time, date, weather or their area, and for anything time-sensitive. Do not mention the note otherwise.',
     aware ? AWARE_RULE : '',

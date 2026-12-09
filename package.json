@@ -13,6 +13,7 @@
     "yauzl": "2.10.0"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "1.18.0",
     "electron": "45.5.0",
     "sherpa-onnx": "2.0.3"
   }

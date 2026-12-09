@@ -20,7 +20,7 @@ const ADMIN_CALLS = new Set([
   'remote:tailnetInfo', 'remote:tailnetDrive', 'remote:tailnetSignIn', 'remote:tailnetForget', 'remote:tailscale', 'remote:anywhere',
   'remote:info', 'remote:newCode', 'remote:removeDevice', 'habits:forget', 'learned:remove', 'activity:clear',
   'devices:discover', 'devices:add', 'devices:rename', 'devices:password', 'devices:remove', 'devices:installApk', 'devices:uninstall',
-  'backup:choose', 'backup:now', 'backup:off', 'model:use', 'live:setLocation', 'browser:signOut', 'logs:open',
+  'backup:choose', 'backup:now', 'backup:off', 'model:use', 'live:setLocation', 'browser:signOut', 'logs:open', 'cloud:setKey', 'cloud:check', 'cloud:models',
 ]);
 const SETTINGS_LOCKED = { error: 'Settings are locked. Unlock them with your Aeva password.', locked: true };
 {
@@ -71,7 +71,7 @@ const { StepRunner, MAX_STEPS, hasOutsideContent, deviceAsksFirst } = require('.
 const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
-const { NetGuard, blockRenderers, electronTransport } = require('./lib/netguard');
+const { NetGuard, blockRenderers, electronTransport, streamingTransport } = require('./lib/netguard');
 const { SecretFile, electronCipher } = require('./lib/secrets');
 const { MorningBrief, isDue } = require('./lib/brief');
 const { GoogleCalendar, timeFields } = require('./lib/gcal');
@@ -176,6 +176,15 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   webSearch: true,      // the assistant may search the web when a question needs it
   learnHabits: true,    // learn from what the user asks Aeva to do (lib/habits.js), in the vault
   settingsLock: true,   // Settings need the Aeva (vault) password while the vault is locked (ADMIN_CALLS)
+  // Online AI (lib/cloud.js, Settings → Online AI). The API key is kept apart, encrypted.
+  cloudProvider: 'claude', // the chosen service: 'claude' (Anthropic), 'gemini' (Google) or 'openai' (any OpenAI-compatible one)
+  cloudModel: 'claude-opus-5-5', // Claude's model
+  geminiModel: '',        // Gemini's model, chosen from the list Google gives (Settings → Online AI)
+  cloudOtherModel: '',    // the other service's model
+  cloudBaseUrl: '',       // the other service's address, e.g. https://api.openai.com/v1
+  cloudDefault: false,    // every question goes to the online AI (else only "ask Claude: …" or the ☁ button)
+  cloudShareMemory: false, // the online AI also gets memories, saved notes, habits and what you're doing
+  cloudBackground: false, // research, digests and the morning summary are written by the online AI too
   awareness: true,      // every answer knows the app in front, what Aeva just did, the next event, the battery (lib/situation.js)
   headsUp: true,        // Aeva speaks up by herself before an event and when the battery is low (lib/headsup.js)
   suggestHabits: true,  // at the usual time, Aeva offers to do what the user usually does then (lib/habits.js offers)
@@ -457,6 +466,7 @@ const guard = new NetGuard({
     google: [process.env.PORTABLE_AI_GOOGLE_TOKEN_URL, process.env.PORTABLE_AI_GOOGLE_API].filter(Boolean).flatMap(testHost),
     mail: [process.env.PORTABLE_AI_IMAP_HOST, process.env.PORTABLE_AI_SMTP_HOST].filter(Boolean),
     research: process.env.PORTABLE_AI_ARXIV ? testHost(process.env.PORTABLE_AI_ARXIV) : [],
+    cloud: process.env.PORTABLE_AI_TEST_CLAUDE_URL ? testHost(process.env.PORTABLE_AI_TEST_CLAUDE_URL) : [],
   },
 });
 guard.quiet = () => incognito;
@@ -800,6 +810,10 @@ const gcal = new GoogleCalendar({
 // Background model calls (the summary, digests, research, scheduled mails): they wait for and
 // give way to a question's calls (lib/priority.js).
 function backgroundChat(opts, signal) {
+  // Written online when chosen (Settings → Online AI): no local model, no heat.
+  if (settings.get().cloudBackground && cloud.configured) {
+    return (async () => { let t = ''; for await (const d of cloud.chat({ ...opts, signal })) t += d.content || ''; return t; })();
+  }
   return priority.run({ ...opts, purpose: 'background' }, signal);
 }
 async function modelJson(messages, { maxTokens, schema, signal }) {
@@ -842,6 +856,78 @@ async function modelText(messages, maxTokens, { json = null } = {}) {
   const responseFormat = json ? { type: 'json_schema', json_schema: { name: 'out', schema: json } } : undefined;
   return backgroundChat({ messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) });
 }
+// Online AI (lib/cloud.js): Claude through Anthropic's SDK (downloaded to the drive by the setup,
+// models/cloud; node_modules in development), or an OpenAI-compatible service. The API key is
+// kept encrypted on the drive; requests go through the network guard ('cloud' hosts).
+const Cloud = require('./lib/cloud');
+const cloudKeys = new SecretFile({ dir: paths.data, name: 'cloud', cipher: keystore });
+// Each service keeps its own key, so switching between them doesn't lose one.
+const CLOUD_KEY_NAMES = { claude: 'apiKey', gemini: 'geminiKey', openai: 'otherKey' };
+function cloudKey(provider) { try { return cloudKeys.get(CLOUD_KEY_NAMES[provider] || 'apiKey') || ''; } catch { return ''; } }
+function cloudConfig(provider) {
+  const s = settings.get();
+  const p = Cloud.PROVIDERS.includes(provider) ? provider : (Cloud.PROVIDERS.includes(s.cloudProvider) ? s.cloudProvider : 'claude');
+  if (p === 'claude') return { provider: p, apiKey: cloudKey(p), model: s.cloudModel };
+  // PORTABLE_AI_TEST_GEMINI_URL: tests only, a stand-in on this computer (allowed with the Claude one).
+  if (p === 'gemini') return { provider: p, apiKey: cloudKey(p), model: s.geminiModel || '', baseUrl: process.env.PORTABLE_AI_TEST_GEMINI_URL || Cloud.GEMINI_URL };
+  return { provider: p, apiKey: cloudKey(p), model: s.cloudOtherModel || '', baseUrl: s.cloudBaseUrl };
+}
+function allowCloudHost() {
+  const c = cloudConfig('openai');
+  if (!c.baseUrl) return;
+  try { const u = new URL(c.baseUrl); if (u.protocol === 'https:') guard.hosts.cloud.add(u.hostname.toLowerCase()); } catch { /* not an address */ }
+}
+const cloudProviderOf = (p) => (Cloud.PROVIDERS.includes(p) ? p : undefined);
+const cloud = new Cloud.CloudAI({
+  getConfig: cloudConfig,
+  fetchFn: guard.fetcher('cloud', streamingTransport(net)), // answers stream word by word
+  loadSdk: () => {
+    const onDrive = path.join(paths.models, 'cloud', 'node_modules', '@anthropic-ai', 'sdk');
+    return fs.existsSync(onDrive) ? require(onDrive) : require('@anthropic-ai/sdk');
+  },
+  claudeBaseUrl: process.env.PORTABLE_AI_TEST_CLAUDE_URL || null, // tests only: a stand-in for Anthropic's API
+  log: (m) => console.log(m),
+});
+allowCloudHost();
+// The local engine's call shape, answered online (the answer loop doesn't need to know).
+const cloudChat = (opts) => cloud.chat(opts);
+const CLOUD_CONTEXT = 150000; // how much chat is sent (the models take far more; this keeps cost down)
+const CLOUD_ANSWER = 4000;
+const CLOUD_NO_MEMORY = 'Memory: this question is answered by an online AI, and the user hasn\'t chosen to share their memories and notes with it, so you can\'t see or save them here. If they ask you to remember or save something, tell them to ask without "ask Claude" (Aeva on their computer keeps memories), or to allow sharing in Settings → Online AI.';
+function addUsage(sum, u) {
+  if (!u) return sum;
+  const s = sum || { name: u.name, model: u.model, input: 0, output: 0, cost: 0 };
+  s.input += u.input || 0;
+  s.output += u.output || 0;
+  s.cost = u.cost == null || s.cost == null ? null : s.cost + u.cost;
+  s.name = u.name || s.name;
+  return s;
+}
+// The chosen service's state; with a name (the Settings page's tabs), that service's.
+ipcMain.handle('cloud:state', (_e, which) => {
+  const c = cloudConfig(cloudProviderOf(which));
+  const chosen = cloudConfig();
+  return { provider: c.provider, chosen: chosen.provider, model: c.model, baseUrl: c.baseUrl, hasKey: Boolean(c.apiKey), ready: cloud.isReady(cloud.config(c.provider)),
+    configured: cloud.configured, label: cloud.label(), anyReady: Cloud.PROVIDERS.filter((p) => cloud.isReady(cloud.config(p))),
+    claudeModels: Cloud.CLAUDE_MODELS.map(({ id, name, input, output }) => ({ id, name, input, output })), presets: Cloud.PRESETS,
+    sdk: (() => { try { cloud.loadSdk(); return true; } catch { return false; } })() };
+});
+ipcMain.handle('cloud:setKey', (_e, arg) => {
+  const { provider, key } = typeof arg === 'object' && arg ? arg : { provider: undefined, key: arg };
+  const p = cloudProviderOf(provider) || cloudConfig().provider;
+  const k = String(key || '').trim();
+  if (k.length > 400 || /\s/.test(k)) return { ok: false, message: 'That doesn\'t look like an API key.' };
+  try { cloudKeys.set(CLOUD_KEY_NAMES[p], k || null); } catch (err) { return { ok: false, message: `It couldn't be saved: ${err.message}` }; }
+  cloud.client = null;
+  console.log(`[cloud] ${p} API key ${k ? 'saved' : 'removed'}`);
+  return { ok: true };
+});
+ipcMain.handle('cloud:check', async (_e, which) => { allowCloudHost(); return cloud.check(cloudProviderOf(which) || null); });
+ipcMain.handle('cloud:models', async (_e, which) => {
+  allowCloudHost();
+  try { return { ok: true, models: await cloud.listModels(cloudProviderOf(which)) }; } catch (err) { return { ok: false, message: err.message, models: [] }; }
+});
+
 // Background research (lib/research.js): "look into X and let me know".
 const ResearchLib = require('./lib/research');
 const researchStore = (() => {
@@ -1362,10 +1448,10 @@ const remote = new RemoteServer({
         options: state.plan.options.map(({ id, name, tier, sizeGB, fits, note }) => ({ id, name, tier, sizeGB, fits, note })),
       } : null,
     }),
-    chat: ({ history, thinking, voice, follow, template, skill, direct, reply, signal }) => {
+    chat: ({ history, thinking, voice, follow, template, skill, direct, reply, signal, cloud: askCloud }) => {
       const t = template ? templates.get(template) : null;
       if (t && t.screen) { reply({ type: 'error', message: 'That template needs a screenshot of the computer, so it works only there.' }); return null; }
-      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, wake: follow ? 'follow' : false, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false });
+      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, wake: follow ? 'follow' : false, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false, cloud: askCloud === true });
     },
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
     // The phone's start screen: what the computer's widgets show (weather, today's events,
@@ -2253,14 +2339,14 @@ ipcMain.handle('chat:save', async (_e, history) => {
   return true;
 });
 
-ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct }) => {
+ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct, cloud: askCloud }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
-  runChat({ id, history, thinking, reply, wake: byWake === 'follow' ? 'follow' : Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct) });
+  runChat({ id, history, thinking, reply, wake: byWake === 'follow' ? 'follow' : Boolean(byWake), voice: Boolean(byVoice), template: template ? templates.get(String(template)) : null, skill: skill ? skills.get(String(skill)) : null, direct: Boolean(direct), cloud: askCloud === true });
 });
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
 // sources and finally done or error. signal: the caller went away (phone closed).
-async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false }) {
+async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false, cloud: cloudAsked = false }) {
   // A question picked up by the wake word may not have been meant for Aeva. The model is
   // told to answer <ignore/> then; nothing is shown until the start of the answer says which.
   let gate = byWake ? { held: [] } : null;
@@ -2283,8 +2369,19 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     return 'wait';
   };
-  if (state.phase === 'cooling') { reply({ type: 'error', message: 'The AI is paused while the computer cools down. It resumes by itself.' }); return; }
-  if (state.phase !== 'ready') { reply({ type: 'error', message: 'The model is not ready yet.' }); return; }
+  // Online AI (lib/cloud.js): "ask Claude: …", the ☁ button, or every question (Settings).
+  // The words "ask Claude:" are taken off the question; a wake-word check never goes online.
+  const lastUserAsked = [...history].reverse().find((m) => m.role === 'user');
+  const lastTextAsked = lastUserAsked ? [...lastUserAsked.parts].reverse().find((p) => p.type === 'text') : null;
+  const askedCloud = lastTextAsked && !byWake ? Cloud.cloudRequest(lastTextAsked.text) : null;
+  const useCloud = Boolean(askedCloud || cloudAsked || (settings.get().cloudDefault && cloud.configured && byWake !== 'follow' && !byWake));
+  // "ask Gemini: …" goes to Gemini when it is set up, even when Claude is the chosen service.
+  const cloudProvider = useCloud ? cloud.pick(askedCloud && askedCloud.who) : null;
+  if (useCloud && !cloudProvider) { reply({ type: 'error', message: 'Online AI isn\'t set up. Add an API key (and for Gemini, choose a model) in Settings → Online AI.' }); return; }
+  if (askedCloud) history = history.map((m) => (m === lastUserAsked ? { ...m, parts: m.parts.map((p) => (p === lastTextAsked ? { ...p, text: askedCloud.question } : p)) } : m));
+  const shareWithCloud = !useCloud || settings.get().cloudShareMemory === true;
+  if (!useCloud && state.phase === 'cooling') { reply({ type: 'error', message: 'The AI is paused while the computer cools down. It resumes by itself.' }); return; }
+  if (state.phase !== 'ready' && !(useCloud && state.plan)) { reply({ type: 'error', message: 'The model is not ready yet.' }); return; }
   const { plan, hw, inputs } = state;
   const controller = new AbortController();
   let doneSteps = []; // commands already carried out: reported even when the answer is stopped
@@ -2301,7 +2398,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // When the computer is warm, leave a short break between answers so it can cool.
     const level = thermal.level;
     // Keep it cool: at least 5 s between answers, also while the computer is still cool.
-    const wait = lastAnswerEnd + (level === 'hot' ? 20000 : level === 'warm' || settings.get().coolMode ? 5000 : 0) - Date.now();
+    const wait = useCloud ? 0 : lastAnswerEnd + (level === 'hot' ? 20000 : level === 'warm' || settings.get().coolMode ? 5000 : 0) - Date.now(); // online: no local heat
     if (wait > 0) {
       reply({ type: 'status', message: `Letting the computer cool down for ${Math.ceil(wait / 1000)} s…` });
       await new Promise((r) => { const t = setTimeout(r, wait); controller.signal.addEventListener('abort', () => { clearTimeout(t); r(); }); });
@@ -2346,6 +2443,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         console.error(`[habits] ${err.message}`);
       }
     }
+    // Online AI without "share my memories": nothing from the vault or what the user is doing.
+    if (!shareWithCloud) { memoryBlock = CLOUD_NO_MEMORY; notes = ''; }
     const canSearch = Boolean(settings.get().webSearch);
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
@@ -2373,8 +2472,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     };
     if (activeSkill) skillShown();
     const canCalendar = canAct && gcal.connected;
-    const aware = local && awareOn();
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware });
+    const aware = local && awareOn() && shareWithCloud;
+    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware, online: useCloud ? cloud.label(cloudProvider) : '' });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -2427,9 +2526,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // extraTokens: room kept free for the search turns added after the history.
     const build = (extraTokens = 0) => buildMessages({
-      system, history, contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens + extraTokens, liveNote: liveNote(),
+      system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens, liveNote: liveNote(),
     });
     let tokensPerSecond;
+    let cloudUsage = null; // tokens and estimated cost when the online AI answered (lib/cloud.js)
     let firstWordAt = 0;
     const timing = {}; // ms per step before the answer, for aeva.log (numbers only)
     let prompt = null; // what the model read before its first answer round
@@ -2439,7 +2539,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const searchTurns = []; // the answer so far and the results, for the next round
     let privateData = false; // set once calendar events are in this answer
     // Hot: shorter answers, so the processor works for less time.
-    const tierMax = shortVoice ? Math.min(VOICE_MAX_TOKENS, plan.tier.maxAnswerTokens) : maxTokensFor(template, plan.tier.maxAnswerTokens);
+    const answerCap = useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens;
+    const tierMax = shortVoice ? Math.min(VOICE_MAX_TOKENS, answerCap) : maxTokensFor(template, answerCap);
     const maxTokens = thermal.level === 'hot' ? Math.round(tierMax * 0.6) : tierMax;
     const think = thinking && state.features.thinking && thermal.level !== 'hot';
     // Multi-step tasks (lib/steps.js): each command is carried out as soon as it is written,
@@ -2743,7 +2844,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // small model that would only *say* "Opening Spotify" can't leave it undone.
     const checkFacts = canSearch && settings.get().factCheck !== false;
     let decided = false;
-    if ((checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
+    // The online model decides for itself in its answer (its rules have the same tags).
+    if (!useCloud && (checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
       && Decide.worthAsking(realQuestion, { outside: questionHasOutside })) {
       const started = Date.now();
       // A skill named in the question ("use my weekly plan skill") needs no choosing.
@@ -2796,7 +2898,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       let text = '';
       let found = null;
       try {
-        for await (const d of engine.chat({ purpose: 'answer', messages, maxTokens, thinking: think, signal: req.signal })) {
+        for await (const d of (useCloud ? cloudChat : engine.chat)({ purpose: 'answer', messages, maxTokens, thinking: think, signal: req.signal, ...(useCloud ? { provider: cloudProvider } : {}) })) {
+          if (d.usage) cloudUsage = addUsage(cloudUsage, d.usage);
           if (d.tokensPerSecond) tokensPerSecond = d.tokensPerSecond;
           if (!prompt && d.promptMs != null) prompt = { tokens: d.promptTokens, ms: d.promptMs };
           let content = d.content || '';
@@ -2894,7 +2997,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // How long each step before the first word took (numbers only), to find what is slow.
     console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}${shots ? `; ${shots} page screenshot${shots > 1 ? 's' : ''}` : ''}`);
     reply({
-      type: 'done', tokensPerSecond, memory: memoryResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
+      type: 'done', tokensPerSecond, cloud: cloudUsage, memory: memoryResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,
@@ -3076,12 +3179,15 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
+  if ('cloudProvider' in patch && !['claude', 'gemini', 'openai'].includes(patch.cloudProvider)) delete patch.cloudProvider;
+  for (const k of ['cloudModel', 'geminiModel', 'cloudOtherModel']) if (k in patch) patch[k] = String(patch[k] || '').trim().slice(0, 120);
+  if ('cloudBaseUrl' in patch) { const b = String(patch.cloudBaseUrl || '').trim().slice(0, 300); if (b && !/^https:\/\/[^\s/]+/i.test(b)) delete patch.cloudBaseUrl; else patch.cloudBaseUrl = b; }
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;
@@ -3092,6 +3198,7 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('toggleHotkey' in clean || 'screenHotkey' in clean || 'talkHotkey' in clean) registerHotkeys();
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();
+  if (['cloudProvider', 'cloudBaseUrl', 'cloudModel', 'geminiModel', 'cloudOtherModel'].some((k) => k in clean)) { cloud.client = null; allowCloudHost(); }
   if ('sttModel' in clean) { stt.reload(); publish({ stt: sttState() }); }
   if ('browserStaySignedIn' in clean) { if (clean.browserStaySignedIn) browser.save(true); else browser.forgetSaved(); sendBrowserState(); }
   // Keep it cool changes the engine's settings and maybe the model: load it again.

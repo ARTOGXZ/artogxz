@@ -265,6 +265,29 @@ function setTool(sel, on, title, offTitle) {
 }
 
 // The speaker button: whether answers are read aloud.
+// The cloud button: the next questions go to the online AI (Settings > Online AI) while it is on.
+// Shown once an online AI is set up.
+let cloudOn = false;
+let cloudLabel = '';
+function cloudMeta(c) {
+  const cost = c.cost == null ? '' : ` · ~$${c.cost < 0.01 ? c.cost.toFixed(4) : c.cost.toFixed(3)}`;
+  return `☁ ${c.name} · ${(c.input + c.output).toLocaleString()} tokens${cost}`;
+}
+async function refreshCloudButton() {
+  let st = null;
+  try { st = await pai.cloud('state'); } catch { st = null; }
+  const b = $('#btn-cloud');
+  if (!b) return;
+  b.hidden = !(st && st.configured);
+  cloudLabel = st ? st.label : '';
+  if (b.hidden) cloudOn = false;
+  const on = cloudOn || (settings.cloudDefault === true && !b.hidden);
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.title = cloudOn ? `Questions go to ${cloudLabel}. Click to use the model on this computer again.` : `Ask ${cloudLabel} instead of the model on this computer`;
+  const v = $('#v-cloud');
+  if (v) v.textContent = st && st.configured ? (settings.cloudDefault ? `${cloudLabel}, every question` : cloudLabel) : 'Off';
+}
 function updateSpeakButton() {
   const on = Boolean(settings.speakAnswers);
   const b = $('#btn-speak');
@@ -877,6 +900,8 @@ function addMeta(wrap, m) {
       + (m.promptTokens ? `\nBefore writing, the model read ${m.promptTokens.toLocaleString()} tokens (instructions, notes and the chat) in ${secondsLabel(m.promptMs)}.` : '');
     meta.append(w);
   }
+  // Answered online (lib/cloud.js): which model, the tokens, the estimated cost.
+  if (m.cloud) meta.append(el('span', 'cloud-meta', cloudMeta(m.cloud)));
   if (m.tps) meta.append(el('span', null, `${m.tps.toFixed(1)} tokens/s`));
   if (m.stopped) meta.append(el('span', null, m.talkedOver ? 'Stopped: you talked over me' : 'Stopped'));
   if (m.warn) { meta.append(el('span', 'warn', m.warn)); meta.classList.add('show'); }
@@ -1200,7 +1225,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   const isSkill = Boolean(tpl && tpl.kind === 'skill');
   const direct = directSearchOnce;
   directSearchOnce = false;
-  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct);
+  pai.send(id, PaiDoTags.forModel(history), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake);
   return { msg: userMsg, el: userEl };
 }
 
@@ -1306,7 +1331,7 @@ pai.onChat((ev) => {
     const why = (e) => ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[e] || `Couldn't save to the vault: ${e}`);
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
-      tps: ev.tokensPerSecond, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), talkedOver: Boolean(ev.stopped && Date.now() - lastBargeAt < 5000), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
+      tps: ev.tokensPerSecond, cloud: ev.cloud || null, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), talkedOver: Boolean(ev.stopped && Date.now() - lastBargeAt < 5000), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
       actions: ev.actions || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
@@ -1925,6 +1950,7 @@ function renderPage(name) {
   if (name === 'accounts') renderAccountsPage();
   if (name === 'network') renderNetworkPage();
   if (name === 'browser' && typeof renderBrowserPage === 'function') renderBrowserPage();
+  if (name === 'cloud' && typeof renderCloudPage === 'function') renderCloudPage();
   if (name === 'answers') {
     const f = app.features || {};
     $('#set-thinking').checked = Boolean(settings.thinking);
@@ -2409,6 +2435,7 @@ async function saveSetting(patch) {
   settings = await pai.setSettings(patch);
   listener.refresh().catch(() => {});
   applyMotion();
+  if (Object.keys(patch).some((k) => /^cloud|^geminiModel$/.test(k))) refreshCloudButton();
   setTimeout(() => { renderHotkeyStatus(); refreshSettings(true); if (!$('#sheet-settings').hidden && navStack[navStack.length - 1] === 'appearance') renderPage('appearance'); }, 50);
 }
 
@@ -2674,6 +2701,12 @@ $('#btn-attach').onclick = () => $('#file-input').click();
 $('#file-input').onchange = (e) => { [...e.target.files].forEach(addFile); e.target.value = ''; };
 $('#btn-mic').onclick = toggleMic;
 $('#btn-hush').onclick = () => { speaker.stop(); endVoice(); };
+$('#btn-cloud').onclick = () => {
+  if (settings.cloudDefault === true) { toast(`Every question goes to ${cloudLabel}. Change it in Settings → Online AI.`, 'info', 3500); return; }
+  cloudOn = !cloudOn;
+  refreshCloudButton();
+  toast(cloudOn ? `Questions now go to ${cloudLabel} (online).` : 'Questions go to the model on this computer again.', 'info', 2500);
+};
 $('#btn-speak').onclick = async () => {
   const on = !settings.speakAnswers;
   await saveSetting({ speakAnswers: on });
@@ -2760,6 +2793,7 @@ $('#btn-loc-auto').onclick = async () => {
 (async () => {
   settings = await pai.getSettings();
   history = (await pai.loadChat()) || [];
+  refreshCloudButton();
   pai.onState(applyState);
   applyState(await pai.getState());
   renderHistory();

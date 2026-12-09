@@ -86,6 +86,7 @@
         <button class="icon tool" id="btn-screen" aria-label="Ask about my screen"><svg viewBox="0 0 24 24"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="2.6"/></svg></button>
         <button class="icon tool" id="btn-template" aria-label="Templates" title="Templates (or type / )"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg></button>
         <button class="icon tool" id="btn-attach" aria-label="Attach a file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button class="icon tool" id="btn-cloud" aria-pressed="false" aria-label="Ask the online AI" hidden><svg viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.2A3.5 3.5 0 0 0 7 18.5z"/></svg></button>
         <button class="icon tool" id="btn-speak" aria-pressed="false" aria-label="Speak answers"><svg class="i-on" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="i-off" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
         <div class="field-wrap">
           <textarea id="input" rows="1" placeholder="Ask anything" spellcheck="true" aria-label="Message"></textarea>
@@ -121,6 +122,7 @@
             <button class="cell link" data-goto="automations"><span class="tile t-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9 3.5h6"/></svg></span><span class="label">Automations</span><span class="value" id="v-automations"></span></button>
             <button class="cell link" data-goto="skills"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M9 4.5h6v3a3 3 0 0 1-6 0z"/><path d="M12 10.5V14M7.5 19.5h9M9 14h6l1.5 5.5h-9z"/></svg></span><span class="label">Skills</span><span class="value" id="v-skills"></span></button>
             <button class="cell link" data-goto="browser"><span class="tile t-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span><span class="label">Browser</span><span class="value" id="v-browser"></span></button>
+            <button class="cell link" data-goto="cloud"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.2A3.5 3.5 0 0 0 7 18.5z"/></svg></span><span class="label">Online AI</span><span class="value" id="v-cloud"></span></button>
             <button class="cell link" data-goto="answers"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M4.5 6.5h15M4.5 12h10M4.5 17.5h12"/></svg></span><span class="label">Answers</span><span class="value" id="v-answers"></span></button>
             <button class="cell link" data-goto="shortcuts"><span class="tile t-gray"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17 10.5h.01M8 14h8"/></svg></span><span class="label">Keyboard shortcuts</span><span class="value" id="v-shortcuts"></span></button>
             <button class="cell link" data-goto="appearance"><span class="tile t-teal"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v15a7.5 7.5 0 0 0 0-15z" fill="currentColor"/></svg></span><span class="label">Appearance</span><span class="value" id="v-appearance"></span></button>
@@ -267,6 +269,10 @@
           <div id="activity-body"></div>
         </div>
 
+        <div class="page" data-page="cloud" data-title="Online AI">
+          <div id="cloud-body"></div>
+        </div>
+
         <div class="page" data-page="automations" data-title="Automations">
           <div id="automations-body"></div>
         </div>
@@ -356,5 +362,6 @@
   <script src="voice.js"></script>
   <script src="mail-ui.js"></script>
   <script src="browser-ui.js"></script>
+  <script src="cloud-ui.js"></script>
 </body>
 </html>

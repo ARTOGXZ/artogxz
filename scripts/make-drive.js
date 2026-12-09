@@ -50,6 +50,7 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
   --stt-fast-only    Only the small speech-to-text model (${Math.round(catalog.stt.sizeGB * 1000)} MB, less accurate), not Parakeet (${Math.round(catalog.sttAccurate.sizeGB * 1000)} MB)
   --no-tor           Skip Tor (about 10 MB a platform); searches then can't hide your IP address
   --no-wake          Skip the wake word runtime ("Aeva"; ${Math.round(catalog.wake.sizeGB * 1000)} MB)
+  --no-cloud         Skip the Claude connection (online AI; under 10 MB). Gemini and others need nothing extra
   --no-speaker       Skip voice recognition (answering only your voice; about ${Math.round(catalog.speaker.sizeGB * 1000)} MB)
   (Every download is checked against the SHA-256 pinned in app/catalog.json.)
   --yes              Don't ask before starting`);
@@ -57,7 +58,7 @@ ${catalog.models.map((m) => `                       ${m.id.padEnd(16)} ${m.tier.
 }
 
 function parseArgs(argv) {
-  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, sttAccurate: true, tor: true, speaker: true };
+  const opts = { label: DEFAULT_LABEL, platforms: DEFAULT_PLATFORMS, models: 'default', engineTag: catalog.engine.tag, yes: false, target: null, voice: true, wake: true, embed: true, stt: true, sttAccurate: true, tor: true, speaker: true, cloud: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (!v) usage(`${a} needs a value`); return v; };
@@ -68,6 +69,7 @@ function parseArgs(argv) {
     else if (a === '--no-voice') opts.voice = false;
     else if (a === '--no-wake') opts.wake = false;
     else if (a === '--no-speaker') opts.speaker = false;
+    else if (a === '--no-cloud') opts.cloud = false;
     else if (a === '--no-embed') opts.embed = false;
     else if (a === '--no-stt') opts.stt = false;
     else if (a === '--stt-fast-only') opts.sttAccurate = false;
@@ -273,6 +275,39 @@ async function installSpeaker(dir, platforms) {
   await download(s.model.url, path.join(dir, s.model.file), { size: s.model.size, sha256: s.model.sha256, label: 'voice recognition model' });
 }
 
+// The Claude connection (app/lib/cloud.js): Anthropic's SDK and the packages it loads, each
+// checked against the integrity hash pinned in the catalog, as node_modules/<name>/ so they find
+// each other. Type definitions, source maps and the ES-module copies aren't needed and are skipped.
+async function installCloud(dir) {
+  const c = catalog.cloud;
+  for (const pkg of c.packages) {
+    const to = path.join(dir, ...pkg.npm.split('/'));
+    const stamp = path.join(to, '.source');
+    let had = '';
+    try { had = fs.readFileSync(stamp, 'utf8').trim(); } catch { /* not there */ }
+    if (had === `${pkg.npm}@${pkg.version}`) { console.log(`  ${pkg.npm}: already on the drive`); continue; }
+    const base = pkg.npm.split('/').pop();
+    const url = `https://registry.npmjs.org/${pkg.npm}/-/${base}-${pkg.version}.tgz`;
+    process.stdout.write(`  ${pkg.npm}: downloading... `);
+    const res = await fetchWithRetry(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const [algo, hash] = pkg.integrity.split('-');
+    if (crypto.createHash(algo).update(buf).digest('base64') !== hash) throw new Error(`${pkg.npm}: checksum mismatch, run again`);
+    fs.rmSync(to, { recursive: true, force: true });
+    for (const e of readTgz(buf)) {
+      const rel = e.name.replace(/^package\//, '');
+      if (!rel || rel.split(/[\\/]/).some((x) => x === '..' || x === '') || path.isAbsolute(rel)) continue; // nothing outside its folder
+      if (/\.(map|d\.ts|d\.mts|d\.cts|mjs|mts|ts)$/.test(rel)) continue;
+      const dest = path.join(to, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, e.data);
+    }
+    fs.writeFileSync(stamp, `${pkg.npm}@${pkg.version}\n`);
+    console.log('ok');
+  }
+}
+
 // Into an empty folder, refusing anything that would land outside it (scripts/safe-unzip.js).
 async function unzipTo(zipFile, destDir) {
   fs.rmSync(destDir, { recursive: true, force: true });
@@ -467,6 +502,8 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
   if (opts.wake || opts.stt) await installWake(path.join(sys, 'models', 'wake'));
   // Voice recognition: answering only the owner's voice (Settings → Voice).
   if (opts.speaker) await installSpeaker(path.join(sys, 'models', 'speaker'), opts.platforms);
+  // Online AI (Settings → Online AI): Anthropic's SDK for Claude, loaded from the drive.
+  if (opts.cloud) await installCloud(path.join(sys, 'models', 'cloud', 'node_modules'));
   // Speech-to-text: Moonshine tiny (fast) and Parakeet (accurate; not with --stt-fast-only).
   if (opts.stt) {
     for (const s of [catalog.stt, opts.sttAccurate ? catalog.sttAccurate : null].filter(Boolean)) {
@@ -516,4 +553,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { installSpeaker }; // for a check of the voice-recognition download
+module.exports = { installSpeaker, installCloud }; // for checks of the voice-recognition and Claude downloads

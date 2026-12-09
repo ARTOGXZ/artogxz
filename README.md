@@ -310,6 +310,18 @@ Aeva speaks up by herself, once each: 10 minutes before a calendar event starts 
 
 When a smaller model than this computer can run is in use, Aeva says why as soon as it loads, once: "Keep it cool" is on, it was chosen in Settings → This device, the computer got hot, or the bigger model failed to load (with the reason). The button switches to the bigger model, or tries loading it again (`smallerWhy` in `app/lib/catalog.js`).
 
+### Online AI: Claude, Gemini and others (Settings → Online AI)
+
+Aeva answers on this computer by default. For a question that needs more, it can use a paid online AI with your own API key:
+
+- **Claude** (Anthropic): Opus 5.5, Sonnet 5.5 or Haiku 5.5, through Anthropic's official SDK (the drive setup downloads it into `Aeva System/models/cloud/`, checked against hashes pinned in `app/catalog.json`; `--no-cloud` skips it). Thinking is on and its effort follows Thinking mode. If a model declines a question, a fallback model answers it on Anthropic's side (Opus and Sonnet; not Haiku). Key: platform.claude.com → API keys. API use is billed separately from a claude.ai Pro or Max plan, which other apps can't use.
+- **Gemini** (Google): through Google's OpenAI-compatible API. The model list comes from Google for your key, so new models show up without an update. Thinking mode asks Gemini to think more. Key: aistudio.google.com → Get API key. On the free tier Google may use what you send to improve its products; a Google AI Pro subscription doesn't include API use.
+- **Other**: any OpenAI-compatible service (OpenAI, OpenRouter, Mistral, Groq…): its https address and model name.
+
+Each service keeps its own key, encrypted on the drive. One question at a time: say "ask Claude: …" or "ask Gemini: …" (that service answers if it is set up, even when another is chosen), or press ☁ next to the message box; or turn on "Use it for every question". Wake-word checks always stay on this computer. Each online answer shows the model, the tokens used and, for Claude, the estimated cost at list prices.
+
+What is sent: the question and the chat, the time, your approximate city and the weather, and a screenshot or file when the question has one. Memories, notes, habits and what you're doing are sent only with "Share my memories and notes with it". "Use it for research, digests and the morning summary" moves that background work online too (no heat on this computer). Settings → Online AI is locked with the Aeva password like the rest of Settings. Answers stream word by word through Aeva's network guard, which only reaches the chosen services (`app/lib/cloud.js`, `app/lib/netguard.js`).
+
 ### Your questions first
 
 The engine answers one request at a time. Background work (the morning summary, digests, research, scheduled mails) waits while a question is being answered, on this computer or a phone, and a question that arrives while background work is running stops it; that step is done again right after (`app/lib/priority.js`). Before this, a phone question asked during background research waited behind it with only the typing dots showing.

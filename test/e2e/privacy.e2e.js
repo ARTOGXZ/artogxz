@@ -68,6 +68,19 @@ const PW = 'correct horse battery';
     assert.strictEqual(timers[0].text, 'call the bank about my loan');
     assert.ok((await cookies()).includes('SID'), 'signed in again');
     ok('unlocked: the reminder\'s text and the sign-ins are back');
+
+    // A plain Work file left from before (an older version, or made before the vault): moved in on unlock.
+    await win.evaluate(() => pai.vault('lock'));
+    await win.waitForTimeout(400);
+    fs.writeFileSync(plain, JSON.stringify({ v: 1, docs: [{ id: 'old1', name: 'old notes.md', lang: 'markdown', text: 'left over', updated: 1 }], active: 'old1' }));
+    fs.writeFileSync(path.join(dataDir, 'chats', 'current.json'), JSON.stringify([{ role: 'user', parts: [{ type: 'text', text: 'an old question' }], display: { text: 'an old question' } }, { role: 'assistant', parts: [{ type: 'text', text: 'an old answer' }], display: { text: 'an old answer' } }]));
+    await win.evaluate((pw) => pai.vault('unlock', pw), PW);
+    await win.waitForTimeout(1500);
+    assert.ok(!fs.existsSync(plain) && !fs.existsSync(path.join(dataDir, 'chats', 'current.json')), 'plain files removed');
+    const names = (await win.evaluate(() => pai.work('load'))).docs.map((d) => d.name);
+    assert.deepStrictEqual(names, ['secret plan.md', 'old notes.md']);
+    assert.ok(await win.evaluate(() => ws.docs.some((d) => d.name === 'old notes.md')), 'shown in the Work tab');
+    ok('plain Work documents and a chat left on the drive are moved into the vault when it is unlocked (the plain files removed)');
   } finally {
     await app.close();
   }

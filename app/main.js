@@ -356,12 +356,8 @@ const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by
 // With a model that leaves less room than that, the fast one is used: with both, a Mac
 // running the 12B model could run out of memory and everything slowed down (opening the
 // browser on top of it froze the screen).
-const STT_ACCURATE_GB = 1.1;
-const SYSTEM_GB = 6; // macOS or Windows, Electron's windows, the voice, the browser, other apps
 function sttAccurateFits() {
-  const total = require('os').totalmem() / 2 ** 30;
-  const model = state.plan && state.plan.model ? Number(state.plan.model.needGB) || 0 : 0;
-  return total - model - SYSTEM_GB >= STT_ACCURATE_GB;
+  return require('./lib/stt').accurateFits({ totalGB: require('os').totalmem() / 2 ** 30, modelGB: state.plan && state.plan.model ? state.plan.model.needGB : 0 });
 }
 const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' || !sttAccurateFits() ? 'fast' : 'accurate') });
 // The Mac's own speech recognition (lib/macspeech.js), when chosen in Settings → Voice and set up.
@@ -1923,6 +1919,27 @@ async function boot() {
   }
 }
 
+// Diagnostics for aeva.log (numbers only): when Aeva's main process was held up for over a second
+// (the window can't redraw then), with how much memory the app and the computer have, so a freeze
+// can be matched to memory running short.
+function memoryLine() {
+  let appMB = 0;
+  try { appMB = Math.round(app.getAppMetrics().reduce((n, m) => n + ((m.memory && m.memory.workingSetSize) || 0), 0) / 1024); } catch { /* not yet */ }
+  const os = require('os');
+  const freeGB = (os.freemem() / 1073741824).toFixed(1);
+  const totalGB = Math.round(os.totalmem() / 1073741824);
+  return `Aeva's windows and helpers ${appMB} MB, the AI engine not counted; computer: ${freeGB} GB free of ${totalGB} GB`;
+}
+{
+  let last = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    const stalled = now - last - 500;
+    last = now;
+    if (stalled > 1000) console.log(`[perf] the app was held up for ${(stalled / 1000).toFixed(1)} s; ${memoryLine()}`);
+  }, 500).unref();
+}
+
 engine.on('loading', (s) => publish({ loadSeconds: s }));
 // Free the memory when unused (Settings → This device): the model is unloaded after a while
 // with no questions or background work, and loaded again by the next one (lib/engine.js sleep).
@@ -1962,6 +1979,10 @@ function onScreen(p) {
     return p.x >= a.x - 8 && p.y >= a.y - 8 && p.x + ORB <= a.x + a.width + 8 && p.y + ORB <= a.y + a.height + 8;
   });
 }
+
+// Spell checking on Windows and Linux would download Chromium's dictionaries from Google
+// (redirector.gvt1.com): off in every session the app makes, from the moment it is made.
+if (process.platform !== 'darwin') app.on('session-created', (ses) => { try { ses.setSpellCheckerEnabled(false); } catch { /* not ready */ } });
 
 // Any window or view: no <webview> tags, and no new windows unless code below allows one
 // (the main window and the browser pane set their own handlers after this).
@@ -2124,7 +2145,9 @@ async function setBrowserPane(open) {
     browserHome = x !== b.x ? { from: b.x, to: x } : null;
     win.setBounds({ x, y: b.y, width, height: b.height });
     win.webContents.send('browser:layout', { open: true });
+    const t0 = Date.now();
     await browser.attach();
+    console.log(`[browser] opened in ${Date.now() - t0} ms; ${memoryLine()}`);
     return true;
   }
   if (!open && browser.isOpen) {
@@ -2157,6 +2180,7 @@ ipcMain.handle('browser:toggle', (_e, open) => setBrowserPane(open == null ? !br
 // window is resized (the mouse stays with Aeva's page) and comes back at the end.
 const BROWSER_SNAP_W = 320;
 let browserDrag = null;
+const DRAG_RESIZE_MS = 33;
 function dragWidth(d, dx) {
   return Math.max(0, Math.min(d.maxBw, Math.round(d.bw + dx)));
 }
@@ -2176,13 +2200,24 @@ async function browserDragStep(phase, dx, from) {
   if (!browserDrag) return;
   const d = browserDrag;
   if (phase === 'move') {
-    const bw = dragWidth(d, Number(dx) || 0);
-    const show = bw > 40;
-    if (show !== d.shown) { d.shown = show; win.webContents.send('browser:layout', { open: show, dragging: true }); }
-    win.setBounds({ x: d.b.x, y: d.b.y, width: show ? PANEL_W + BROWSER_GAP + bw : PANEL_OUTER, height: d.b.height });
+    // At most about 30 window resizes a second, with the latest position: on a Mac, resizing a
+    // see-through window every frame can hold up everything else (the screen stutters).
+    d.pending = Number(dx) || 0;
+    if (d.timer) return;
+    const apply = () => {
+      if (browserDrag !== d || d.pending == null) { d.timer = null; return; }
+      const bw = dragWidth(d, d.pending);
+      d.pending = null;
+      const show = bw > 40;
+      if (show !== d.shown) { d.shown = show; win.webContents.send('browser:layout', { open: show, dragging: true }); }
+      win.setBounds({ x: d.b.x, y: d.b.y, width: show ? PANEL_W + BROWSER_GAP + bw : PANEL_OUTER, height: d.b.height });
+      d.timer = setTimeout(apply, DRAG_RESIZE_MS);
+    };
+    apply();
     return;
   }
   // end: dx is null for a click without a drag
+  clearTimeout(d.timer);
   browserDrag = null;
   if (dx == null) {
     if (from === 'strip' && !d.open) await setBrowserPane(true);

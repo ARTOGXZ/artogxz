@@ -27,6 +27,13 @@ function systemVoiceFor(text) {
 // interrupting compares the microphone with it, so her own voice leaking back from the
 // speakers isn't taken for someone talking over her (listen.js, BargeIn).
 const outMeter = { ctx: null, analyser: null, buf: null, recent: [], timer: null };
+function meterDone(audio) {
+  if (!audio || !audio.meterSource) return;
+  try { audio.meterSource.disconnect(); } catch { /* already */ }
+  audio.meterSource = null;
+  try { audio.removeAttribute('src'); audio.load(); } catch { /* gone */ }
+}
+
 function meterAudio(audio) {
   try {
     if (!outMeter.ctx) {
@@ -38,7 +45,10 @@ function meterAudio(audio) {
     }
     // Routed through a stopped audio context the voice would be silent: play it directly then.
     if (outMeter.ctx.state !== 'running') { outMeter.ctx.resume().catch(() => {}); return false; }
-    outMeter.ctx.createMediaElementSource(audio).connect(outMeter.analyser);
+    // Kept on the element so it can be disconnected when the sentence ends (meterDone); otherwise
+    // every sentence's audio stays connected to the context, and in memory.
+    audio.meterSource = outMeter.ctx.createMediaElementSource(audio);
+    audio.meterSource.connect(outMeter.analyser);
     if (!outMeter.timer) {
       outMeter.timer = setInterval(() => {
         outMeter.analyser.getFloatTimeDomainData(outMeter.buf);
@@ -130,6 +140,7 @@ class Speaker {
         await done;
       } catch { /* no audio output */ } finally {
         URL.revokeObjectURL(url);
+        meterDone(a);
         if (this.audio === a) { this.audio = null; outMeter.recent = []; }
       }
       return;

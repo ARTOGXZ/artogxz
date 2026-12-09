@@ -209,4 +209,12 @@ class Transcriber extends EventEmitter {
   }
 }
 
-module.exports = { Transcriber, findModel, findModels, pickModel, hasAsrRuntime, trimSilence, MODEL_FILES, PARAKEET_FILES, KINDS };
+// Whether the accurate model (Parakeet, about 1 GB in use) fits next to the AI model: what is left
+// after the model and the rest (the system, Aeva's windows, the voice, the browser, other apps).
+const STT_ACCURATE_GB = 1.1;
+const SYSTEM_GB = 6;
+function accurateFits({ totalGB, modelGB }) {
+  return Number(totalGB) - (Number(modelGB) || 0) - SYSTEM_GB >= STT_ACCURATE_GB;
+}
+
+module.exports = { accurateFits, STT_ACCURATE_GB, SYSTEM_GB, Transcriber, findModel, findModels, pickModel, hasAsrRuntime, trimSilence, MODEL_FILES, PARAKEET_FILES, KINDS };

@@ -87,3 +87,30 @@ test('writes down a spoken sentence', { skip: !process.env.PORTABLE_AI_STT_DIR &
   assert.match(two[1].toLowerCase(), /great day/);
   t.stop();
 });
+
+test('stt: the accurate model only when it fits next to the AI model', () => {
+  const { accurateFits } = require('../app/lib/stt');
+  assert.strictEqual(accurateFits({ totalGB: 16, modelGB: 9 }), false, '16 GB with the 12B: no');
+  assert.strictEqual(accurateFits({ totalGB: 16, modelGB: 6 }), true, '16 GB with E4B: yes');
+  assert.strictEqual(accurateFits({ totalGB: 8, modelGB: 4 }), false, '8 GB: no');
+  assert.strictEqual(accurateFits({ totalGB: 32, modelGB: 17 }), true, '32 GB with the 26B: yes');
+});
+
+test('stt: unloaded after the idle time unused, not while a recording is being written down', async () => {
+  const { Transcriber } = require('../app/lib/stt');
+  const logs = [];
+  const t = new Transcriber({ modelsDir: '/nowhere', idleMs: 40, log: (m) => logs.push(m) });
+  let terminated = 0;
+  t.worker = { terminate: () => { terminated++; } };
+  t.ready = true;
+  t.waiting.set(1, {});
+  t.touch();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.strictEqual(terminated, 0, 'busy: kept');
+  t.waiting.clear();
+  t.touch();
+  await new Promise((r) => setTimeout(r, 80));
+  assert.strictEqual(terminated, 1);
+  assert.strictEqual(t.ready, false);
+  assert.match(logs.join('\n'), /unloaded after/);
+});

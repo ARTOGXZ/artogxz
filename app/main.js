@@ -476,7 +476,37 @@ async function refreshSituationCalendar() {
   }
 }
 // A heads-up: a notification, a toast, and said out loud when the user is at the computer.
+// The screen is locked (or the computer is asleep): nothing is said or shown until it's unlocked.
+// Typing the password at the lock screen counts as being back, so without this the welcome
+// played before the user had even signed in. Electron reports lock and unlock on macOS and
+// Windows; getSystemIdleState also says 'locked' where it can, in case an event was missed.
+let screenLockedFlag = false;
+const afterUnlock = new Map(); // key -> { run, until }
+// Tests only: PORTABLE_AI_TEST_IDLE_STATE stands in for what the system reports (a test machine
+// reports 'idle' at what the test calls the lock screen; a Mac reports 'locked').
+function systemIdleState() {
+  if (process.env.PORTABLE_AI_TEST_IDLE_STATE) return process.env.PORTABLE_AI_TEST_IDLE_STATE;
+  try { return powerMonitor.getSystemIdleState(1); } catch { return 'unknown'; }
+}
+function screenLocked() {
+  return screenLockedFlag || systemIdleState() === 'locked';
+}
+function whenUnlocked(key, run, keepMs = 30 * 60 * 1000) {
+  afterUnlock.set(key, { run, until: Date.now() + keepMs });
+}
+function flushAfterUnlock() {
+  if (screenLocked() || !afterUnlock.size) return;
+  const due = [...afterUnlock.values()];
+  afterUnlock.clear();
+  for (const x of due) if (Date.now() <= x.until) Promise.resolve().then(x.run).catch((err) => console.log(`[heads-up] after unlock: ${err.message}`));
+}
 function sayHeadsUp(n) {
+  // Locked: kept until the screen is unlocked (a calendar heads-up only while the event hasn't started).
+  if (screenLocked()) {
+    console.log(`[heads-up] ${n.kind} kept until the screen is unlocked`);
+    whenUnlocked(n.key || n.kind, () => { if (!n.startsAt || n.startsAt > Date.now()) sayHeadsUp(n); });
+    return;
+  }
   console.log(`[heads-up] ${n.kind}`); // not the event's title: the log is plain text on the drive
   try {
     if (Notification.isSupported()) {
@@ -500,6 +530,16 @@ async function maybeWelcome() {
   const b = situation.back;
   if (!b || b.at === lastBackAt) return;
   lastBackAt = b.at;
+  // Back at the lock screen isn't back yet: the reminders and the welcome wait for the unlock,
+  // and the welcome is made then (the weather and calendar as they are at that moment).
+  if (screenLocked()) {
+    console.log('[heads-up] back at the lock screen: the welcome waits for the unlock');
+    whenUnlocked('welcome-back', () => welcomeNow(b), 15 * 60 * 1000);
+    return;
+  }
+  await welcomeNow(b);
+}
+async function welcomeNow(b) {
   actions.fireMoment({ back: true }); // reminders for "when I'm back"
   if (settings.get().headsUp === false) return;
   await refreshSituationCalendar(); // the computer may have slept: read the calendar again first
@@ -507,6 +547,8 @@ async function maybeWelcome() {
   const n = welcomeBriefing({
     now: Date.now(), awayMs: b.awayMs, weather: snap.weather && !snap.weather.stale ? snap.weather.card : null,
     events: gcal.connected ? situation.events : null, reminders: actions.list().filter((t) => t.kind === 'remind'),
+    // What Aeva finished while the user was away.
+    ready: research.list().filter((r) => r.ok && !r.seen && Date.parse(r.at) > Date.now() - b.awayMs - 60000).map((r) => r.topic),
   });
   if (n) sayHeadsUp(n);
 }
@@ -558,6 +600,11 @@ let situationTick = 0;
 let lastFrontApp = '';
 function pollSituation() {
   if (process.env.PORTABLE_AI_TEST_FRONT_APP) situation.noteFront(process.env.PORTABLE_AI_TEST_FRONT_APP);
+  // Tests only: "the user came back after 2 hours", once, when the file named here appears.
+  if (process.env.PORTABLE_AI_TEST_BACK && fs.existsSync(process.env.PORTABLE_AI_TEST_BACK)) {
+    fs.rmSync(process.env.PORTABLE_AI_TEST_BACK, { force: true });
+    situation.back = { awayMs: 2 * 60 * 60 * 1000, at: Date.now() };
+  }
   if (awareOn() || settings.get().headsUp !== false) {
     // Reminders for "when I open Figma" go off when that app comes to the front (Mac).
     situation.pollFront().then(() => {
@@ -572,6 +619,12 @@ function pollSituation() {
   if (situationTick % 24 === 1) situation.pollBattery().catch(() => {}); // every 2 minutes
   if (situationTick % 60 === 1) refreshSituationCalendar(); // every 5 minutes
   if (situationTick % 6 === 0) checkHeadsUp(); // every 30 s
+  // The lock state as the system reports it now: corrects a missed unlock event (or a computer
+  // without a password, which may never send one), then says what waited for the unlock.
+  const lockState = systemIdleState();
+  if (lockState === 'locked') screenLockedFlag = true;
+  else if (lockState === 'active' || lockState === 'idle') screenLockedFlag = false;
+  flushAfterUnlock();
 }
 
 // The same search without Tor: only for a question the user chose to search directly once,
@@ -3851,6 +3904,9 @@ if (!app.requestSingleInstanceLock()) {
     // Timers and reminders count by the clock, not by the time the computer was awake.
     for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => actions.resync());
     powerMonitor.on('lock-screen', () => { if (autoLockOn()) lockVault('the computer was locked'); });
+    // Heads-ups and the welcome wait while the screen is locked (screenLocked).
+    for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => { screenLockedFlag = true; });
+    powerMonitor.on('unlock-screen', () => { screenLockedFlag = false; setTimeout(flushAfterUnlock, 1500); });
     powerMonitor.on('suspend', () => { if (autoLockOn()) lockVault('the computer went to sleep'); });
     thermal.pm = powerMonitor;
     thermal.start();

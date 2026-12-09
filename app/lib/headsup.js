@@ -45,7 +45,7 @@ class HeadsUp {
       const where = plainTitle(e.location || '');
       const place = e.location ? ` at ${where}` : '';
       out.push({
-        key, kind: 'calendar',
+        key, kind: 'calendar', startsAt: start,
         title: `${title} at ${clock(start)}`,
         body: `Starts in ${minutesWord(start - t)}${place}.`,
         said: `Heads up: ${title} starts in ${minutesWord(start - t)}${place}.`,
@@ -82,7 +82,7 @@ class HeadsUp {
 //   now: ms; awayMs: how long they were away; weather: live.snapshot().weather.card or null;
 //   events: upcoming events (null when the calendar isn't connected); reminders: [{ text, due }].
 const WELCOME_AWAY_MS = 60 * 60 * 1000;
-function welcome({ now, awayMs, weather = null, events = null, reminders = [] }) {
+function welcome({ now, awayMs, weather = null, events = null, reminders = [], ready = [] }) {
   if (!(awayMs >= WELCOME_AWAY_MS)) return null;
   const d = new Date(now);
   const h = d.getHours();
@@ -113,6 +113,9 @@ function welcome({ now, awayMs, weather = null, events = null, reminders = [] })
   }
   const rem = (reminders || []).filter((r) => r && r.due > now && r.due <= end.getTime()).sort((a, b) => a.due - b.due);
   if (rem.length) parts.push(`Reminder${rem.length > 1 ? 's' : ''} later: ${rem.slice(0, 2).map((r) => `${plainTitle(r.text)} at ${clock(r.due)}`).join('; ')}.`);
+  // What Aeva finished while the user was away (background research).
+  const done = (ready || []).filter(Boolean).slice(0, 2).map(plainTitle);
+  if (done.length) parts.push(`While you were away I finished looking into ${done.join(' and ')}. Say "show me what you found".`);
   if (parts.length === 1) return null; // nothing to tell beyond hello
   const said = parts.join(' ');
   return { key: `welcome:${now}`, kind: 'welcome', title: overnight ? 'Good morning' : 'Welcome back', body: parts.slice(1).join(' '), said };

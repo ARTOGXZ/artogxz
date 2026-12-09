@@ -320,3 +320,8 @@ test('situation: "improve this" means the screen while the user is in another ap
   t = 300000;
   assert.strictEqual(s.inOtherApp(120000), false);
 });
+
+test('welcome back: mentions research finished while the user was away', () => {
+  const n = welcome({ now: new Date(2026, 11, 9, 15, 0).getTime(), awayMs: 2 * 60 * MIN, weather: null, events: null, ready: ['the best 3D printers under $500'] });
+  assert.strictEqual(n.said, 'Welcome back. Good afternoon. While you were away I finished looking into the best 3D printers under $500. Say "show me what you found".');
+});

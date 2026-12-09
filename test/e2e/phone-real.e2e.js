@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const http = require('http');
 
 const REPO = path.join(__dirname, '..', '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-phone-real-e2e-'));
@@ -33,14 +34,21 @@ function png(w, h) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// A stand-in for the search service, for the background research.
+const search = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html' });
+  res.end('<div class="result"><h2 class="result__title"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fp">Printers</a></h2><a class="result__snippet">A printer.</a></div>');
+});
+
 (async () => {
+  await new Promise((r) => search.listen(0, '127.0.0.1', r));
   const photo = path.join(root, 'photo.png');
   fs.writeFileSync(photo, png(4032, 3024)); // a full-size phone photo (12 MP)
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false, remoteAccess: true, remotePort: PORT }));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: true, remoteAccess: true, remotePort: PORT }));
   const app = await _electron.launch({
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2' },
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '60', PORTABLE_AI_SEARCH_DDG: `http://127.0.0.1:${search.address().port}/ddg` },
   });
   const win = await app.firstWindow();
   win.on('pageerror', (e) => console.log('app pageerror:', e.message));
@@ -89,11 +97,31 @@ function png(w, h) {
     const sent = await phone.evaluate(() => { const m = [...document.querySelectorAll('.msg.user img')].pop(); return m ? [m.naturalWidth, m.naturalHeight] : null; });
     assert.ok(sent && Math.max(...sent) === 1280, `the photo was made smaller on the phone: ${JSON.stringify(sent)}`);
     ok('a full-size photo is made smaller on the phone (1280 px), reaches the model, and gets an answer');
+    // Questions first: background research is running on the computer when the phone asks.
+    await win.evaluate(() => { openPanelAndFocus(); document.querySelector('#input').value = 'look into the best 3D printers under 500 dollars and let me know'; send(); });
+    const logFile = path.join(dataDir, 'logs', 'aeva.log');
+    const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '');
+    for (let i = 0; i < 40 && !/\[research\] started/.test(log()); i++) await phone.waitForTimeout(250);
+    await phone.waitForTimeout(300); // the research is planning its searches with the model now
+    const asked = Date.now();
+    await phone.fill('#input', 'are you there');
+    await phone.click('#btn-send');
+    a = await waitAnswer(/You said: are you there/);
+    assert.match(a, /You said: are you there/, a);
+    let paused = /\[engine\] background work paused for a question/.test(log());
+    ok(`with background research running, the phone's question was answered in ${((Date.now() - asked) / 1000).toFixed(1)} s${paused ? ' (the research paused for it)' : ' (the research was between model steps)'}`);
+    for (let i = 0; i < 240 && !/\[research\] (done|didn't work)/.test(log()); i++) await phone.waitForTimeout(500);
+    assert.match(log(), /\[research\] done, \d+ sources/, 'the research finished afterwards');
+    ok('the research finished afterwards');
+    paused = /\[engine\] background work paused for a question/.test(log());
+    if (!paused) console.log('  note: the research was not mid-call when the question came, so pausing was not exercised this run');
+
     // Before pairing, the page asks the computer and gets 401 (not paired): expected.
     assert.deepStrictEqual(errors.filter((e) => !/status of 401/.test(e)), [], 'no errors on the phone page');
   } finally {
     await browser.close();
     await app.close();
+    search.close();
   }
   console.log('all real-phone checks passed');
 })().catch((e) => { console.error(e); process.exit(1); });

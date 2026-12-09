@@ -673,15 +673,42 @@ const gcal = new GoogleCalendar({
 });
 
 // The local model, for the summary: JSON answers only, no thinking, no tools.
+// Your questions first: the engine answers one request at a time, so background work (the
+// morning summary, digests, research, scheduled mails) waits while a question is being
+// answered, on this computer or a phone, and a question that arrives while background work
+// runs stops it; that step is done again once the question is answered.
+const backgroundCalls = new Set();
+function yieldBackground() {
+  for (const c of backgroundCalls) c.abort();
+}
+async function backgroundChat(opts, signal) {
+  for (let attempt = 0; ; attempt++) {
+    while (active.size > 0) {
+      if (signal && signal.aborted) throw new Error('stopped');
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    if (state.phase !== 'ready') throw new Error('the model is not ready');
+    if (thermal.level === 'critical') throw new Error('the computer is too hot');
+    const c = new AbortController();
+    const stop = () => c.abort();
+    if (signal) { if (signal.aborted) throw new Error('stopped'); signal.addEventListener('abort', stop, { once: true }); }
+    backgroundCalls.add(c);
+    let text = '';
+    try {
+      for await (const d of engine.chat({ ...opts, purpose: 'background', signal: c.signal })) text += d.content || '';
+      return text;
+    } catch (err) {
+      // Stopped to let a question go first: wait for it, then do this step again.
+      if (c.signal.aborted && !(signal && signal.aborted) && attempt < 20) { console.log('[engine] background work paused for a question'); continue; }
+      throw err;
+    } finally {
+      backgroundCalls.delete(c);
+      if (signal) signal.removeEventListener('abort', stop);
+    }
+  }
+}
 async function modelJson(messages, { maxTokens, schema, signal }) {
-  if (state.phase !== 'ready') throw new Error('the model is not ready');
-  if (thermal.level === 'critical') throw new Error('the computer is too hot');
-  let text = '';
-  for await (const d of engine.chat({
-    purpose: 'background', messages, maxTokens, thinking: false, signal, temperature: 0,
-    responseFormat: { type: 'json_schema', json_schema: { name: 'answer', schema } },
-  })) text += d.content || '';
-  return text;
+  return backgroundChat({ messages, maxTokens, thinking: false, temperature: 0, responseFormat: { type: 'json_schema', json_schema: { name: 'answer', schema } } }, signal);
 }
 
 const brief = new MorningBrief({
@@ -717,12 +744,8 @@ const autoResults = (() => {
   };
 })();
 async function modelText(messages, maxTokens, { json = null } = {}) {
-  if (state.phase !== 'ready') throw new Error('the model is not ready');
-  if (thermal.level === 'critical') throw new Error('the computer is too hot');
-  let text = '';
   const responseFormat = json ? { type: 'json_schema', json_schema: { name: 'out', schema: json } } : undefined;
-  for await (const d of engine.chat({ purpose: 'background', messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) })) text += d.content || '';
-  return text;
+  return backgroundChat({ messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) });
 }
 // Background research (lib/research.js): "look into X and let me know".
 const ResearchLib = require('./lib/research');
@@ -1297,12 +1320,25 @@ remote.onChange = () => publish({ remote: remote.info() });
 // Tailscale: lets the user's phones reach Aeva from anywhere (lib/tailscale.js).
 const tailscale = new Tailscale({ run, log: (m) => console.log(m) });
 let tailscaleStatus = { installed: false };
-async function refreshTailscale() {
+// periodic: the 5-minute check. One check that says "not serving" right after it was serving
+// is often only a timeout (the computer was busy): the address phones use is kept and checked
+// again in 30 s. Dropping it at once refused every request from phones until the next check.
+let tailscaleMisses = 0;
+async function refreshTailscale({ periodic = false } = {}) {
+  let st;
   try {
-    tailscaleStatus = await tailscale.status(remote.running ? remote.port : 0);
+    st = await tailscale.status(remote.running ? remote.port : 0);
   } catch (err) {
-    tailscaleStatus = { installed: true, running: false, problem: err.message };
+    st = { installed: true, running: false, problem: err.message };
   }
+  if (periodic && tailscaleStatus.serving && !st.serving && tailscaleMisses < 1) {
+    tailscaleMisses++;
+    console.log(`[remote] Tailscale check didn't confirm the address (${st.problem || 'not serving'}); kept, checking again in 30 s`);
+    setTimeout(() => { if (remote.running) refreshTailscale({ periodic: true }).catch(() => {}); }, 30000).unref();
+    return tailscaleStatus;
+  }
+  tailscaleMisses = 0;
+  tailscaleStatus = st;
   updateRemoteTailnet();
   return tailscaleStatus;
 }
@@ -2162,6 +2198,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     else signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
   active.set(id, controller);
+  yieldBackground(); // a question goes before background work (backgroundChat)
   lastActivity = Date.now();
   const startedAt = Date.now(); // for "Waited … s": the time until the first word appears
   if (local) hidePoints();
@@ -3818,7 +3855,7 @@ if (!app.requestSingleInstanceLock()) {
     }, 20 * 1000).unref();
     publishAccounts();
     // Tailscale can be turned off, signed out or renamed: check now and then.
-    setInterval(() => { if (remote.running) refreshTailscale().catch(() => {}); }, 5 * 60 * 1000).unref();
+    setInterval(() => { if (remote.running) refreshTailscale({ periodic: true }).catch(() => {}); }, 5 * 60 * 1000).unref();
     // The morning summary: checked every 30 s, and soon after the computer wakes up.
     setInterval(checkBrief, 30 * 1000).unref();
     // Situation awareness and heads-ups (lib/situation.js, lib/headsup.js).

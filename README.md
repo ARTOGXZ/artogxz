@@ -308,6 +308,10 @@ Aeva speaks up by herself, once each: 10 minutes before a calendar event starts 
 
 When a smaller model than this computer can run is in use, Aeva says why as soon as it loads, once: "Keep it cool" is on, it was chosen in Settings → This device, the computer got hot, or the bigger model failed to load (with the reason). The button switches to the bigger model, or tries loading it again (`smallerWhy` in `app/lib/catalog.js`).
 
+### Your questions first
+
+The engine answers one request at a time. Background work (the morning summary, digests, research, scheduled mails) waits while a question is being answered, on this computer or a phone, and a question that arrives while background work is running stops it; that step is done again right after (`backgroundChat` in `app/main.js`). Before this, a phone question asked during background research waited behind it with only the typing dots showing.
+
 ### Hand it over: background research
 
 "Look into the best 3D printers under $500 and let me know", "research Vision Pro sales in the background", "find out whether the M5 Mac mini supports three displays and tell me later", "do some research on Gaussian splatting tools". Aeva answers at once ("On it…") and you carry on. In the background she plans up to 3 searches, reads the results, and writes a short report that cites its sources and says what is uncertain. When it's ready she tells you (a notification, a message with **Show**, and out loud when you're at the computer). "Show me what you found" or "what did you find about printers" puts the report in the chat with its sources. Jobs run one at a time, in order; while one runs, every answer knows about it. Needs web search on (Settings → Answers). The last 20 reports are kept encrypted on the drive (`Aeva System/data`). Built in `app/lib/research.js`.
@@ -317,6 +321,8 @@ When a smaller model than this computer can run is in use, Aeva says why as soon
 From what Aeva learned about your habits (Settings → Vault → "Learn from how I use Aeva"), at the time you usually do something she offers to do it: "It's about 09:00. You usually open Spotify now. Want me to?" Say "yes" (within 3 minutes) or press **Do it**. Only for things you did yourself at least 4 times in the last 30 days, mostly in that hour and on that kind of day (weekdays or weekends), and not yet today: opening an app or a site, running a Shortcut, playing music, dark mode. Never risky apps like Terminal, devices, Wi-Fi or locking. At most one offer every 90 minutes, each habit once a day, only while you're at the computer, never in Incognito. Needs the vault open (the habits are kept in it). Built in `app/lib/habits.js` (`offers`).
 
 ### Phone & iPad
+
+**Tested against the real app** (`test/e2e/phone-real.e2e.js`): a phone browser at iPhone size pairs with the code, asks a question, sends a full-size 12 MP photo (made 1280 px on the phone) and gets answers, also while background research runs. **Tailscale:** one failed 5-minute check of Tailscale (it can time out while the computer is busy) no longer drops the `https://….ts.net` address the phone uses; Aeva checks again 30 s later and only then lets go. Before, phones were refused ("Open Aeva with the address shown in its settings") until the next check.
 
 **Tables and math symbols** (phone and computer): words in a table stay whole and a wide table scrolls sideways (before, the phone squeezed columns until words broke letter by letter). Math notation the model writes for simple symbols (`$\rightarrow$`, `$\times$`, `25$^\circ$C`, `$x^2$`) is shown as plain characters (→, ×, 25°C, x²), by `app/renderer/mathsymbols.js`; prices like "$5 and $10", real formulas and code are left as written. Checked in Chromium at phone width; not yet on an iPhone.
 

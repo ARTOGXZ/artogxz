@@ -156,8 +156,10 @@ function renderLocked() {
   const screen = el('div', 'lockscreen');
   const icon = lockIcon();
   screen.append(icon);
-  screen.append(el('h3', null, 'Vault locked'));
-  screen.append(el('p', null, app.vault && app.vault.lockedBecause ? `It locked because ${app.vault.lockedBecause}.` : 'Enter your password to open it.'));
+  // Asked for by Settings (app.js openSettings): they are locked with the same password.
+  const forSettings = typeof settingsAfterUnlock !== 'undefined' && settingsAfterUnlock;
+  screen.append(el('h3', null, forSettings ? 'Settings are locked' : 'Vault locked'));
+  screen.append(el('p', null, forSettings ? 'Enter your Aeva password to change Aeva\'s settings. Anyone can still chat with Aeva.' : app.vault && app.vault.lockedBecause ? `It locked because ${app.vault.lockedBecause}.` : 'Enter your password to open it.'));
   const pw = field('password', 'Password', 'current-password');
   const err = el('div', 'error-text');
   const go = button('Unlock', 'btn wide', async () => {
@@ -437,6 +439,8 @@ function settingsTab() {
   g1.append(switchCell('Let the AI remember things and save notes', settings.memoryEnabled, (v) => saveSetting({ memoryEnabled: v })));
   g1.append(switchCell('Keep each chat when I start a new one', settings.saveChats, (v) => saveSetting({ saveChats: v })));
   g1.append(switchCell('Learn from how I use Aeva', settings.learnHabits !== false, (v) => saveSetting({ learnHabits: v })));
+  // Settings need this password while the vault is locked (main.js ADMIN_CALLS).
+  g1.append(switchCell('Lock Settings with my password', settings.settingsLock !== false, (v) => saveSetting({ settingsLock: v })));
   box.append(g1);
 
   // What Aeva has noticed (lib/habits.js): the apps, sites, timers and music commands the user

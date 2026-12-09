@@ -8,6 +8,30 @@ const {
   app, BrowserWindow, ipcMain, globalShortcut, screen, desktopCapturer,
   Tray, Menu, nativeImage, shell, session, systemPreferences, net, dialog, powerMonitor, Notification, safeStorage, clipboard, WebContentsView,
 } = require('electron');
+
+// Settings are locked with the Aeva password (the vault's): while the vault is locked, changing
+// Aeva's setup is refused here, whatever the window asks; anyone can still chat, talk, set timers
+// and reminders, and use the browser. Off with Settings → Vault → "Lock Settings with my
+// password", and only when a vault password is set up. settingsLocked() is defined further down.
+const ADMIN_CALLS = new Set([
+  'speech:apple', 'templates:save', 'templates:remove', 'templates:reset', 'skills:save', 'skills:remove', 'skills:reset',
+  'speaker:enroll', 'speaker:forget', 'automations:save', 'automations:remove', 'automations:toggle', 'automations:decide',
+  'accounts:gmailConnect', 'accounts:gmailDisconnect', 'accounts:gcalClient', 'accounts:gcalSignIn', 'accounts:gcalDisconnect',
+  'remote:tailnetInfo', 'remote:tailnetDrive', 'remote:tailnetSignIn', 'remote:tailnetForget', 'remote:tailscale', 'remote:anywhere',
+  'remote:info', 'remote:newCode', 'remote:removeDevice', 'habits:forget', 'learned:remove', 'activity:clear',
+  'devices:discover', 'devices:add', 'devices:rename', 'devices:password', 'devices:remove', 'devices:installApk', 'devices:uninstall',
+  'backup:choose', 'backup:now', 'backup:off', 'model:use', 'live:setLocation', 'browser:signOut', 'logs:open',
+]);
+const SETTINGS_LOCKED = { error: 'Settings are locked. Unlock them with your Aeva password.', locked: true };
+{
+  const rawHandle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, fn) => rawHandle(channel, ADMIN_CALLS.has(channel)
+    ? (e, ...args) => {
+      if (settingsLocked()) { console.log(`[settings] refused while locked: ${channel}`); return SETTINGS_LOCKED; }
+      return fn(e, ...args);
+    }
+    : fn);
+}
 const { AevaBrowser, ACTIONS: BROWSER_ACTIONS, normalizeUrl: normalizeBrowserUrl } = require('./lib/browser');
 const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
@@ -151,6 +175,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   tailnetName: 'aeva',  // its device name in the tailnet
   webSearch: true,      // the assistant may search the web when a question needs it
   learnHabits: true,    // learn from what the user asks Aeva to do (lib/habits.js), in the vault
+  settingsLock: true,   // Settings need the Aeva (vault) password while the vault is locked (ADMIN_CALLS)
   awareness: true,      // every answer knows the app in front, what Aeva just did, the next event, the battery (lib/situation.js)
   headsUp: true,        // Aeva speaks up by herself before an event and when the battery is low (lib/headsup.js)
   suggestHabits: true,  // at the usual time, Aeva offers to do what the user usually does then (lib/habits.js offers)
@@ -168,6 +193,10 @@ if (!settings.get().wakeDefaultOn) settings.set({ wakeWord: true, wakeDefaultOn:
 if (!settings.get().voiceIntroduced) settings.set({ speakAnswers: true, voiceIntroduced: true });
 Vault.cleanStaleTemp(); // decrypted copies left behind if the app was closed abruptly
 const vault = new Vault({ dir: paths.vault });
+// Settings are locked: a vault password exists, it is locked, and the lock is on (ADMIN_CALLS).
+function settingsLocked() {
+  return settings.get().settingsLock !== false && vault.exists() && !vault.unlocked;
+}
 const memory = new Memory({ vault });
 // Incognito mode ("Aeva, incognito mode"): nothing from the chat is saved or remembered, no
 // habits are learned, and browser visits and searches aren't written to network.log. Not kept
@@ -3037,15 +3066,22 @@ ipcMain.handle('learned:list', async () => (corrections.available ? corrections.
 ipcMain.handle('learned:remove', (_e, id) => (id === '*' ? corrections.clear().then(() => true) : corrections.remove(String(id))));
 
 ipcMain.handle('settings:get', () => settings.get());
+// What anyone may change while Settings are locked: the buttons next to the message box.
+const BASIC_SETTINGS = ['speakAnswers', 'thinking'];
 ipcMain.handle('settings:set', (_e, patch) => {
+  if (settingsLocked()) {
+    const dropped = Object.keys(patch || {}).filter((k) => !BASIC_SETTINGS.includes(k));
+    if (dropped.length) console.log(`[settings] refused while locked: ${dropped.length} setting(s)`);
+    patch = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => BASIC_SETTINGS.includes(k)));
+  }
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('vaultAutoLock' in patch && ![5, 15, 30, 60].includes(Number(patch.vaultAutoLock))) delete patch.vaultAutoLock;
   const clean = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.includes(k)));
   if ('tempUnit' in clean && !['auto', 'C', 'F'].includes(clean.tempUnit)) delete clean.tempUnit;

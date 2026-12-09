@@ -1843,8 +1843,17 @@ window.addEventListener('aeva-speaking', () => listener.refresh().catch(() => {}
 // ---------- settings: a list of topics, each with its own page ----------
 const navStack = ['root'];
 
+// Settings are locked with the Aeva password while the vault is locked (main.js ADMIN_CALLS):
+// the vault's unlock screen is shown first, then Settings open where they were asked for.
+let settingsAfterUnlock = null;
+const settingsLockedNow = () => settings.settingsLock !== false && Boolean(app.vault && app.vault.exists && !app.vault.unlocked);
 async function openSettings(page) {
   settings = await pai.getSettings();
+  if (settingsLockedNow()) {
+    settingsAfterUnlock = page || 'root';
+    openVault();
+    return;
+  }
   navStack.length = 1;
   if (page && page !== 'root') navStack.push(page);
   refreshSettings();
@@ -2594,6 +2603,11 @@ document.addEventListener('drop', (e) => {
 
 // ---------- vault lock and unlock ----------
 async function onVaultUnlocked() {
+  if (settingsAfterUnlock) {
+    const page = settingsAfterUnlock;
+    settingsAfterUnlock = null;
+    setTimeout(() => { closeSheets(); setTimeout(() => openSettings(page), 260); }, 600);
+  }
   if (!history.length && !current) {
     history = (await pai.loadChat()) || [];
     renderHistory();
@@ -2607,6 +2621,8 @@ async function onVaultUnlocked() {
 }
 
 function onVaultLocked(reason) {
+  // Settings close when the vault locks (they need the password again).
+  if (!$('#sheet-settings').hidden && settingsLockedNow()) closeSheets();
   // The chat is saved in the vault; take it off the screen so nobody else can read it.
   if (current) pai.stop(current.id);
   history = [];

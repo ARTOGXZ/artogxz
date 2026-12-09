@@ -2913,6 +2913,12 @@ async function onVaultUnlocked() {
   if (!history.length) renderWelcome();
 }
 
+// Older plain files were moved into the vault (main.js moveLeftoversIntoVault): show them.
+pai.onVaultMoved(async () => {
+  if (!history.length && !current) { history = (await pai.loadChat()) || []; renderHistory(); }
+  if (typeof loadWork === 'function') loadWork();
+});
+
 function onVaultLocked(reason) {
   // Settings close when the vault locks (they need the password again).
   if (!$('#sheet-settings').hidden && settingsLockedNow()) closeSheets();

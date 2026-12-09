@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('pai', {
   browserDrag: (phase, dx, from) => ipcRenderer.send('browser:drag', phase, dx == null ? null : Number(dx), from),
   onBrowserState: on('browser:state'),
   onBrowserLayout: on('browser:layout'),
+  onVaultMoved: on('vault:moved'),
   transcribe: (samples) => ipcRenderer.invoke('stt:transcribe', samples),
   transcribeLive: (samples) => ipcRenderer.invoke('stt:interim', samples),
   sttWarm: () => ipcRenderer.send('stt:warm'),

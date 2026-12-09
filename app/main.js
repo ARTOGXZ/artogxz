@@ -4185,10 +4185,40 @@ function lockVault(reason) {
   privacyChanged();
 }
 
+// Plain files from before the vault (a chat, Work documents) still on the drive: moved into it
+// when it is unlocked, then removed, so nothing personal stays unencrypted. A chat that would
+// replace the current one is kept with the past chats instead; Work documents are added.
+async function moveLeftoversIntoVault() {
+  if (!vault.exists() || !vault.unlocked) return;
+  try {
+    const chat = readJson(plainChat, null);
+    if (Array.isArray(chat) && chat.length) {
+      const now = JSON.parse((await vault.readText(CURRENT_CHAT)) || '[]');
+      if (!now.length) await vault.writeText(CURRENT_CHAT, JSON.stringify(chat), 'application/json');
+      else await memory.archiveChat(chat, (t) => t);
+      console.log('[vault] a chat from before the vault was moved into it');
+    }
+    if (fs.existsSync(plainChat)) fs.rmSync(plainChat, { force: true });
+    const work = readJson(plainWork, null);
+    if (work && Array.isArray(work.docs) && work.docs.length) {
+      const now = JSON.parse((await vault.readText(WORK_FILE)) || 'null') || { v: 1, docs: [], active: null };
+      const have = new Set((now.docs || []).map((d) => d.id));
+      const merged = { ...now, docs: [...(now.docs || []), ...work.docs.filter((d) => d && d.id && !have.has(d.id))] };
+      if (!merged.active && merged.docs[0]) merged.active = merged.docs[0].id;
+      await vault.writeText(WORK_FILE, JSON.stringify(merged), 'application/json');
+      console.log(`[vault] ${work.docs.length} Work document(s) from before the vault moved into it`);
+    }
+    if (fs.existsSync(plainWork)) fs.rmSync(plainWork, { force: true });
+  } catch (err) {
+    console.log(`[vault] moving older files into it: ${err.message}`);
+  }
+}
+
 // The vault locked or unlocked: what is shown without asking follows (reminder texts, calendar
 // titles), and the browser's sign-ins are put away or brought back.
 function privacyChanged() {
   publish({ timers: privateLocked() ? lockReminders(actions.list()) : actions.list() });
+  if (vault.exists() && vault.unlocked) moveLeftoversIntoVault().then(() => { if (win && !win.isDestroyed()) win.webContents.send('vault:moved'); }).catch(() => {});
   if (privateLocked()) browser.lockAway().catch(() => {});
   else browser.unlockBack().catch(() => {});
 }

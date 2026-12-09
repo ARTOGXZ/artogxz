@@ -259,12 +259,25 @@ const engine = new Engine(paths.logs);
 // Settings → This device and the log. Calls pass purpose: '…'; the engine ignores it.
 const ModelWorkLib = require('./lib/modelwork');
 const modelWork = new ModelWorkLib.ModelWork();
+// Your questions first (lib/priority.js): background work waits for, and gives way to, calls
+// for a question. Background calls go through backgroundChat below.
+const { Priority } = require('./lib/priority');
+let priority = null;
 {
   const rawChat = engine.chat.bind(engine);
-  engine.chat = async function* timedChat(opts = {}) {
+  const timed = async function* timedChat(opts = {}) {
     const started = Date.now();
     try { yield* rawChat(opts); } finally { modelWork.add(opts.purpose || 'other', Date.now() - started); }
   };
+  priority = new Priority({
+    chat: timed,
+    check: () => {
+      if (state.phase !== 'ready') throw new Error('the model is not ready');
+      if (thermal.level === 'critical') throw new Error('the computer is too hot');
+    },
+    log: (m) => console.log(m),
+  });
+  engine.chat = (opts = {}) => (opts.purpose === 'background' ? timed(opts) : priority.forQuestion(opts));
 }
 const voiceEngine = new Engine(paths.logs, 'voice.log'); // Kokoro text-to-speech, a second llama-server
 const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by meaning (a third, small one)
@@ -673,39 +686,10 @@ const gcal = new GoogleCalendar({
 });
 
 // The local model, for the summary: JSON answers only, no thinking, no tools.
-// Your questions first: the engine answers one request at a time, so background work (the
-// morning summary, digests, research, scheduled mails) waits while a question is being
-// answered, on this computer or a phone, and a question that arrives while background work
-// runs stops it; that step is done again once the question is answered.
-const backgroundCalls = new Set();
-function yieldBackground() {
-  for (const c of backgroundCalls) c.abort();
-}
-async function backgroundChat(opts, signal) {
-  for (let attempt = 0; ; attempt++) {
-    while (active.size > 0) {
-      if (signal && signal.aborted) throw new Error('stopped');
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    if (state.phase !== 'ready') throw new Error('the model is not ready');
-    if (thermal.level === 'critical') throw new Error('the computer is too hot');
-    const c = new AbortController();
-    const stop = () => c.abort();
-    if (signal) { if (signal.aborted) throw new Error('stopped'); signal.addEventListener('abort', stop, { once: true }); }
-    backgroundCalls.add(c);
-    let text = '';
-    try {
-      for await (const d of engine.chat({ ...opts, purpose: 'background', signal: c.signal })) text += d.content || '';
-      return text;
-    } catch (err) {
-      // Stopped to let a question go first: wait for it, then do this step again.
-      if (c.signal.aborted && !(signal && signal.aborted) && attempt < 20) { console.log('[engine] background work paused for a question'); continue; }
-      throw err;
-    } finally {
-      backgroundCalls.delete(c);
-      if (signal) signal.removeEventListener('abort', stop);
-    }
-  }
+// Background model calls (the summary, digests, research, scheduled mails): they wait for and
+// give way to a question's calls (lib/priority.js).
+function backgroundChat(opts, signal) {
+  return priority.run({ ...opts, purpose: 'background' }, signal);
 }
 async function modelJson(messages, { maxTokens, schema, signal }) {
   return backgroundChat({ messages, maxTokens, thinking: false, temperature: 0, responseFormat: { type: 'json_schema', json_schema: { name: 'answer', schema } } }, signal);
@@ -2198,7 +2182,6 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     else signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
   active.set(id, controller);
-  yieldBackground(); // a question goes before background work (backgroundChat)
   lastActivity = Date.now();
   const startedAt = Date.now(); // for "Waited … s": the time until the first word appears
   if (local) hidePoints();

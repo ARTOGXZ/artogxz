@@ -310,7 +310,7 @@ When a smaller model than this computer can run is in use, Aeva says why as soon
 
 ### Your questions first
 
-The engine answers one request at a time. Background work (the morning summary, digests, research, scheduled mails) waits while a question is being answered, on this computer or a phone, and a question that arrives while background work is running stops it; that step is done again right after (`backgroundChat` in `app/main.js`). Before this, a phone question asked during background research waited behind it with only the typing dots showing.
+The engine answers one request at a time. Background work (the morning summary, digests, research, scheduled mails) waits while a question is being answered, on this computer or a phone, and a question that arrives while background work is running stops it; that step is done again right after (`app/lib/priority.js`). Before this, a phone question asked during background research waited behind it with only the typing dots showing.
 
 ### Hand it over: background research
 

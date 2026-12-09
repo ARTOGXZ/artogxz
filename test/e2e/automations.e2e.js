@@ -172,8 +172,12 @@ async function ask(win, text) {
   // "Give me my daily digest": today's, shown in the chat; no new automation, no new searches.
   // A digest set up after its time today runs once at once (lib/automations.js isDue): wait for
   // that run to end, or its searches would be counted below.
-  for (let i = 0; i < 240; i++) {
-    if (!(await A('list')).items.some((x) => x.running || x.lastResult === 'running')) break;
+  // (It starts on the scheduler's next check, which can be a while on a busy computer: wait for
+  // it to have run, not only for nothing to be running.)
+  for (let i = 0; i < 480; i++) {
+    const items = (await A('list')).items;
+    const d = items.find((x) => x.kind === 'digest' && /AR\/VR/.test(JSON.stringify(x)));
+    if (d && d.lastRun && !items.some((x) => x.running || x.lastResult === 'running')) break;
     await win.waitForTimeout(250);
   }
   const searchesBefore = searched.length;

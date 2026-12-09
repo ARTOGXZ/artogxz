@@ -271,8 +271,16 @@ function importantSection(items) {
 async function renderBrief() {
   const body = $('#brief-body');
   const status = app.brief || {};
-  const b = await pai.getBrief();
+  const got = await pai.getBrief();
   body.replaceChildren();
+  if (got && got.locked) {
+    body.append(el('p', 'footnote', 'Your morning summary holds your mail and calendar, so it is shown only while your vault is unlocked.'));
+    const u = el('button', 'btn', 'Unlock the vault');
+    u.onclick = () => { if (typeof openVault === 'function') openVault(); };
+    body.append(u);
+    return;
+  }
+  const b = got;
   const head = el('div', 'brief-head');
   const when = b ? `${new Date(b.at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}, made at ${fmtTime(b.at)}` : 'No summary yet.';
   head.append(el('span', 'muted', status.running ? (status.progress || 'Working…') : when));

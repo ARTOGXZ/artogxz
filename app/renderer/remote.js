@@ -920,6 +920,7 @@ async function openBrief() {
   let b = null;
   try { b = (await (await api('/api/brief')).json()).brief; } catch { /* shown below */ }
   body.replaceChildren();
+  if (b && b.locked) { body.append(el('div', 'brief-empty', 'Locked: unlock your vault on the computer to see your morning summary.')); return; }
   if (!b) { body.append(el('div', 'brief-empty', 'No summary yet.')); return; }
   const t = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   body.append(el('div', 'brief-when', `${new Date(b.at).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}, made at ${t(b.at)}`));

@@ -1141,13 +1141,24 @@ ipcMain.handle('automations:understand', async (_e, text) => {
   return { say, action: d.action, label: DoTags.describe(d.action) };
 });
 
-// What the window may know about the summary without asking: never the mail itself.
+// The summary holds mail and calendar: with a vault set up, it is shown only while the vault is
+// unlocked (like memories and chats), on this computer and on phones.
+const briefLocked = () => vault.exists() && !vault.unlocked;
+function briefForViewing() {
+  if (briefLocked()) return { locked: true };
+  return brief.latest();
+}
+
+// What the window may know about the summary without asking: never the mail itself (and while the
+// vault is locked, not even how many).
 function briefStatus(extra = {}) {
   const b = brief.latest();
+  const locked = briefLocked();
   return {
     running: Boolean(brief.running),
     at: b ? b.at : null,
-    counts: b ? { important: b.important.length, jobs: b.jobs.length, orders: b.orders.length, careful: b.careful.length, events: (b.calendar || []).length } : null,
+    locked,
+    counts: b && !locked ? { important: b.important.length, jobs: b.jobs.length, orders: b.orders.length, careful: b.careful.length, events: (b.calendar || []).length } : null,
     ...extra,
   };
 }
@@ -1166,7 +1177,8 @@ function runBrief(reason) {
       .filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 || !many ? one : many}`);
     try {
       if (Notification.isSupported()) {
-        const n = new Notification({ title: 'Your morning summary is ready', body: parts.length ? parts.join(' · ') : (b.errors[0] ? b.errors[0].message : 'Nothing new.'), silent: true });
+        const body = briefLocked() ? 'Unlock your vault in Aeva to see it.' : parts.length ? parts.join(' · ') : (b.errors[0] ? b.errors[0].message : 'Nothing new.');
+        const n = new Notification({ title: 'Your morning summary is ready', body, silent: true });
         n.on('click', () => { setMode('panel'); if (win) win.webContents.send('brief:show'); });
         n.show();
       }
@@ -1228,7 +1240,7 @@ ipcMain.handle('accounts:gcalSignIn', async () => {
   try { await gcal.signIn(); publishAccounts(); return { ok: true }; } catch (err) { return { error: err.message }; }
 });
 ipcMain.handle('accounts:gcalDisconnect', async () => { await gcal.disconnect(); publishAccounts(); return { ok: true }; });
-ipcMain.handle('brief:get', () => brief.latest());
+ipcMain.handle('brief:get', () => briefForViewing());
 ipcMain.handle('brief:run', async () => {
   if (state.phase !== 'ready') return { error: 'The model is still loading.' };
   try { await runBrief('asked'); return { ok: true }; } catch (err) { return { error: err.message }; }
@@ -1260,7 +1272,7 @@ async function decideMemory(memId, keep) {
   if (!p || Date.now() - p.at > MEMORY_WAIT_MS) return { ok: false, message: 'This has expired. Ask Aeva again.' };
   if (!keep) return { ok: false, cancelled: true, message: 'Not kept', results: p.list.map((a) => ({ kind: a.kind, ok: false, error: 'not kept' })) };
   const results = await memory.apply(p.list);
-  publish({ vault: vaultState() });
+  publish({ vault: vaultState(), brief: briefStatus() });
   const kept = results.filter((r) => r.ok).length;
   const err = results.find((r) => !r.ok && r.error !== 'not found');
   return { ok: kept > 0 || !err, results, message: err ? ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[err.error] || `Couldn't save: ${err.error}`) : 'Kept in your vault' };
@@ -1284,7 +1296,7 @@ async function decideFile(confirmId, keep) {
   if (!p || Date.now() - p.at > MEMORY_WAIT_MS) return { ok: false, message: 'This has expired. Ask Aeva again.' };
   if (!keep) return { ok: false, cancelled: true, message: 'Not done' };
   const r = await vaultFiles.apply(p.o);
-  if (r.ok) publish({ vault: vaultState() });
+  if (r.ok) publish({ vault: vaultState(), brief: briefStatus() });
   return { ...r, message: r.ok ? 'Done in your vault' : r.message };
 }
 
@@ -1559,7 +1571,7 @@ const remote = new RemoteServer({
     tts: (req) => speak(req),
     // The morning summary, for paired phones (it is the user's own data, sent over their
     // Wi-Fi or their encrypted tailnet only).
-    brief: async () => brief.latest(),
+    brief: async () => briefForViewing(),
     transcribe: async (samples) => {
       if (!state.stt.ready) return { error: 'Speech-to-text is off on the computer (Settings → Voice).' };
       try { return { text: await transcribeSpeech(samples) }; } catch (err) { return { error: err.message }; }
@@ -2501,7 +2513,7 @@ ipcMain.handle('work:toVault', async (_e, { name, text, folder } = {}) => {
   if (!vault.exists()) return { ok: false, message: 'Set up the vault first (the lock button at the top).' };
   if (!vault.unlocked) return { ok: false, message: 'Unlock the vault first.' };
   const r = await vaultFiles.apply({ op: 'file', path: path0, text: String(text || '') });
-  if (r.ok) publish({ vault: vaultState() });
+  if (r.ok) publish({ vault: vaultState(), brief: briefStatus() });
   return r.ok ? { ok: true, rel: `Files/${path0}` } : { ok: false, message: r.message };
 });
 // Run JavaScript from the Work tab: in a hidden, sandboxed page of its own (no Node, no internet,
@@ -3201,7 +3213,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     if (fileOps.length) {
       console.log(`[files] ${fileResults.map((r) => `${r.op}: ${r.pending ? 'waiting for Confirm' : r.ok ? 'ok' : r.message}`).join('; ')}`);
-      if (fileResults.some((r) => r.ok)) publish({ vault: vaultState() });
+      if (fileResults.some((r) => r.ok)) publish({ vault: vaultState(), brief: briefStatus() });
     }
     const memoryResults = memActions.length
       ? (vault.exists() ? holdMemory(memActions) : memActions.map((a) => ({ kind: a.kind, ok: false, error: 'no vault' })))
@@ -4136,7 +4148,7 @@ function vaultState() {
 function lockVault(reason) {
   if (!vault.unlocked) return;
   vault.lock();
-  publish({ vault: { ...vaultState(), lockedBecause: reason } });
+  publish({ vault: { ...vaultState(), lockedBecause: reason }, brief: briefStatus() });
 }
 
 // Every vault call checks the lock, counts as activity, and reports errors as {error}.
@@ -4159,19 +4171,19 @@ vaultCall('create', async (password) => {
   const old = readJson(plainChat, null);
   if (old) await vault.writeText(CURRENT_CHAT, JSON.stringify(old), 'application/json');
   fs.rmSync(plainChat, { force: true });
-  publish({ vault: vaultState() });
+  publish({ vault: vaultState(), brief: briefStatus() });
   return { recovery };
 }, { needsOpen: false });
 vaultCall('unlock', async (password) => {
   await vault.unlock(String(password || ''));
-  publish({ vault: vaultState() });
+  publish({ vault: vaultState(), brief: briefStatus() });
   memory.indexNotes().catch(() => {}); // notes added or changed since: find them by meaning too
   applyTailnet(); // Tailscale from the drive needs the vault's key
   return { ok: true };
 }, { needsOpen: false });
 vaultCall('recover', async (code, password) => {
   await vault.recover(String(code || ''), String(password || ''));
-  publish({ vault: vaultState() });
+  publish({ vault: vaultState(), brief: briefStatus() });
   applyTailnet();
   return { ok: true };
 }, { needsOpen: false });

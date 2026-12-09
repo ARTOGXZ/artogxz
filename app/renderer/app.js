@@ -357,6 +357,11 @@ function briefCard() {
     button.onclick = () => openSettings('accounts');
   } else if (b.running) {
     text.append(el('strong', null, 'Making your morning summary…'), el('span', null, b.progress || ''));
+  } else if (b.locked) {
+    // Mail and calendar: only with the vault unlocked.
+    text.append(el('strong', null, 'Morning summary'), el('span', null, 'Locked. Unlock your vault to see it.'));
+    button = el('button', 'btn ghost', 'Unlock');
+    button.onclick = () => openVault();
   } else {
     const today = new Date().toDateString();
     const fresh = b.at && new Date(b.at).toDateString() === today;

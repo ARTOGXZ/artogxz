@@ -438,6 +438,8 @@ Promotions, Social and Forums are left out by Gmail's own search and are never d
 
 ### Settings locked with your Aeva password
 
+The morning summary (your mail and calendar) is shown only while the vault is unlocked, on the computer and on phones: locked, the start screen says "Locked" with no counts, and its notification doesn't say how many mails there are.
+
 With a vault password set up, Settings need that password while the vault is locked (Settings → Vault → "Lock Settings with my password", on by default). Opening Settings shows the vault's password screen ("Settings are locked"), then the page asked for. The app itself refuses setup changes while locked, not only the window: settings, the model, accounts, the phone pairing code, devices, automations, templates and skills, the voice print, backups, location (`ADMIN_CALLS` in `app/main.js`). Anyone can still chat, talk to Aeva, set timers and reminders, use the browser, and use the read-aloud and "think harder" buttons. Settings close when the vault locks (by itself after the minutes set, or when the computer locks). Without a vault password, Settings are not locked.
 
 ### Security

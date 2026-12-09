@@ -43,6 +43,13 @@ function renderBrowserBar(s) {
   star.disabled = !s.url || !/^https?:/.test(s.url);
   renderBookmarks(s.bookmarks || [], s.url);
   renderDownloads(s.downloads || []);
+  // Desktop or phone view: the button shows what a click switches to.
+  const phone = s.viewMode === 'phone';
+  const vb = $('#bw-view');
+  vb.classList.toggle('phone', phone);
+  vb.setAttribute('aria-pressed', String(phone));
+  vb.title = phone ? 'Showing the phone version. Click for the full desktop layout, fitted to the pane' : 'Showing the desktop layout, fitted to the pane. Click for the phone version';
+  vb.setAttribute('aria-label', phone ? 'Show the desktop layout' : 'Show as on a phone');
   $('#bw-working').hidden = !s.working;
   if ($('#bw-working').hidden !== !s.working) requestAnimationFrame(placeBrowserView);
   requestAnimationFrame(placeBrowserView); // the working bar changes the space
@@ -94,6 +101,7 @@ dragHandle($('#browser-tab'), 'strip');
 dragHandle($('#browser-divider'), 'divider');
 $('#browser-tab').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pai.browserToggle(true); } });
 $('#bw-close').onclick = () => pai.browserToggle(false);
+$('#bw-view').onclick = () => pai.browserView(browserState.viewMode === 'phone' ? 'desktop' : 'phone');
 $('#bw-back').onclick = () => pai.browserNav('back');
 $('#bw-forward').onclick = () => pai.browserNav('forward');
 $('#bw-home').onclick = () => pai.browserNav('home');

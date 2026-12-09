@@ -2129,6 +2129,13 @@ async function browserDragStep(phase, dx, from) {
   }
 }
 ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBounds(r); });
+// Desktop or phone view of pages (the button in the pane's toolbar), kept for next time.
+browser.viewMode = settings.get().browserView === 'phone' ? 'phone' : 'desktop';
+ipcMain.handle('browser:view', (_e, mode) => {
+  const m = browser.setViewMode(mode);
+  settings.set({ browserView: m });
+  return m;
+});
 ipcMain.on('browser:nav', (_e, cmd, arg) => { if (['back', 'forward', 'reload', 'stop', 'go', 'home'].includes(cmd)) browser.nav(cmd, String(arg || '').slice(0, 2000)); });
 ipcMain.handle('browser:state', () => browser.state());
 ipcMain.handle('browser:signOut', () => browser.signOutEverywhere());

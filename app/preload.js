@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('pai', {
   // The browser pane (computer only).
   browserToggle: (open) => ipcRenderer.invoke('browser:toggle', open),
   browserBounds: (r) => ipcRenderer.send('browser:bounds', r),
+  browserView: (mode) => ipcRenderer.invoke('browser:view', mode === 'phone' ? 'phone' : 'desktop'),
   browserNav: (cmd, arg) => ipcRenderer.send('browser:nav', cmd, arg),
   browserState: () => ipcRenderer.invoke('browser:state'),
   browserSignOut: () => ipcRenderer.invoke('browser:signOut'),

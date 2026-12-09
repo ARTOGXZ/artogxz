@@ -70,6 +70,13 @@ function addressOrSearch(input) {
 
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 
+// The page as on a computer or as on a phone (the button in the pane's toolbar; main.js keeps it).
+//   desktop: the site's full layout, DESKTOP_W wide, shrunk to fit the pane (as it is when wider);
+//   phone: the site's phone version, PHONE_W wide in the middle of the pane, with a phone's browser name.
+const DESKTOP_W = 1280;
+const PHONE_W = 400;
+const PHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+
 const PAGE_SCROLLBAR_CSS = `
 ::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
 ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
@@ -186,7 +193,12 @@ class AevaBrowser extends EventEmitter {
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, () => this.emitState());
     // A thin, see-through scrollbar on every page, so a dark page doesn't get a white bar down
     // its side (Chromium's default is light unless the page says it is dark).
-    wc.on('dom-ready', () => { wc.insertCSS(PAGE_SCROLLBAR_CSS).catch(() => {}); });
+    wc.on('dom-ready', () => { wc.insertCSS(PAGE_SCROLLBAR_CSS).catch(() => {}); this.layout(); });
+    // A new page or a reload drops the desktop/phone sizing: set it again.
+    wc.on('did-start-navigation', (_e, _url, inPage, isMain) => { if (isMain && !inPage) this.layout(); });
+    wc.on('did-navigate', () => this.layout());
+    // The view mode chosen before (main.js sets it): the browser name for it from the first page.
+    if (this.viewMode === 'phone') wc.setUserAgent(PHONE_UA);
     wc.on('render-process-gone', () => { this.log('[browser] the page stopped'); this.emitState(); });
     this.view = view;
     this.restoring = this.restore().catch(() => {});
@@ -229,7 +241,50 @@ class AevaBrowser extends EventEmitter {
   setBounds(r) {
     if (!this.view || !r) return;
     const b = { x: Math.round(r.x), y: Math.round(r.y), width: Math.max(0, Math.round(r.width)), height: Math.max(0, Math.round(r.height)) };
-    this.view.setBounds(b);
+    this.area = b;
+    this.layout();
+  }
+
+  // Places the page in the pane for the view mode (desktop: fitted; phone: a phone-wide column).
+  layout() {
+    const b = this.area;
+    if (!this.view || !b) return;
+    const wc = this.view.webContents;
+    this.emuScale = 1; // page (CSS) pixels to view pixels, for Aeva's clicks
+    if (!b.width || !b.height) { this.view.setBounds(b); return; }
+    try {
+      if (this.viewMode === 'phone') {
+        const width = Math.min(b.width, PHONE_W);
+        this.view.setBounds({ x: b.x + Math.floor((b.width - width) / 2), y: b.y, width, height: b.height });
+        // The page is simply phone-wide (with a phone's browser name), so sites send their phone version.
+        wc.disableDeviceEmulation();
+        return;
+      }
+      this.view.setBounds(b);
+      if (b.width >= DESKTOP_W) { wc.disableDeviceEmulation(); return; }
+      // Narrower than a computer screen: the page is laid out DESKTOP_W wide and shrunk to fit.
+      const scale = b.width / DESKTOP_W;
+      this.emuScale = scale;
+      const h = Math.round(b.height / scale);
+      wc.enableDeviceEmulation({ screenPosition: 'desktop', screenSize: { width: DESKTOP_W, height: h }, viewPosition: { x: 0, y: 0 }, deviceScaleFactor: 0, viewSize: { width: DESKTOP_W, height: h }, scale });
+    } catch (err) {
+      this.log(`[browser] view mode: ${err.message}`);
+    }
+  }
+
+  // 'desktop' or 'phone'; the page is loaded again so the site sends the right version.
+  setViewMode(mode, { reload = true } = {}) {
+    const m = mode === 'phone' ? 'phone' : 'desktop';
+    const changed = m !== this.viewMode;
+    this.viewMode = m;
+    if (this.view) {
+      const wc = this.view.webContents;
+      wc.setUserAgent(m === 'phone' ? PHONE_UA : this.session().getUserAgent());
+      this.layout();
+      if (changed && reload && wc.getURL() && !wc.getURL().startsWith('data:')) wc.reload();
+    }
+    this.emitState();
+    return m;
   }
 
   state() {
@@ -238,6 +293,7 @@ class AevaBrowser extends EventEmitter {
     const nav = wc && wc.navigationHistory;
     return {
       open: this.attached,
+      viewMode: this.viewMode || 'desktop',
       url,
       title: wc ? wc.getTitle() : '',
       secure: url.startsWith('https:'),
@@ -571,9 +627,13 @@ class AevaBrowser extends EventEmitter {
   async click(at, loc) {
     const wc = this.view.webContents;
     if (loc.hit) {
-      wc.sendInputEvent({ type: 'mouseMove', x: loc.x, y: loc.y });
-      wc.sendInputEvent({ type: 'mouseDown', x: loc.x, y: loc.y, button: 'left', clickCount: 1 });
-      wc.sendInputEvent({ type: 'mouseUp', x: loc.x, y: loc.y, button: 'left', clickCount: 1 });
+      // The page may be shrunk to fit (desktop view): its pixels to the view's.
+      const k = this.emuScale || 1;
+      const x = Math.round(loc.x * k);
+      const y = Math.round(loc.y * k);
+      wc.sendInputEvent({ type: 'mouseMove', x, y });
+      wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+      wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
     } else {
       await this.run('click', at);
     }

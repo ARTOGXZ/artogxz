@@ -66,6 +66,7 @@ contextBridge.exposeInMainWorld('pai', {
   onBrowserState: on('browser:state'),
   onBrowserLayout: on('browser:layout'),
   transcribe: (samples) => ipcRenderer.invoke('stt:transcribe', samples),
+  transcribeLive: (samples) => ipcRenderer.invoke('stt:interim', samples),
   sttWarm: () => ipcRenderer.send('stt:warm'),
   appleSpeech: (what) => ipcRenderer.invoke('speech:apple', what),
   userActive: () => ipcRenderer.send('user:active'),

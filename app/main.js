@@ -387,6 +387,16 @@ ipcMain.on('voice:log', (_e, line) => console.log(`[voice] ${String(line || '').
 // Listening started: load speech-to-text now if it isn't yet (it takes a second or two, while
 // the user is still talking), rather than on the first question.
 ipcMain.on('stt:warm', () => { if (settings.get().speechToText && stt.available) stt.start().catch(() => {}); });
+// The words so far, while the user is still talking (shown in the message box as they speak).
+// Quick and not logged; the question itself is written down again properly when it ends.
+let interimBusy = false;
+ipcMain.handle('stt:interim', async (_e, samples) => {
+  if (!settings.get().speechToText || interimBusy) return { busy: true };
+  if (!samples || !samples.length || samples.length > 16000 * 21) return { error: 'no recording' };
+  if (process.env.PORTABLE_AI_TEST_STT) return { text: `${process.env.PORTABLE_AI_TEST_STT.split('|')[0].split(' ').slice(0, Math.max(1, Math.round(samples.length / 8000))).join(' ')}` };
+  interimBusy = true;
+  try { return { text: await transcribeSpeech(Float32Array.from(samples)) }; } catch (err) { return { error: err.message }; } finally { interimBusy = false; }
+});
 ipcMain.handle('stt:transcribe', async (_e, samples) => {
   if (!settings.get().speechToText) return { error: 'speech-to-text is turned off' };
   if (!samples || !samples.length || samples.length > 16000 * 31) return { error: 'no recording' };

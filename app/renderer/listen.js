@@ -9,6 +9,7 @@
 (function (root) {
   const RATE = 16000;
   const SEG_PAUSE_MS = 300; // a pause this long mid-question: the phrase before it is written down
+  const LIVE_MS = 600; // how often the words so far are written down while the user talks
   const FRAME = 320; // 20 ms
   const FRAME_MS = 20;
 
@@ -503,6 +504,16 @@
           const all = concat(c.chunks);
           const cut = all.length - Math.round((SEG_PAUSE_MS / 2000) * RATE);
           if (cut - c.segStart > RATE * 0.5) { this.h.onSegment(all.slice(c.segStart, cut), c.info); c.segStart = cut; }
+        }
+        // While the user talks: what was said since the last pause, every LIVE_MS, so the words
+        // can be shown as they are spoken (onProgress).
+        if (this.h.onProgress && c.vad.heard) {
+          c.liveFrames = (c.liveFrames || 0) + frame.length;
+          if (c.liveFrames >= RATE * (LIVE_MS / 1000)) {
+            c.liveFrames = 0;
+            const all = concat(c.chunks);
+            if (all.length - c.segStart > RATE * 0.3) this.h.onProgress(all.slice(Math.max(c.segStart, all.length - RATE * 20)), c.info);
+          }
         }
         // How loud it is now, against the level that counts as speech (for the meter).
         if (this.h.onLevel) this.h.onLevel(rms, c.vad.threshold(), c.vad.heard);

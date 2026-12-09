@@ -1025,3 +1025,6 @@ iframe.work-preview { background: #fff; padding: 0; }
 #bw-view .i-desktop { display: none; }
 #bw-view.phone .i-desktop { display: block; }
 #bw-view.phone .i-phone { display: none; }
+
+/* Words shown as they are spoken (app.js liveWords) */
+#composer.live-dictation #input { color: var(--text-2); font-style: italic; }

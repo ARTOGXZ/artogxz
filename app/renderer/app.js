@@ -1580,6 +1580,13 @@ const listener = new PaiListen.Listener({
     btn.title = st === 'listening' ? 'Listening… it sends when you stop talking. Click to stop (or, once you have spoken, to send now).' : 'Ask by voice';
     if (st !== 'listening') showMicLevel(0, 1, false);
     else if (sttOn()) pai.sttWarm();
+    // Listening ended without a question (cancelled, nothing heard): the box as it was.
+    const ended = st !== 'listening' && wasListening;
+    wasListening = st === 'listening';
+    if (ended && liveInfo) {
+      const li = liveInfo;
+      setTimeout(() => { if (!li.delivered && !li.liveDone) liveWords(li, null, true); }, 400);
+    }
   },
   onBargeIn: (lv) => {
     // What the user heard of the answer, for the model (see onQuestion).
@@ -1606,6 +1613,9 @@ const listener = new PaiListen.Listener({
     if (was !== wakeMicError && !$('#sheet-settings').hidden) refreshSettings();
   },
   onQuestion: (samples, info) => {
+    info.delivered = true;
+    // Whatever happens next, the box doesn't stay showing the spoken words.
+    if (info.liveStarted) setTimeout(() => { if (!info.liveDone) liveWords(info, null, true); }, 30000);
     if (info.source === 'dictation') { dictationPiece(samples); return; }
     if (info.source === 'enroll') { if (typeof enrollPiece === 'function') enrollPiece(samples); return; }
     const secs = Math.max(1, Math.round(info.seconds));
@@ -1673,6 +1683,8 @@ const listener = new PaiListen.Listener({
     showHearing(true);
     writing.then(async (r) => {
       showHearing(false);
+      // The words shown while talking give way to what was written down properly.
+      liveWords(info, r && !r.error ? String(r.text || '').trim() : null, true);
       if (gen !== voiceGen) return; // stopped meanwhile
       if (!r || r.error) {
         if (hears) { whenIdle(() => { if (gen === voiceGen) sendNow(null); }); return; } // the model can still hear it
@@ -1724,7 +1736,26 @@ const listener = new PaiListen.Listener({
     // A piece much quieter than the speech so far (a breath, a click) isn't written down.
     info.loudest = Math.max(info.loudest || 0, PaiListen.peakOf(seg));
     if (info.parts && info.parts.length && PaiListen.weakPiece(seg, info.loudest)) return;
-    (info.parts || (info.parts = [])).push(pai.transcribe(seg));
+    const p = pai.transcribe(seg);
+    (info.parts || (info.parts = [])).push(p);
+    // Shown as soon as it is written down; the words being spoken now come after it.
+    const i = info.parts.length - 1;
+    (info.partTexts || (info.partTexts = []))[i] = null;
+    info.interim = '';
+    p.then((r) => { info.partTexts[i] = r && !r.error ? String(r.text || '').trim() : ''; liveWords(info); });
+  },
+  // While the user talks: the words so far, written into the message box as they are spoken.
+  onProgress: (piece, info) => {
+    if (info.source === 'dictation' || info.source === 'enroll' || !sttOn() || settings.liveDictation === false || info.liveBusy) return;
+    info.liveBusy = true;
+    const parts = (info.parts || []).length;
+    pai.transcribeLive(Array.from(piece)).then((r) => {
+      info.liveBusy = false;
+      if (!r || r.busy || r.error || info.liveDone) return;
+      if ((info.parts || []).length !== parts) return; // a pause came meanwhile: that piece is written down properly
+      info.interim = String(r.text || '').trim();
+      liveWords(info);
+    }).catch(() => { info.liveBusy = false; });
   },
   // Someone may be starting to talk over her: her voice goes quieter at once, and back up if
   // it was nothing (interrupting needs 300 ms of it).
@@ -1956,6 +1987,40 @@ window.addEventListener('aeva-first-sound', () => {
 
 
 // While a recording is being written down: the mic button shows it (it used to look idle).
+// The words being spoken, in the message box as the user talks (like dictation): the phrases
+// already written down, then a first guess at the one being spoken. The box is read-only meanwhile;
+// when the question is sent, what was in the box before comes back.
+// final: the words as finally written down (shown a moment, then the question is sent); done: end.
+let liveInfo = null;
+let wasListening = false;
+function liveWords(info, final = null, done = false) {
+  if (!info || info.source === 'dictation' || info.source === 'enroll' || settings.liveDictation === false) return;
+  if (info.liveDone) return;
+  if (!info.liveStarted) {
+    if (done) return;
+    info.liveStarted = true;
+    liveInfo = info;
+    info.boxBefore = input.value;
+    input.readOnly = true;
+    $('#composer').classList.add('live-dictation');
+  }
+  const said = final != null ? final : [...(info.partTexts || []).filter((t) => t), info.interim || ''].filter(Boolean).join(' ');
+  const before = info.boxBefore ? `${info.boxBefore.replace(/\s+$/, '')} ` : '';
+  input.value = `${before}${said}`;
+  input.scrollTop = input.scrollHeight;
+  autoSize();
+  if (done) {
+    info.liveDone = true;
+    setTimeout(() => {
+      input.readOnly = false;
+      $('#composer').classList.remove('live-dictation');
+      if (input.value === `${before}${said}`) input.value = info.boxBefore || '';
+      autoSize();
+      updateSend();
+    }, final ? 350 : 0);
+  }
+}
+
 function showHearing(on) {
   document.body.classList.toggle('transcribing', on);
   const b = $('#btn-mic');

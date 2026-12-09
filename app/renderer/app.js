@@ -208,6 +208,9 @@ function applyState(s) {
   if (before.vault && s.vault && before.vault.unlocked !== s.vault.unlocked) {
     if (s.vault.unlocked) onVaultUnlocked();
     else onVaultLocked(s.vault.lockedBecause);
+    // The calendar's titles are shown only while it is unlocked: read it again.
+    calToday = { at: 0, data: null };
+    loadCalendar(false);
   }
   applyMotion();
   if (s.notice && s.notice.id !== (before.notice && before.notice.id)) toast(s.notice.text, s.notice.kind, 7000);
@@ -618,6 +621,7 @@ function calendarWidget() {
       for (const e of left.slice(0, 2)) {
         const row = el('div', 'w-event');
         row.append(el('div', 'w-ev-title', e.title), el('div', 'w-ev-time', e.allDay ? 'All day' : fmt({ hour: 'numeric', minute: '2-digit' }, new Date(e.start))));
+        if (d.locked) row.title = 'Unlock your vault to see what it is';
         list.append(row);
       }
       if (left.length > 2) list.append(el('div', 'w-more', `${left.length - 2} more`));

@@ -615,6 +615,11 @@ function flushAfterUnlock() {
   for (const x of due) if (Date.now() <= x.until) Promise.resolve().then(x.run).catch((err) => console.log(`[heads-up] after unlock: ${err.message}`));
 }
 function sayHeadsUp(n) {
+  // Before an event, with the vault locked: that something starts, not what it is.
+  if (n && n.kind === 'calendar' && privateLocked()) {
+    const mins = n.startsAt ? Math.max(1, Math.round((n.startsAt - Date.now()) / 60000)) : null;
+    n = { ...n, title: 'An event soon', body: '', said: mins ? `Heads up: your next event starts in ${mins} minute${mins === 1 ? '' : 's'}.` : 'Heads up: your next event starts soon.' };
+  }
   // Locked: kept until the screen is unlocked (a calendar heads-up only while the event hasn't started).
   if (screenLocked()) {
     console.log(`[heads-up] ${n.kind} kept until the screen is unlocked`);
@@ -662,9 +667,11 @@ async function welcomeNow(b) {
   const snap = live.snapshot();
   const n = welcomeBriefing({
     now: Date.now(), awayMs: b.awayMs, weather: snap.weather && !snap.weather.stale ? snap.weather.card : null,
-    events: gcal.connected ? situation.events : null, reminders: actions.list().filter((t) => t.kind === 'remind'),
+    // With the vault locked: when the events are, not what they are; no reminders or research said aloud.
+    events: gcal.connected ? (privateLocked() ? (situation.events || []).map((e) => ({ ...e, title: 'an event' })) : situation.events) : null,
+    reminders: privateLocked() ? [] : actions.list().filter((t) => t.kind === 'remind'),
     // What Aeva finished while the user was away.
-    ready: research.list().filter((r) => r.ok && !r.seen && Date.parse(r.at) > Date.now() - b.awayMs - 60000).map((r) => r.topic),
+    ready: privateLocked() ? [] : research.list().filter((r) => r.ok && !r.seen && Date.parse(r.at) > Date.now() - b.awayMs - 60000).map((r) => r.topic),
   });
   if (n) sayHeadsUp(n);
 }
@@ -1144,6 +1151,12 @@ ipcMain.handle('automations:understand', async (_e, text) => {
 // The summary holds mail and calendar: with a vault set up, it is shown only while the vault is
 // unlocked (like memories and chats), on this computer and on phones.
 const briefLocked = () => vault.exists() && !vault.unlocked;
+// The same for other personal things shown or said without being asked (calendar titles, reminder
+// texts, what Aeva did or found): with a vault set up and locked, they are left out.
+const privateLocked = briefLocked;
+// Calendar events for display while locked: when, but not what or where.
+const lockEvents = (events) => (Array.isArray(events) ? events.map((e) => ({ ...e, title: 'Busy', location: '', description: '', id: e.id })) : events);
+const lockReminders = (list) => list.map((t) => (t.kind === 'remind' ? { ...t, text: 'Reminder', label: 'Reminder' } : t));
 function briefForViewing() {
   if (briefLocked()) return { locked: true };
   return brief.latest();
@@ -1545,8 +1558,8 @@ const remote = new RemoteServer({
         internet: Boolean(l.internet),
         location: l.location ? l.location.short : '',
         weather: l.weather ? { card: l.weather.card || null, short: l.weather.short, stale: Boolean(l.weather.stale) } : null,
-        calendar: await calendarToday(false),
-        reminders: actions.list().map(({ id, kind, label, text, due }) => ({ id, kind, label, text, due })),
+        calendar: await (async () => { const c = await calendarToday(false); return privateLocked() && c && c.events ? { ...c, events: lockEvents(c.events), locked: true } : c; })(),
+        reminders: (privateLocked() ? lockReminders(actions.list()) : actions.list()).map(({ id, kind, label, text, due }) => ({ id, kind, label, text, due })),
         brief: { connected: Boolean(accounts.get('gmail') || gcal.connected), running: b.running, at: b.at, counts: b.counts, time: settings.get().briefTime || '07:00' },
       };
     },
@@ -2183,6 +2196,8 @@ async function browserDragStep(phase, dx, from) {
   }
 }
 ipcMain.on('browser:bounds', (_e, r) => { if (browser.isOpen && r) browser.setBounds(r); });
+// With a vault set up, it starts locked: the browser's sign-ins wait for it to be unlocked.
+if (vault.exists()) browser.privateLocked = true;
 // Desktop or phone view of pages (the button in the pane's toolbar), kept for next time.
 browser.viewMode = settings.get().browserView === 'phone' ? 'phone' : 'desktop';
 ipcMain.handle('browser:view', (_e, mode) => {
@@ -2351,7 +2366,7 @@ actions.on('timer', (t) => {
   const body = t.kind === 'timer' ? 'Aeva' : t.text;
   try { if (Notification.isSupported()) new Notification({ title, body, silent: true }).show(); } catch { /* no notifications */ }
   if (win && !win.isDestroyed()) win.webContents.send('timer', t);
-  publish({ timers: actions.list() });
+  publish({ timers: privateLocked() ? lockReminders(actions.list()) : actions.list() });
 });
 function restoreReminders() { // after app ready: the keychain may not be usable before
   try { if (reminderFile.available()) actions.restore(reminderFile.get('list')); } catch (err) { console.log(`[reminders] not restored: ${err.message}`); }
@@ -2366,7 +2381,10 @@ ipcMain.handle('reminders:add', (_e, at, text) => {
 });
 ipcMain.handle('reminders:cancel', (_e, id) => ({ ok: actions.cancelId(id) }));
 let todayCache = null; // { day, at, events } kept for 5 minutes
-ipcMain.handle('calendar:today', (_e, force) => calendarToday(force));
+ipcMain.handle('calendar:today', async (_e, force) => {
+  const r = await calendarToday(force);
+  return privateLocked() && r && r.events ? { ...r, events: lockEvents(r.events), locked: true } : r;
+});
 // Today's events for the start screens (computer and phone).
 async function calendarToday(force) {
   if (!gcal.connected) return { connected: false };
@@ -2665,7 +2683,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       reply({ type: 'skill', skill: { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } });
     };
     if (activeSkill) skillShown();
-    const canCalendar = canAct && gcal.connected;
+    // The calendar's contents only with the vault unlocked (or no vault): anyone can chat while it is locked.
+    const canCalendar = canAct && gcal.connected && !privateLocked();
     const aware = local && awareOn() && shareWithCloud;
     const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware, online: useCloud ? cloud.label(cloudProvider) : '' });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
@@ -2715,7 +2734,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // the battery, time away; the clipboard only when the question is about it.
     // Electron 45 reads the clipboard asynchronously (older versions return the text at once).
     const clipText = aware && refersToClipboard(questionText) ? await Promise.resolve(clipboard.readText()).catch(() => '') : '';
-    const sit = aware ? situation.note({ question: questionText, recent: activity.list(), clipboard: () => clipText, screenError, more: research.note() }) : { text: '', outside: false };
+    // With the vault locked: not what Aeva did for the user or found for them (anyone may be asking).
+    const sit = aware ? situation.note({ question: questionText, recent: privateLocked() ? [] : activity.list(), clipboard: () => clipText, screenError, more: privateLocked() ? '' : research.note() }) : { text: '', outside: false };
     if (sit.outside) questionHasOutside = true;
     // The Work tab's open document (this computer's own chats only), as much as the model can read.
     const workText = work && local ? workNote(work, useCloud ? 120000 : Math.max(4000, Math.floor(plan.tier.contextTokens * 1.2))) : '';
@@ -4149,6 +4169,15 @@ function lockVault(reason) {
   if (!vault.unlocked) return;
   vault.lock();
   publish({ vault: { ...vaultState(), lockedBecause: reason }, brief: briefStatus() });
+  privacyChanged();
+}
+
+// The vault locked or unlocked: what is shown without asking follows (reminder texts, calendar
+// titles), and the browser's sign-ins are put away or brought back.
+function privacyChanged() {
+  publish({ timers: privateLocked() ? lockReminders(actions.list()) : actions.list() });
+  if (privateLocked()) browser.lockAway().catch(() => {});
+  else browser.unlockBack().catch(() => {});
 }
 
 // Every vault call checks the lock, counts as activity, and reports errors as {error}.
@@ -4171,7 +4200,12 @@ vaultCall('create', async (password) => {
   const old = readJson(plainChat, null);
   if (old) await vault.writeText(CURRENT_CHAT, JSON.stringify(old), 'application/json');
   fs.rmSync(plainChat, { force: true });
+  // The Work tab's documents too (renderer/work-ui.js).
+  const oldWork = readJson(plainWork, null);
+  if (oldWork) await vault.writeText(WORK_FILE, JSON.stringify(oldWork), 'application/json');
+  fs.rmSync(plainWork, { force: true });
   publish({ vault: vaultState(), brief: briefStatus() });
+  privacyChanged();
   return { recovery };
 }, { needsOpen: false });
 vaultCall('unlock', async (password) => {
@@ -4179,12 +4213,14 @@ vaultCall('unlock', async (password) => {
   publish({ vault: vaultState(), brief: briefStatus() });
   memory.indexNotes().catch(() => {}); // notes added or changed since: find them by meaning too
   applyTailnet(); // Tailscale from the drive needs the vault's key
+  privacyChanged();
   return { ok: true };
 }, { needsOpen: false });
 vaultCall('recover', async (code, password) => {
   await vault.recover(String(code || ''), String(password || ''));
   publish({ vault: vaultState(), brief: briefStatus() });
   applyTailnet();
+  privacyChanged();
   return { ok: true };
 }, { needsOpen: false });
 vaultCall('lock', () => { lockVault('you locked it'); return { ok: true }; }, { needsOpen: false });

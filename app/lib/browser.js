@@ -294,6 +294,7 @@ class AevaBrowser extends EventEmitter {
     return {
       open: this.attached,
       viewMode: this.viewMode || 'desktop',
+      signInsLocked: Boolean(this.privateLocked),
       url,
       title: wc ? wc.getTitle() : '',
       secure: url.startsWith('https:'),
@@ -446,8 +447,34 @@ class AevaBrowser extends EventEmitter {
     return this.getSettings().browserStaySignedIn !== false && Boolean(this.store && this.store.available());
   }
 
+  // The vault locked (main.js): the sign-ins are saved, then taken out of the browser, so nobody at
+  // the computer can use the user's accounts; the browser still works, signed out. unlockBack()
+  // brings them back.
+  async lockAway() {
+    if (this.privateLocked) return;
+    this.save(true);
+    this.privateLocked = true;
+    if (this.ses) {
+      try { await this.ses.clearStorageData(); } catch { /* nothing there */ }
+    }
+    this.cookies.clear();
+    this.dirty = false;
+    if (this.view && this.view.webContents.getURL() && !this.view.webContents.getURL().startsWith('data:')) this.view.webContents.loadURL(HOME).catch(() => {});
+    this.log('[browser] the vault locked: sign-ins put away until it is unlocked');
+    this.emitState();
+  }
+
+  async unlockBack() {
+    if (!this.privateLocked) return;
+    this.privateLocked = false;
+    if (this.ses) await this.restore();
+    if (this.view && this.view.webContents.getURL() && !this.view.webContents.getURL().startsWith('data:')) this.view.webContents.reload();
+    this.log('[browser] the vault unlocked: sign-ins back');
+    this.emitState();
+  }
+
   async restore() {
-    if (!this.staySignedIn()) return;
+    if (!this.staySignedIn() || this.privateLocked) return;
     let list = [];
     try { list = this.store.get('cookies') || []; } catch (err) { this.log(`[browser] saved sign-ins not read: ${err.message}`); }
     const now = Date.now() / 1000;
@@ -470,7 +497,7 @@ class AevaBrowser extends EventEmitter {
 
   // Encrypted with this computer's key store. Synchronous, so it also works while quitting.
   save(force = false) {
-    if (!this.ses || (!this.dirty && !force)) return;
+    if (!this.ses || (!this.dirty && !force) || this.privateLocked) return;
     if (!this.staySignedIn()) return;
     try {
       this.store.set('cookies', [...this.cookies.values()]);

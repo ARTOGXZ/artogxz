@@ -81,7 +81,9 @@ Answers can be spoken by **Kokoro** (82M, Apache-2.0), a natural-sounding offlin
 
 ### Talking to Aeva (Settings → Voice)
 
-**Your words as you speak:** while you talk, the message box shows what you are saying (greyed, like dictation): each phrase is written down properly at a short pause, and the words being spoken now are guessed about every 0.6 s and filled in. When you stop, the question is sent with the proper words and whatever you had typed in the box comes back. This uses the same speech-to-text as the question (Parakeet, Moonshine or Mac Dictation), on this computer.
+**Spelling:** the message box and Work notes are spell-checked by the Mac's own checker (offline). Right-click a word for suggestions or Learn spelling, or select a word and choose Look Up for the Mac's dictionary. On Windows and Linux it is off, because Chromium would download its dictionaries from Google.
+
+**Your words as you speak:** while you talk, the message box shows what you are saying (greyed, like dictation): each phrase is written down properly at a short pause, and the words being spoken now are guessed about every 0.6 s and filled in. When you stop, the question is sent with the proper words and whatever you had typed in the box comes back. This uses the same speech-to-text as the question, on this computer. With Mac Dictation the words appear phrase by phrase (at each pause) rather than as you go, because it starts its helper app for each recording.
 
 **Wake word:** "Aeva" on its own or "Hey Aeva" (also heard as "Ava" or "Eva"). Both are tested with a real recording (`test/wake.test.js`).
 
@@ -318,7 +320,7 @@ Aeva answers on this computer by default. For a question that needs more, it can
 
 - **Claude** (Anthropic): Opus 5.5, Sonnet 5.5 or Haiku 5.5, through Anthropic's official SDK (the drive setup downloads it into `Aeva System/models/cloud/`, checked against hashes pinned in `app/catalog.json`; `--no-cloud` skips it). Thinking is on and its effort follows Thinking mode. If a model declines a question, a fallback model answers it on Anthropic's side (Opus and Sonnet; not Haiku). Key: platform.claude.com → API keys. API use is billed separately from a claude.ai Pro or Max plan, which other apps can't use.
 - **Gemini** (Google): through Google's OpenAI-compatible API. The model list comes from Google for your key, so new models show up without an update. Thinking mode asks Gemini to think more. Key: aistudio.google.com → Get API key. On the free tier Google may use what you send to improve its products; a Google AI Pro subscription doesn't include API use.
-- **Other**: any OpenAI-compatible service (OpenAI, OpenRouter, Mistral, Groq…): its https address and model name.
+- **ChatGPT & others**: OpenAI's models (choose OpenAI as the service; key at platform.openai.com → API keys, billed by use, separate from a ChatGPT Plus or Pro plan) or any other OpenAI-compatible service (OpenRouter, Mistral, Groq…). The service's list of models is offered to pick from. "Ask ChatGPT: …" uses it.
 
 Each service keeps its own key, encrypted on the drive. One question at a time: say "ask Claude: …" or "ask Gemini: …" (that service answers if it is set up, even when another is chosen), or press ☁ next to the message box; or turn on "Use it for every question". Wake-word checks always stay on this computer. Each online answer shows the model, the tokens used and, for Claude, the estimated cost at list prices.
 

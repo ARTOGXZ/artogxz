@@ -392,6 +392,9 @@ ipcMain.on('stt:warm', () => { if (settings.get().speechToText && stt.available)
 let interimBusy = false;
 ipcMain.handle('stt:interim', async (_e, samples) => {
   if (!settings.get().speechToText || interimBusy) return { busy: true };
+  // Mac Dictation starts its helper app for each recording: too heavy to do every 0.6 s, so with
+  // it the words appear phrase by phrase (at each pause) instead.
+  if (settings.get().sttModel === 'apple' && !process.env.PORTABLE_AI_TEST_STT) return { busy: true };
   if (!samples || !samples.length || samples.length > 16000 * 21) return { error: 'no recording' };
   if (process.env.PORTABLE_AI_TEST_STT) return { text: `${process.env.PORTABLE_AI_TEST_STT.split('|')[0].split(' ').slice(0, Math.max(1, Math.round(samples.length / 8000))).join(' ')}` };
   interimBusy = true;
@@ -1955,7 +1958,36 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // Right-click: spelling suggestions for a misspelt word, Look Up (the Mac's dictionary, offline),
+  // and cut, copy and paste. Nothing here uses the AI or the internet.
+  win.webContents.on('context-menu', (_e, params) => {
+    const items = spellMenu(params, win.webContents);
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
   win.on('closed', () => { win = null; });
+}
+
+// The right-click menu's items for the main window (empty: no menu).
+function spellMenu(params, wc) {
+  const items = [];
+  const f = params.editFlags || {};
+  if (params.misspelledWord) {
+    for (const s of (params.dictionarySuggestions || []).slice(0, 5)) items.push({ label: s, click: () => wc.replaceMisspelling(s) });
+    if (!items.length) items.push({ label: 'No spelling suggestions', enabled: false });
+    items.push({ label: 'Learn spelling', click: () => wc.session.addWordToSpellCheckerDictionary(params.misspelledWord) });
+    items.push({ type: 'separator' });
+  }
+  const sel = String(params.selectionText || '').trim();
+  if (process.platform === 'darwin' && sel && sel.length <= 60) {
+    items.push({ label: `Look Up “${sel.length > 24 ? `${sel.slice(0, 24)}…` : sel}”`, click: () => wc.showDefinitionForSelection() }, { type: 'separator' });
+  }
+  if (params.isEditable) {
+    items.push({ role: 'cut', enabled: Boolean(f.canCut) }, { role: 'copy', enabled: Boolean(f.canCopy) }, { role: 'paste', enabled: Boolean(f.canPaste) }, { role: 'selectAll' });
+  } else if (sel) {
+    items.push({ role: 'copy' });
+  }
+  while (items.length && items[items.length - 1].type === 'separator') items.pop();
+  return items;
 }
 
 // Orb <-> panel: the window is resized only while the page shows nothing. The page is made
@@ -4243,6 +4275,9 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media'));
     blockRenderers(session.defaultSession, guard); // windows may not reach the internet themselves
+    // Spell checking: the Mac's own (offline). On Windows and Linux Chromium would download its
+    // dictionaries from Google, so it is off there.
+    if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerEnabled(false);
     torSession = session.fromPartition('aeva-tor'); // in memory only: no cookies or cache on disk
     torTransport = electronTransport(net, { session: torSession });
     applyTor();

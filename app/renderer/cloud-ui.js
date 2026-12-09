@@ -7,7 +7,7 @@
 
 let cloudTab = null; // the service shown on the page (starts on the chosen one)
 
-const CLOUD_TABS = [['claude', 'Claude'], ['gemini', 'Gemini'], ['openai', 'Other']];
+const CLOUD_TABS = [['claude', 'Claude'], ['gemini', 'Gemini'], ['openai', 'ChatGPT & others']];
 
 async function renderCloudPage() {
   const body = $('#cloud-body');
@@ -19,7 +19,7 @@ async function renderCloudPage() {
   body.replaceChildren();
   if (typeof refreshCloudButton === 'function') refreshCloudButton();
 
-  body.append(el('p', 'footnote', 'Use a paid online AI for questions that need more than the model on this computer. Say "ask Claude: …" or "ask Gemini: …", or press ☁ next to the message box, for one question; or use it for every question below. What is sent: your question and this chat, the time, your approximate city and the weather, and a screenshot or file when the question has one. Your memories and notes only when you allow it below. Sounds the wake word picks up are always checked on this computer.'));
+  body.append(el('p', 'footnote', 'Use a paid online AI for questions that need more than the model on this computer. Say "ask Claude: …", "ask Gemini: …" or "ask ChatGPT: …", or press ☁ next to the message box, for one question; or use it for every question below. What is sent: your question and this chat, the time, your approximate city and the weather, and a screenshot or file when the question has one. Your memories and notes only when you allow it below. Sounds the wake word picks up are always checked on this computer.'));
 
   // Which service the page shows
   const seg = el('div', 'segmented');
@@ -65,6 +65,19 @@ async function renderCloudPage() {
     preset.value = st.presets.some((p) => p.baseUrl === st.baseUrl) ? st.baseUrl : '';
     const base = el('input'); base.type = 'url'; base.placeholder = 'https://…/v1'; base.value = st.baseUrl || '';
     const model = el('input'); model.type = 'text'; model.placeholder = 'the model\'s name, as the service writes it'; model.value = st.model || '';
+    // The service's own list of models for this key, to pick from (typing a name still works).
+    if (st.hasKey && st.baseUrl) {
+      const list = el('datalist');
+      list.id = 'cloud-model-list';
+      model.setAttribute('list', list.id);
+      model.placeholder = 'Loading the service\'s models… (or type a name)';
+      pai.cloud('models', 'openai').then((res) => {
+        model.placeholder = 'Choose or type the model\'s name';
+        if (!res || !res.ok) return;
+        for (const m of res.models.slice(0, 300)) { const o = el('option'); o.value = m.id; list.append(o); }
+      }).catch(() => {});
+      body.append(list);
+    }
     preset.onchange = () => { if (preset.value) { base.value = preset.value; saveSetting({ cloudBaseUrl: preset.value }).then(renderCloudPage); } };
     base.onchange = () => saveSetting({ cloudBaseUrl: base.value.trim() }).then(renderCloudPage);
     model.onchange = () => saveSetting({ cloudOtherModel: model.value.trim() }).then(renderCloudPage);
@@ -103,7 +116,7 @@ async function renderCloudPage() {
   const notes = {
     claude: 'Get a key at platform.claude.com (Claude Console → API keys). It is billed by use, separately from a claude.ai Pro or Max plan, which other apps can\'t use. If a model declines a question, a fallback model answers it automatically (not on Haiku).',
     gemini: 'Get a key at aistudio.google.com (Get API key). Google\'s free tier has daily limits, and on the free tier Google may use what you send to improve its products; with billing turned on it doesn\'t. A Google AI Pro subscription doesn\'t include API use. Flash models are faster and cheaper; Pro models are stronger.',
-    openai: 'Any service with an OpenAI-compatible chat API: OpenAI, OpenRouter, Mistral, Groq and others. Only https addresses are accepted.',
+    openai: 'ChatGPT\'s models: choose OpenAI as the service and get a key at platform.openai.com (API keys). It is billed by use, separately from a ChatGPT Plus or Pro plan, which other apps can\'t use. Also any other service with an OpenAI-compatible API (OpenRouter, Mistral, Groq…). Only https addresses are accepted.',
   };
   body.append(el('p', 'footnote', notes[st.provider]));
   if (st.provider === 'claude' && !st.sdk) body.append(el('p', 'footnote warn', 'The Claude connection isn\'t on this drive yet. Run the drive setup again (SETUP-DRIVE-MAC.command) to add it.'));

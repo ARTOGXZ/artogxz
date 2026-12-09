@@ -68,7 +68,7 @@ async function ask(win, text) {
     await win.evaluate(() => openSettings('cloud'));
     await win.waitForTimeout(600);
     const page = await win.evaluate(() => document.querySelector('#cloud-body').textContent);
-    assert.match(page, /Claude/); assert.match(page, /Gemini/); assert.match(page, /Other/);
+    assert.match(page, /Claude/); assert.match(page, /Gemini/); assert.match(page, /ChatGPT & others/);
     await win.evaluate(() => { const i = document.querySelector('#cloud-body input[type=password]'); i.value = 'test-key'; [...document.querySelectorAll('#cloud-body button')].find((b) => b.textContent === 'Save key').click(); });
     await win.waitForTimeout(700);
     const check = await win.evaluate(() => pai.cloud('check', 'claude'));
@@ -87,7 +87,7 @@ async function ask(win, text) {
     assert.strictEqual((await win.evaluate(() => pai.getSettings())).geminiModel, 'gemini-test-pro');
     assert.strictEqual((await win.evaluate(() => pai.cloud('state'))).provider, 'claude', 'Claude is still the chosen one');
     const tabs = await win.evaluate(() => [...document.querySelectorAll('#cloud-body .segmented button')].map((b) => b.textContent));
-    assert.deepStrictEqual(tabs, ['Claude ✓', 'Gemini ✓', 'Other']);
+    assert.deepStrictEqual(tabs, ['Claude ✓', 'Gemini ✓', 'ChatGPT & others']);
     ok('Gemini: its own key, the model chosen from the list Google gives');
 
     const keyFile = fs.readdirSync(dataDir).filter((f) => /cloud/.test(f)).map((f) => fs.readFileSync(path.join(dataDir, f), 'utf8')).join('');

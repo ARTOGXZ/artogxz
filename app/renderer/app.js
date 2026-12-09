@@ -2547,6 +2547,12 @@ if (pai.onHeadsUp) pai.onHeadsUp((n) => {
   setTimeout(() => { if (!current) speaker.speakText(n.said); else speaker.enqueue(n.said); }, 600);
 });
 
+// Typing or clicking here means the user is signed in (main.js: the lock state, lib/lockstate.js).
+let activeSent = 0;
+for (const ev of ['keydown', 'pointerdown']) {
+  window.addEventListener(ev, () => { if (Date.now() - activeSent > 5000 && pai.userActive) { activeSent = Date.now(); pai.userActive(); } }, { capture: true, passive: true });
+}
+
 pai.onShortcut((s) => {
   if (s.name === 'talk') talk('hotkey');
   if (s.name === 'screen') addScreenshot(s.shot);

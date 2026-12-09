@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('pai', {
   transcribe: (samples) => ipcRenderer.invoke('stt:transcribe', samples),
   sttWarm: () => ipcRenderer.send('stt:warm'),
   appleSpeech: (what) => ipcRenderer.invoke('speech:apple', what),
+  userActive: () => ipcRenderer.send('user:active'),
   wakeAudio: (samples, at) => ipcRenderer.send('wake:audio', { samples, at }),
   wakeReset: () => ipcRenderer.send('wake:reset'),
   stop: (id) => ipcRenderer.send('chat:stop', id),

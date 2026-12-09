@@ -25,7 +25,7 @@ async function launch() {
   const app = await _electron.launch({
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', MOCK_SITUATION: '1', PORTABLE_AI_TEST_FRONT_APP: 'Figma', PORTABLE_AI_TEST_BACK: path.join(root, 'back-now'), PORTABLE_AI_TEST_IDLE_STATE: process.env.LOCK_STATE || 'unknown' },
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', MOCK_SITUATION: '1', PORTABLE_AI_TEST_FRONT_APP: 'Figma', PORTABLE_AI_TEST_BACK: path.join(root, 'back-now'), PORTABLE_AI_TEST_IDLE_STATE: process.env.LOCK_STATE || 'active' },
   });
   const win = await app.firstWindow();
   win.on('pageerror', (e) => console.log('pageerror:', e.message));
@@ -59,9 +59,9 @@ async function ask(win, text) {
   const log = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8') : '');
   const reminderShown = () => win.evaluate(() => document.body.textContent.includes('Reminder: call Sam'));
   try {
-    // This test machine can't report a locked screen ('idle'), so the lock comes only from the
-    // lock and unlock events here (PORTABLE_AI_TEST_IDLE_STATE 'unknown'). With LOCK_STATE=locked
-    // the run checks the system's own report instead: then the unlock event alone isn't enough.
+    // The system reports 'active' at the password screen (PORTABLE_AI_TEST_IDLE_STATE), as the
+    // user's Mac does while the password is typed: that must not count as unlocked (it did, and
+    // the welcome played at the password screen). Only the unlock event lets it through here.
     const r = await ask(win, "remind me to call Sam when I'm back");
     assert.match(r.text, /I'll remind you to call Sam when you're back/);
     await app.evaluate(({ powerMonitor }) => powerMonitor.emit('lock-screen'));

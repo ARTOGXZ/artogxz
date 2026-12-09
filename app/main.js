@@ -306,6 +306,8 @@ async function transcribeSpeech(samples) {
   return stt.transcribe(samples);
 }
 stt.on('state', () => publish({ stt: sttState() }));
+// The user typed or clicked in Aeva's window: they are in, the screen isn't locked.
+ipcMain.on('user:active', () => { if (lockState.locked) { lockState.userActive(); flushAfterUnlock(); } });
 ipcMain.handle('speech:apple', async (_e, what) => {
   if (what === 'build') { const r = await macSpeech.build(); publish({ stt: sttState() }); return r; }
   return { ...macSpeech.state(), canBuild: await macSpeech.canBuild() };
@@ -503,11 +505,11 @@ async function refreshSituationCalendar() {
   }
 }
 // A heads-up: a notification, a toast, and said out loud when the user is at the computer.
-// The screen is locked (or the computer is asleep): nothing is said or shown until it's unlocked.
-// Typing the password at the lock screen counts as being back, so without this the welcome
-// played before the user had even signed in. Electron reports lock and unlock on macOS and
-// Windows; getSystemIdleState also says 'locked' where it can, in case an event was missed.
-let screenLockedFlag = false;
+// The screen is locked: nothing is said or shown until it's unlocked (lib/lockstate.js). Typing
+// the password at the lock screen counts as being back, so without this the welcome played
+// before the user had signed in.
+const { LockState } = require('./lib/lockstate');
+const lockState = new LockState({ log: (m) => console.log(m), isSelf: (n) => situation.isSelf(n) });
 const afterUnlock = new Map(); // key -> { run, until }
 // Tests only: PORTABLE_AI_TEST_IDLE_STATE stands in for what the system reports (a test machine
 // reports 'idle' at what the test calls the lock screen; a Mac reports 'locked').
@@ -516,7 +518,8 @@ function systemIdleState() {
   try { return powerMonitor.getSystemIdleState(1); } catch { return 'unknown'; }
 }
 function screenLocked() {
-  return screenLockedFlag || systemIdleState() === 'locked';
+  lockState.system(systemIdleState(), situation.front ? situation.front.name : '');
+  return lockState.isLocked;
 }
 function whenUnlocked(key, run, keepMs = 30 * 60 * 1000) {
   afterUnlock.set(key, { run, until: Date.now() + keepMs });
@@ -557,6 +560,8 @@ async function maybeWelcome() {
   const b = situation.back;
   if (!b || b.at === lastBackAt) return;
   lastBackAt = b.at;
+  const frontNow = situation.front ? situation.front.name : '';
+  console.log(`[lock] back after ${Math.round(b.awayMs / 60000)} min: system reports ${systemIdleState()}, in front: ${!frontNow ? 'unknown' : /^loginwindow$/i.test(frontNow) ? 'the login window' : situation.isSelf(frontNow) ? 'Aeva' : 'another app'}, locked: ${screenLocked()}`);
   // Back at the lock screen isn't back yet: the reminders and the welcome wait for the unlock,
   // and the welcome is made then (the weather and calendar as they are at that moment).
   if (screenLocked()) {
@@ -636,6 +641,7 @@ function pollSituation() {
     // Reminders for "when I open Figma" go off when that app comes to the front (Mac).
     situation.pollFront().then(() => {
       const f = situation.front ? situation.front.name : '';
+      lockState.front(f); // the login window in front: locked; another app after a lock: unlocked
       if (f && f !== lastFrontApp) { lastFrontApp = f; if (!situation.isSelf(f)) actions.fireMoment({ app: f }); }
     }).catch(() => {});
     try { situation.noteIdle(powerMonitor.getSystemIdleTime()); } catch { /* not available */ }
@@ -646,11 +652,7 @@ function pollSituation() {
   if (situationTick % 24 === 1) situation.pollBattery().catch(() => {}); // every 2 minutes
   if (situationTick % 60 === 1) refreshSituationCalendar(); // every 5 minutes
   if (situationTick % 6 === 0) checkHeadsUp(); // every 30 s
-  // The lock state as the system reports it now: corrects a missed unlock event (or a computer
-  // without a password, which may never send one), then says what waited for the unlock.
-  const lockState = systemIdleState();
-  if (lockState === 'locked') screenLockedFlag = true;
-  else if (lockState === 'active' || lockState === 'idle') screenLockedFlag = false;
+  // What waited for the unlock, once it is unlocked (screenLocked also reads the system's report).
   flushAfterUnlock();
 }
 
@@ -3931,9 +3933,9 @@ if (!app.requestSingleInstanceLock()) {
     // Timers and reminders count by the clock, not by the time the computer was awake.
     for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => actions.resync());
     powerMonitor.on('lock-screen', () => { if (autoLockOn()) lockVault('the computer was locked'); });
-    // Heads-ups and the welcome wait while the screen is locked (screenLocked).
-    for (const ev of ['lock-screen', 'suspend']) powerMonitor.on(ev, () => { screenLockedFlag = true; });
-    powerMonitor.on('unlock-screen', () => { screenLockedFlag = false; setTimeout(flushAfterUnlock, 1500); });
+    // Heads-ups and the welcome wait while the screen is locked (lib/lockstate.js).
+    powerMonitor.on('lock-screen', () => lockState.event('lock', situation.front ? situation.front.name : ''));
+    powerMonitor.on('unlock-screen', () => { lockState.event('unlock'); setTimeout(flushAfterUnlock, 1500); });
     powerMonitor.on('suspend', () => { if (autoLockOn()) lockVault('the computer went to sleep'); });
     thermal.pm = powerMonitor;
     thermal.start();

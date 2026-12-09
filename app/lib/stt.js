@@ -84,12 +84,16 @@ function trimSilence(samples, rate = 16000) {
 }
 
 class Transcriber extends EventEmitter {
-  // prefer(): 'accurate' or 'fast' (Settings → Voice).
-  constructor({ modelsDir, log = () => {}, prefer = () => 'accurate' }) {
+  // prefer(): 'accurate' or 'fast' (Settings → Voice, and whether the accurate one fits).
+  // idleMs: unloaded after this long unused (Parakeet holds about 1 GB); it loads again when
+  // listening starts (main.js, stt:warm) or at the next recording.
+  constructor({ modelsDir, log = () => {}, prefer = () => 'accurate', idleMs = 3 * 60 * 1000 }) {
     super();
     this.modelsDir = modelsDir;
     this.log = log;
     this.prefer = prefer;
+    this.idleMs = idleMs;
+    this.idleTimer = null;
     this.kind = null; // the model running now
     this.worker = null;
     this.ready = false;
@@ -147,6 +151,7 @@ class Transcriber extends EventEmitter {
           this.ready = true;
           this.error = null;
           this.log(`[stt] speech-to-text is ready (${KINDS[this.kind].name})`);
+          this.touch();
           this.emit('state', this.state());
           resolve(true);
         } else if (m.type === 'text' || m.type === 'failed') {
@@ -156,6 +161,7 @@ class Transcriber extends EventEmitter {
           this.waiting.delete(m.id);
           if (m.type === 'text') w.resolve(m.text);
           else w.reject(new Error(m.message));
+          this.touch();
         } else if (m.type === 'error') {
           fail(m.message);
           worker.terminate();
@@ -182,7 +188,21 @@ class Transcriber extends EventEmitter {
     });
   }
 
+  // Used now: unloaded after idleMs more without use.
+  touch() {
+    clearTimeout(this.idleTimer);
+    if (!this.idleMs) return;
+    this.idleTimer = setTimeout(() => {
+      if (!this.worker || this.waiting.size) return;
+      this.log(`[stt] unloaded after ${Math.round(this.idleMs / 60000)} minutes unused, to free memory (it loads again when you speak)`);
+      this.stop();
+      this.emit('state', this.state());
+    }, this.idleMs);
+    if (this.idleTimer.unref) this.idleTimer.unref();
+  }
+
   stop() {
+    clearTimeout(this.idleTimer);
     if (this.worker) { const w = this.worker; this.worker = null; w.terminate(); }
     this.ready = false;
     this.kind = null;

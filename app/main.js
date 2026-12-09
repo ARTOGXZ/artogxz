@@ -351,14 +351,26 @@ let priority = null;
 }
 const voiceEngine = new Engine(paths.logs, 'voice.log'); // Kokoro text-to-speech, a second llama-server
 const embedEngine = new Engine(paths.logs, 'embed.log'); // finds vault notes by meaning (a third, small one)
-const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' ? 'fast' : 'accurate') });
+// The accurate speech-to-text (Parakeet) holds about 1 GB in Aeva's own process (measured:
+// 1,040 MB, against 330 MB for Moonshine tiny), which the model's memory plan doesn't count.
+// With a model that leaves less room than that, the fast one is used: with both, a Mac
+// running the 12B model could run out of memory and everything slowed down (opening the
+// browser on top of it froze the screen).
+const STT_ACCURATE_GB = 1.1;
+const SYSTEM_GB = 6; // macOS or Windows, Electron's windows, the voice, the browser, other apps
+function sttAccurateFits() {
+  const total = require('os').totalmem() / 2 ** 30;
+  const model = state.plan && state.plan.model ? Number(state.plan.model.needGB) || 0 : 0;
+  return total - model - SYSTEM_GB >= STT_ACCURATE_GB;
+}
+const stt = new Transcriber({ modelsDir: paths.models, log: (m) => console.log(m), prefer: () => (settings.get().sttModel === 'fast' || !sttAccurateFits() ? 'fast' : 'accurate') });
 // The Mac's own speech recognition (lib/macspeech.js), when chosen in Settings → Voice and set up.
 const { MacSpeech } = require('./lib/macspeech');
 const macSpeech = new MacSpeech({ dir: path.join(paths.data, 'apple-speech'), log: (m) => console.log(m) });
 const appleChosen = () => settings.get().sttModel === 'apple' && macSpeech.installed;
 // What Settings and the window see: Aeva's own speech-to-text, or the Mac's when it is in use.
 function sttState() {
-  const s = stt.state();
+  const s = { ...stt.state(), accurateFits: sttAccurateFits() };
   const apple = macSpeech.state();
   if (!appleChosen()) return { ...s, apple };
   return { ...s, available: true, ready: true, model: 'Apple, on this Mac', kind: 'accurate', using: 'apple', error: macSpeech.error, apple };
@@ -1902,6 +1914,7 @@ async function boot() {
     publish({ speaker: speakerId.state() });
     if (speakerId.voicePrint()) setTimeout(() => { speakerId.start().then(() => publish({ speaker: speakerId.state() })).catch(() => {}); }, 8000);
     // Speech-to-text loads in about a second; start it early so the first question isn't slower.
+    stt.reload(); // the model may have changed, and with it whether the accurate one fits
     publish({ stt: sttState() });
     if (settings.get().speechToText && stt.available) setTimeout(() => { stt.start().catch(() => {}); }, 6000);
   } catch (err) {

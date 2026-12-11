@@ -2863,11 +2863,21 @@ pai.onShortcut((s) => {
 
 // ---------- controls ----------
 function autoSize() {
+  // Not on screen (the panel is closed): nothing can be measured, so leave the box at its natural
+  // one-line height; it is sized again when it shows (the observer below).
+  if (!input.getClientRects().length) { input.style.height = ''; input.style.overflowY = 'hidden'; return; }
   input.style.height = 'auto';
   const h = input.scrollHeight;
   input.style.height = `${Math.min(140, h)}px`;
   input.style.overflowY = h > 140 ? 'auto' : 'hidden';
 }
+// Size the box again when it appears or its width changes (panel opened, window resized), so text
+// put in while it was hidden or at another width isn't cut off.
+let lastBoxWidth = -1;
+new ResizeObserver(() => {
+  const w = input.parentElement.clientWidth;
+  if (w !== lastBoxWidth) { lastBoxWidth = w; autoSize(); }
+}).observe(input.parentElement);
 input.addEventListener('input', () => { autoSize(); updateSend(); });
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }

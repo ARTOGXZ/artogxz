@@ -75,6 +75,21 @@ const ok = (m) => console.log(`ok - ${m}`);
     b = await box();
     assert.deepStrictEqual(b, { v: 'my draft', ro: false, live: false }, JSON.stringify(b));
     ok('cancelled listening gives the box back');
+
+    // Text put in while the box is hidden (panel closed) isn't cut off once it shows.
+    const fit = () => win.evaluate(() => { const i = document.querySelector('#input'); return { h: i.offsetHeight, sh: i.scrollHeight }; });
+    await win.evaluate(() => { document.querySelector('#dock').style.display = 'none'; input.value = 'Good morning'; autoSize(); });
+    await win.evaluate(() => { document.querySelector('#dock').style.display = ''; });
+    await win.waitForTimeout(300);
+    b = await fit();
+    assert.ok(b.h >= 28 && b.h >= b.sh, `box ${b.h}px for ${b.sh}px of text`);
+    // A narrower box: long text wraps, and the box grows with it.
+    await win.evaluate(() => { input.value = 'word '.repeat(30); autoSize(); document.querySelector('.field-wrap').style.maxWidth = '160px'; });
+    await win.waitForTimeout(300);
+    b = await fit();
+    assert.ok(b.h >= Math.min(140, b.sh), `narrow box ${b.h}px for ${b.sh}px of text`);
+    await win.evaluate(() => { document.querySelector('.field-wrap').style.maxWidth = ''; input.value = 'my draft'; autoSize(); });
+    ok('text put in while the box was hidden or at another width is not cut off');
   } finally {
     await app.close();
   }

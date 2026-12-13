@@ -40,7 +40,7 @@ const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
 const { ThermalGuard, LEVELS } = require('./lib/thermal');
 const { loadCatalog, installedModels, plan: makePlan, modelFiles, smallerWhy } = require('./lib/catalog');
-const { Engine, COMPACT_REFUSED } = require('./lib/engine');
+const { Engine, COMPACT_REFUSED, LOOKUP_REFUSED } = require('./lib/engine');
 const MemUse = require('./lib/memuse');
 const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
@@ -194,6 +194,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   fastAnswers: false,   // a small helper model drafts words for the 12B or 26B to check (speculative decoding)
   confirmSmall: false,  // ask before small tasks too (lib/smalltasks.js); off: they run at once when nothing outside is in the answer
   compactChats: true,   // long chats: the older part is summarized by the AI answering (lib/compact.js)
+  reuseWords: true,     // the engine guesses the next words from the chat for the model to check (lib/engine.js LOOKUP); same answers, sooner
   compactMemory: true,  // the engine keeps the conversation at 8 bits (about half the memory; lib/engine.js COMPACT)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
@@ -1815,10 +1816,24 @@ async function startCompact(opts, gen) {
   try {
     return { ...(await engine.start(opts)), compact: true };
   } catch (err) {
-    if (gen !== bootGen || !COMPACT_REFUSED.test(err.message)) throw err;
+    // A refused lookup is handled by startLookup; don't drop compact memory for it.
+    if (gen !== bootGen || !COMPACT_REFUSED.test(err.message) || (opts.lookup && /spec|ngram/i.test(err.message))) throw err;
     const why = err.message.split('\n').find((l) => COMPACT_REFUSED.test(l)) || err.message.split('\n')[0];
     console.error(`[engine] compact memory refused (${why.slice(0, 160)}); starting without it`);
     return { ...(await engine.start({ ...opts, compact: false })), compact: false, compactRefused: `the engine refused it: ${why.slice(0, 120)}` };
+  }
+}
+// The engine with the word lookup (reuse words from the chat); if it refuses it (an older
+// engine), the same again without it.
+async function startLookup(opts, gen) {
+  if (!opts.lookup) return { ...(await startCompact(opts, gen)), lookup: false };
+  try {
+    return { ...(await startCompact(opts, gen)), lookup: true };
+  } catch (err) {
+    if (gen !== bootGen || !LOOKUP_REFUSED.test(err.message)) throw err;
+    const why = err.message.split('\n').find((l) => LOOKUP_REFUSED.test(l)) || err.message.split('\n')[0];
+    console.error(`[engine] word lookup refused (${why.slice(0, 160)}); starting without it`);
+    return { ...(await startCompact({ ...opts, lookup: false }, gen)), lookup: false, lookupRefused: `the engine refused it: ${why.slice(0, 120)}` };
   }
 }
 async function startEngine(hw, installed, gen) {
@@ -1846,6 +1861,7 @@ async function startEngine(hw, installed, gen) {
       const opts = {
         engineDir, modelPath: files.model, mmprojPath: files.mmproj, contextTokens: plan.tier.contextTokens,
         compact: settings.get().compactMemory !== false,
+        lookup: settings.get().reuseWords !== false,
         // Keep it cool: a third of the processor threads (at least 2).
         cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
       };
@@ -1853,21 +1869,22 @@ async function startEngine(hw, installed, gen) {
         let r;
         if (draft) {
           try {
-            r = await startCompact({ ...opts, draftPath: modelFiles(draft, paths.models).model }, gen);
+            r = await startLookup({ ...opts, draftPath: modelFiles(draft, paths.models).model }, gen);
           } catch (err) {
             // The helper may not load (memory, an engine that refuses it): start without it.
             if (gen !== bootGen) throw err;
             console.error(`[engine] with the helper model ${draft.id}: ${err.message.split('\n')[0]}; starting without it`);
-            r = { ...(await startCompact(opts, gen)), helperFailed: err.message.split('\n')[0] };
+            r = { ...(await startLookup(opts, gen)), helperFailed: err.message.split('\n')[0] };
           }
         } else {
-          r = await startCompact(opts, gen);
+          r = await startLookup(opts, gen);
         }
         plan.draft = draft
           ? { id: draft.id, name: draft.name, active: Boolean(r.speculative), why: r.helperFailed ? `it could not be loaded (${r.helperFailed})` : r.speculative ? '' : 'the engine did not use it (the two models may not match)' }
           : { id: null, name: '', active: false, why };
         if (draft) console.log(`[engine] helper model ${draft.id}: ${plan.draft.active ? 'in use' : `not used: ${plan.draft.why}`}`);
         plan.compact = { on: Boolean(r.compact), why: r.compactRefused || (opts.compact ? '' : 'turned off in Settings') };
+        plan.lookup = { on: Boolean(r.lookup), why: r.lookupRefused || (opts.lookup ? '' : 'turned off in Settings') };
         // A smaller model than this device can run: why, for the message in the window.
         plan.smaller = smallerWhy({ installed, budget: hw.budget, loadedId: model.id, overrideId: settings.get().modelOverride, cool, heat: Boolean(heatModel), failed: model.id !== firstChoice ? firstFailed : '' });
         if (plan.smaller) console.log(`[engine] running ${model.id}, not ${plan.smaller.best.id}: ${plan.smaller.reason}`);
@@ -3497,12 +3514,12 @@ ipcMain.handle('settings:set', (_e, patch) => {
   }
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('cloudProvider' in patch && !['claude', 'gemini', 'openai'].includes(patch.cloudProvider)) delete patch.cloudProvider;
   if ('freeMemoryMinutes' in patch && ![0, 5, 10, 30, 60].includes(Number(patch.freeMemoryMinutes))) delete patch.freeMemoryMinutes;
   else if ('freeMemoryMinutes' in patch) patch.freeMemoryMinutes = Number(patch.freeMemoryMinutes);
@@ -3523,7 +3540,8 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('browserStaySignedIn' in clean) { if (clean.browserStaySignedIn) browser.save(true); else browser.forgetSaved(); sendBrowserState(); }
   // Keep it cool changes the engine's settings and maybe the model: load it again.
   if (('coolMode' in clean && clean.coolMode !== before.coolMode) || ('fastAnswers' in clean && clean.fastAnswers !== before.fastAnswers)
-    || ('compactMemory' in clean && clean.compactMemory !== before.compactMemory)) {
+    || ('compactMemory' in clean && clean.compactMemory !== before.compactMemory)
+    || ('reuseWords' in clean && clean.reuseWords !== before.reuseWords)) {
     for (const c of active.values()) c.abort();
     boot();
   }

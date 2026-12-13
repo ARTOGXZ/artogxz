@@ -2331,6 +2331,21 @@ function renderDevice() {
   const capped = app.plan && app.plan.contextCapped ? ` On this ${app.hw && app.hw.totalRamGB ? `${app.hw.totalRamGB} GB ` : ''}computer the ${app.plan.model.name} also gets a smaller conversation room (8,192 tokens) to use less memory; long chats are summarized instead.` : '';
   body.append(gz, el('p', 'footnote', `The model takes most of the memory Aeva uses (the 12B about 9–10 GB, shown by macOS as “wired memory”). After this long with no questions or background work, it is unloaded so other apps get the memory back; the next question loads it again first (a few seconds to half a minute from the drive). The wake word keeps working.${capped}`));
 
+  // Reuse words from the chat (lib/engine.js LOOKUP): guesses from text already in the chat.
+  const gl = el('div', 'group');
+  const lkRow = el('label', 'cell');
+  const lkSw = el('input', 'switch');
+  lkSw.type = 'checkbox';
+  lkSw.id = 'set-reuse-words';
+  lkSw.checked = settings.reuseWords !== false;
+  lkSw.onchange = (e) => saveSetting({ reuseWords: e.target.checked });
+  lkRow.append(el('span', 'label', 'Reuse words from the chat'), lkSw);
+  gl.append(lkRow);
+  const lk = p && p.lookup;
+  const lkState = lk ? (lk.on ? ' In use now.' : lk.why && lk.why !== 'turned off in Settings' ? ` Not in use: ${lk.why}.` : '') : '';
+  body.append(gl, el('p', 'footnote', 'When an answer repeats text already in the chat (code being edited, a rewrite, a quote, a summary), the AI checks several of those words at once instead of one by one, so it writes faster. '
+    + `The answers are the same: every word is still checked by the model. It needs no extra model and about 16 MB of memory; ordinary chat is about as fast as before. Turning it on or off reloads the model.${lkState}`));
+
   // Faster answers (main.js draftFor): a small helper model drafts, the big one checks.
   const gf = el('div', 'group');
   const fastRow = el('label', 'cell');

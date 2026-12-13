@@ -65,3 +65,18 @@ test('compact conversation memory: 8-bit cache with flash attention, not for the
   assert.match('error while handling argument "--cache-type-v": unsupported cache type', COMPACT_REFUSED);
   assert.doesNotMatch('failed to allocate buffer: out of memory', COMPACT_REFUSED);
 });
+
+test('reuse words from the chat: ngram-mod lookup, with or without a helper model, not for the note-search model', () => {
+  const { serverArgs: args, LOOKUP_REFUSED } = require('../app/lib/engine');
+  const base = { modelPath: '/m/12b.gguf', mmprojPath: '/m/mm.gguf', contextTokens: 8192, port: 9000 };
+  const typeOf = (a) => a[a.indexOf('--spec-type') + 1];
+  assert.ok(!args(base).includes('--spec-type'));
+  assert.strictEqual(typeOf(args({ ...base, lookup: true })), 'ngram-mod');
+  assert.ok(!args({ ...base, lookup: true }).includes('--spec-draft-model'), 'no extra model');
+  const both = args({ ...base, lookup: true, draftPath: '/m/e2b.gguf' });
+  assert.strictEqual(typeOf(both), 'draft-simple,ngram-mod');
+  assert.strictEqual(both.filter((x) => x === '--spec-type').length, 1);
+  assert.ok(!args({ ...base, lookup: true, embedding: true }).includes('--spec-type'));
+  assert.match('error while handling argument "--spec-type": unknown speculative decoding type: ngram-mod', LOOKUP_REFUSED);
+  assert.doesNotMatch('failed to allocate buffer: out of memory', LOOKUP_REFUSED);
+});

@@ -41,13 +41,23 @@ const COOL = { batch: 256, ubatch: 128 };
 // draftPath: a small model of the same family that drafts words for the big one to check
 // (speculative decoding). llama.cpp b12822 needs --spec-type draft-simple for a plain model;
 // if the two vocabularies don't match it carries on without it.
+// lookup (Settings → This device → Reuse words from the chat): the engine guesses the next words
+//   from text already in the chat (a repeated name, a quoted line, code being edited) and the
+//   model checks them all in one step, as with a helper model. No extra model; about 16 MB.
+//   Answers stay the same: every guessed word is checked by the model (above temperature 0 by
+//   rejection sampling, llama.cpp server-context.cpp use_spec_rejection), so only the speed
+//   changes. ngram-mod with llama.cpp's own default sizes (--spec-default). With a helper model
+//   both run; the lookup is tried first. If an engine refuses it, main.js starts it again
+//   without it (LOOKUP_REFUSED tells such an error).
+const LOOKUP = ['ngram-mod'];
+const LOOKUP_REFUSED = /spec|ngram|unknown argument|invalid argument|error while handling argument/i;
 // compact (Settings → This device → Compact conversation memory): the conversation the engine
 //   holds (the KV cache) is stored at 8 bits instead of 16, about half the memory, with flash
 //   attention (llama.cpp needs it for a smaller V cache). If an engine refuses these settings,
 //   main.js starts it again without them (COMPACT_REFUSED tells such an error).
 const COMPACT = ['-fa', 'on', '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0'];
 const COMPACT_REFUSED = /flash.?attn|flash.?attention|cache.?type|invalid argument|unknown argument|quantiz|error while handling argument/i;
-function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false }) {
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false }) {
   // --cors-origins localhost: llama-server answers any web page by default (CORS "*"), so a
   //   site open in any browser on this computer could use the model or read the prompt it is
   //   working on (GET /slots). With "localhost" it refuses requests from other origins. The
@@ -59,7 +69,10 @@ function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = fa
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
   if (compact && !embedding) args.push(...COMPACT);
-  if (draftPath && !embedding) args.push('--spec-draft-model', draftPath, '--spec-type', 'draft-simple');
+  const spec = [];
+  if (draftPath && !embedding) { args.push('--spec-draft-model', draftPath); spec.push('draft-simple'); }
+  if (lookup && !embedding) spec.push(...LOOKUP);
+  if (spec.length) args.push('--spec-type', spec.join(','));
   if (cool && !embedding) {
     if (threads > 0) args.push('-t', String(threads), '-tb', String(threads));
     args.push('-b', String(COOL.batch), '-ub', String(COOL.ubatch));
@@ -102,9 +115,9 @@ class Engine extends EventEmitter {
     }
   }
 
-  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false }) {
+  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false }) {
     const port = await freePort();
-    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact });
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup });
     // A new random key each start. It goes in the environment (llama.cpp reads LLAMA_API_KEY),
     // not on the command line, so it isn't in engine.log or the process list.
     const apiKey = crypto.randomBytes(24).toString('base64url');
@@ -156,7 +169,9 @@ class Engine extends EventEmitter {
     return { port, inputs: this.inputs, speculative: this.speculative };
   }
 
-  // Whether the helper model is really in use (llama-server's /slots says so per slot).
+  // Whether the helper model is really in use (llama-server's /slots says so per slot). With the
+  // word lookup on too, the slots are speculative even if the helper didn't match, so this can
+  // read true for the lookup alone.
   async readSpeculative() {
     try {
       const res = await fetch(`http://127.0.0.1:${this.port}/slots`, { headers: this.headers() });
@@ -325,4 +340,4 @@ async function* parseSse(body) {
   }
 }
 
-module.exports = { Engine, parseSse, freePort, serverArgs, COOL, COMPACT, COMPACT_REFUSED };
+module.exports = { Engine, parseSse, freePort, serverArgs, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED };

@@ -68,6 +68,22 @@ function killChatEngine() {
   assert.strictEqual(c.on, false);
   assert.match(c.why, /refused it: .*cache-type-v/);
   ok('an engine that refuses compact memory starts without it, and says why');
+  assert.strictEqual((await win2.evaluate(() => app.plan.lookup)).on, true, 'the word lookup is on by default');
   await app2.close();
+
+  // An engine without the word lookup: started again without it (compact memory kept), and Settings says why.
+  const app3 = await _electron.launch({
+    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', MOCK_REFUSE_LOOKUP: '1' },
+  });
+  const win3 = await app3.firstWindow();
+  for (let i = 0; i < 160 && (await win3.evaluate(() => typeof app !== 'undefined' && app.phase).catch(() => '')) !== 'ready'; i++) await win3.waitForTimeout(250);
+  const l = await win3.evaluate(() => ({ lookup: app.plan.lookup, compact: app.plan.compact }));
+  assert.strictEqual(l.lookup.on, false);
+  assert.match(l.lookup.why, /refused it: .*ngram-mod/);
+  assert.strictEqual(l.compact.on, true, 'compact memory kept');
+  ok('an engine that refuses the word lookup starts without it, keeps compact memory, and says why');
+  await app3.close();
   console.log('all engine-restart checks passed');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -19,6 +19,11 @@ if (process.env.MOCK_REFUSE_COMPACT && args.includes('--cache-type-v')) {
   console.error("error while handling argument \"--cache-type-v\": unsupported cache type");
   process.exit(1);
 }
+// An engine without the word lookup (lib/engine.js LOOKUP).
+if (process.env.MOCK_REFUSE_LOOKUP && args.join(' ').includes('ngram-mod')) {
+  console.error("error while handling argument \"--spec-type\": unknown speculative decoding type: ngram-mod");
+  process.exit(1);
+}
 if (process.env.MOCK_FAIL) {
   console.error(process.env.MOCK_FAIL);
   process.exit(1);

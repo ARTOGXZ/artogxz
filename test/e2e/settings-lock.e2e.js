@@ -104,8 +104,17 @@ async function ask(win, text) {
     await win.waitForTimeout(800);
     assert.strictEqual(await win.evaluate(() => document.querySelector('#sheet-settings').hidden), true, 'Settings closed when the vault locked');
     ok('Settings close when the vault locks');
+
+    // Quit is in Settings, which are locked: the lock screen offers it, without the password.
+    await win.evaluate(() => openSettings());
+    await win.waitForTimeout(500);
+    assert.ok(await win.evaluate(() => { const b = document.querySelector('#lock-quit'); return Boolean(b && b.offsetParent && /Quit Aeva/.test(b.textContent)); }), 'Quit Aeva on the lock screen');
+    const closed = new Promise((r) => app.process().once('exit', r));
+    await win.evaluate(() => document.querySelector('#lock-quit').click()).catch(() => {});
+    await Promise.race([closed, new Promise((_, rej) => setTimeout(() => rej(new Error('Aeva did not quit')), 15000))]);
+    ok('while locked, the lock screen has Quit Aeva, and it quits without the password');
   } finally {
-    await app.close();
+    await app.close().catch(() => {});
   }
   console.log('all settings-lock checks passed');
 })().catch((e) => { console.error(e); process.exit(1); });

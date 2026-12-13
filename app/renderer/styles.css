@@ -1083,3 +1083,6 @@ iframe.work-preview { background: #fff; padding: 0; }
 
 /* Words shown as they are spoken (app.js liveWords) */
 #composer.live-dictation #input { color: var(--text-2); font-style: italic; }
+
+/* Quit on the lock screen (vault-ui.js renderLocked) */
+.lockscreen .quit-link { color: var(--red); margin-top: 2px; }

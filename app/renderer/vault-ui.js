@@ -187,6 +187,11 @@ function renderLocked() {
   form.append(pw, go, err);
   screen.append(form);
   screen.append(button('Forgot your password?', 'linkish', () => { vaultMode = 'recover'; renderVault(); }));
+  // Quit is in Settings, which are locked now: offer it here too. Quitting needs no password
+  // (it only closes Aeva; everything stays locked on the drive).
+  const quit = button('Quit Aeva', 'linkish quit-link', () => pai.quit());
+  quit.id = 'lock-quit';
+  screen.append(quit);
   body.replaceChildren(screen);
   pw.focus();
 }

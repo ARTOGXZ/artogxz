@@ -109,6 +109,17 @@
       </div>
       <div class="pages">
         <div class="page" data-page="root" data-title="Settings">
+          <!-- Shown instead of the list while Settings are locked (app.js openSettings): what anyone may change. -->
+          <p class="footnote limited-only">Settings are locked while your vault is locked. These are open to everyone:</p>
+          <div class="group limited-only">
+            <button class="cell link" data-goto="voice"><span class="tile t-pink"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg></span><span class="label">Voice</span></button>
+            <button class="cell link" data-goto="appearance"><span class="tile t-teal"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v15a7.5 7.5 0 0 0 0-15z" fill="currentColor"/></svg></span><span class="label">Appearance</span></button>
+            <button class="cell link" data-goto="location"><span class="tile t-orange"><svg viewBox="0 0 24 24"><path d="M10 4.5a2 2 0 0 1 4 0v9.2a4 4 0 1 1-4 0z"/><path d="M12 10v6"/></svg></span><span class="label">Temperature units</span></button>
+          </div>
+          <div class="group limited-only">
+            <button class="cell accent" id="btn-unlock-settings"><span class="label">Unlock all settings…</span></button>
+            <button class="cell danger" id="btn-quit-limited"><span class="label">Quit Aeva</span></button>
+          </div>
           <div class="group">
             <button class="cell link" data-goto="device"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6"/></svg></span><span class="label">This device</span><span class="value" id="v-device"></span></button>
             <button class="cell link" data-goto="selftest"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="label">Check everything</span><span class="value" id="v-selftest"></span></button>
@@ -167,13 +178,13 @@
         </div>
 
         <div class="page" data-page="voice" data-title="Voice">
-          <div class="group">
+          <div class="group basic">
             <label class="cell"><span class="label">Voice</span><select id="set-voice"></select></label>
             <label class="cell"><span class="label">Speed</span><input id="set-voice-speed" type="range" min="0.8" max="1.3" step="0.05"></label>
             <button class="cell accent" id="btn-voice-test"><span class="label">Play a sample</span></button>
           </div>
-          <p class="footnote" id="voice-status"></p>
-          <div class="group">
+          <p class="footnote basic" id="voice-status"></p>
+          <div class="group basic">
             <label class="cell"><span class="label">Answer out loud when I ask by voice</span><input id="set-voicereply" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Read every answer aloud</span><input id="set-speak" type="checkbox" class="switch"></label>
           </div>
@@ -225,8 +236,8 @@
             <div id="loc-results"></div>
             <button class="cell accent" id="btn-loc-auto" hidden><span class="label">Detect automatically</span></button>
           </div>
-          <p class="group-title">Temperature</p>
-          <div class="segmented" id="set-unit" role="radiogroup">
+          <p class="group-title basic">Temperature</p>
+          <div class="segmented basic" id="set-unit" role="radiogroup">
             <button data-value="auto">Automatic</button><button data-value="C">°C</button><button data-value="F">°F</button>
           </div>
           <p class="footnote">The time always comes from this computer. With internet on, your approximate city is looked up from your internet address (geojs.io or ipapi.co) and the weather comes from Open-Meteo. Your questions and chats are never sent anywhere.</p>

@@ -1086,3 +1086,10 @@ iframe.work-preview { background: #fff; padding: 0; }
 
 /* Quit on the lock screen (vault-ui.js renderLocked) */
 .lockscreen .quit-link { color: var(--red); margin-top: 2px; }
+
+/* Settings while locked (app.js openSettings): only the general settings show */
+#sheet-settings:not(.limited) .limited-only { display: none; }
+#sheet-settings.limited .page[data-page="root"] > :not(.limited-only) { display: none; }
+#sheet-settings.limited .page[data-page="voice"] > :not(.basic),
+#sheet-settings.limited .page[data-page="location"] > :not(.basic) { display: none; }
+#sheet-settings .footnote.limited-only { margin: 10px 14px 12px; }

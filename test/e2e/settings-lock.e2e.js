@@ -105,9 +105,42 @@ async function ask(win, text) {
     assert.strictEqual(await win.evaluate(() => document.querySelector('#sheet-settings').hidden), true, 'Settings closed when the vault locked');
     ok('Settings close when the vault locks');
 
-    // Quit is in Settings, which are locked: the lock screen offers it, without the password.
+    // The general settings stay open while locked: the list shows only them, with Unlock and Quit.
+    const errs = [];
+    win.on('pageerror', (e) => errs.push(e.message));
     await win.evaluate(() => openSettings());
+    await win.waitForTimeout(600);
+    const view = await win.evaluate(() => {
+      const sheet = document.querySelector('#sheet-settings');
+      const visible = (sel) => [...sheet.querySelectorAll(sel)].filter((x) => x.offsetParent).map((x) => x.textContent.trim());
+      return { open: !sheet.hidden, limited: sheet.classList.contains('limited'), rows: visible('.page.current .cell .label') };
+    });
+    assert.ok(view.open && view.limited, JSON.stringify(view));
+    assert.deepStrictEqual(view.rows, ['Voice', 'Appearance', 'Temperature units', 'Unlock all settings…', 'Quit Aeva']);
+    ok('while locked, Settings open with only the general settings, Unlock and Quit');
+    await win.evaluate(() => goTo('voice'));
+    await win.waitForTimeout(400);
+    const voiceRows = await win.evaluate(() => [...document.querySelectorAll('#sheet-settings .page.current .cell .label')].filter((x) => x.offsetParent).map((x) => x.textContent.trim()));
+    assert.ok(voiceRows.includes('Speed') && voiceRows.includes('Read every answer aloud'), voiceRows.join(', '));
+    assert.ok(!voiceRows.includes('Listen for “Aeva”') && !voiceRows.includes('Write down what I say'), `locked voice options hidden: ${voiceRows.join(', ')}`);
+    const b2 = await S();
+    await win.evaluate(() => pai.setSettings({ voiceSpeed: 1.2, opacity: 0.9, tempUnit: 'C', motion: 'reduced', wakeWord: true, coolMode: !settings.coolMode }));
+    const a2 = await S();
+    assert.strictEqual(a2.voiceSpeed, 1.2); assert.strictEqual(a2.opacity, 0.9); assert.strictEqual(a2.tempUnit, 'C'); assert.strictEqual(a2.motion, 'reduced');
+    assert.strictEqual(a2.wakeWord, b2.wakeWord, 'wake word unchanged'); assert.strictEqual(a2.coolMode, b2.coolMode, 'Keep it cool unchanged');
+    ok('while locked, the general settings save; the others are still refused');
+    await win.evaluate(() => { goBack(); document.querySelector('#btn-unlock-settings').click(); });
     await win.waitForTimeout(500);
+    const lockShown = await win.evaluate(() => !document.querySelector('#sheet-vault').hidden && /Settings are locked/.test(document.querySelector('#sheet-vault').textContent));
+    assert.ok(lockShown, 'Unlock all settings shows the password screen');
+    assert.deepStrictEqual(errs, []);
+    ok('Unlock all settings asks for the password; no page errors');
+    await win.evaluate(() => closeSheets());
+    await win.waitForTimeout(300);
+
+    // Quit is in Settings, which are locked: the lock screen offers it, without the password.
+    await win.evaluate(() => { settingsAfterUnlock = 'device'; openVault(); });
+    await win.waitForTimeout(300);
     assert.ok(await win.evaluate(() => { const b = document.querySelector('#lock-quit'); return Boolean(b && b.offsetParent && /Quit Aeva/.test(b.textContent)); }), 'Quit Aeva on the lock screen');
     const closed = new Promise((r) => app.process().once('exit', r));
     await win.evaluate(() => document.querySelector('#lock-quit').click()).catch(() => {});

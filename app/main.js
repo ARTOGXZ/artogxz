@@ -3532,8 +3532,10 @@ ipcMain.handle('learned:list', async () => (corrections.available ? corrections.
 ipcMain.handle('learned:remove', (_e, id) => (id === '*' ? corrections.clear().then(() => true) : corrections.remove(String(id))));
 
 ipcMain.handle('settings:get', () => settings.get());
-// What anyone may change while Settings are locked: the buttons next to the message box.
-const BASIC_SETTINGS = ['speakAnswers', 'thinking'];
+// What anyone may change while Settings are locked: the buttons next to the message box, and the
+// general settings (voice and reading aloud, appearance, temperature units). Nothing here reaches
+// private data, accounts, the network or who Aeva listens to.
+const BASIC_SETTINGS = ['speakAnswers', 'thinking', 'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'motion', 'opacity', 'tempUnit'];
 ipcMain.handle('settings:set', (_e, patch) => {
   if (settingsLocked()) {
     const dropped = Object.keys(patch || {}).filter((k) => !BASIC_SETTINGS.includes(k));

@@ -2134,13 +2134,18 @@ const navStack = ['root'];
 // the vault's unlock screen is shown first, then Settings open where they were asked for.
 let settingsAfterUnlock = null;
 const settingsLockedNow = () => settings.settingsLock !== false && Boolean(app.vault && app.vault.exists && !app.vault.unlocked);
+// While locked, the general settings stay open to anyone (main.js BASIC_SETTINGS): the list shows
+// only those, with Unlock and Quit; asking for any other page shows the password screen.
+const OPEN_WHEN_LOCKED = ['root', 'voice', 'appearance'];
 async function openSettings(page) {
   settings = await pai.getSettings();
-  if (settingsLockedNow()) {
-    settingsAfterUnlock = page || 'root';
+  const locked = settingsLockedNow();
+  if (locked && page && !OPEN_WHEN_LOCKED.includes(page)) {
+    settingsAfterUnlock = page;
     openVault();
     return;
   }
+  $('#sheet-settings').classList.toggle('limited', locked);
   navStack.length = 1;
   if (page && page !== 'root') navStack.push(page);
   refreshSettings();
@@ -3051,6 +3056,8 @@ $('#btn-retry').onclick = () => pai.useModel(app.plan && app.plan.overridden ? a
 $('#btn-logs').onclick = () => pai.openLogs();
 $('#btn-open-logs').onclick = () => pai.openLogs();
 $('#btn-quit').onclick = () => pai.quit();
+$('#btn-quit-limited').onclick = () => pai.quit();
+$('#btn-unlock-settings').onclick = () => { settingsAfterUnlock = 'root'; openVault(); };
 $('#set-toggle').onchange = (e) => saveSetting({ toggleHotkey: e.target.value.trim() });
 $('#set-screen').onchange = (e) => saveSetting({ screenHotkey: e.target.value.trim() });
 $('#set-talk').onchange = (e) => saveSetting({ talkHotkey: e.target.value.trim() });

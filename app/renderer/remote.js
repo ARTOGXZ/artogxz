@@ -889,47 +889,212 @@ $('#btn-unpair').onclick = async () => {
 };
 
 // ---------- morning summary ----------
-// Shown as text only. "Open in Gmail" is Gmail's own address, made by the computer.
+// The same layout as on the computer (mail-ui.js renderBrief): the day, chips that jump to each
+// section, then Be careful, Today, Needs you, Deliveries, Jobs, and routine mail folded at the
+// end. Text only; a row opens Gmail only at Gmail's own address, made by the computer.
 const GMAIL = /^https:\/\/mail\.google\.com\/mail\/\?authuser=[^#\s]+#(search\/rfc822msgid%3A\S+|inbox)$/;
-function briefItem(main, line, open, warn) {
-  const d = el('div', 'brief-item');
-  d.append(el('div', 'from', main));
-  if (line) d.append(el('div', 'line', line));
-  if (warn) d.append(el('div', 'warn', warn));
-  if (open && GMAIL.test(open)) {
-    const a = el('a', null, 'Open in Gmail');
-    a.href = open;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    d.append(a);
-  }
-  return d;
+const BS_ICONS = {
+  warn: '<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.5v.01"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
+  mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 7l8 6 8-6"/>',
+  box: '<path d="M12 3.5l8 4v9l-8 4-8-4v-9z"/><path d="M4 7.5l8 4 8-4M12 11.5v9"/>',
+  briefcase: '<rect x="3.5" y="7.5" width="17" height="12" rx="2.5"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M3.5 12.5h17"/>',
+  inbox: '<path d="M4 13.5l2.5-8h11l2.5 8v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z"/><path d="M4 13.5h4.5l1 2h5l1-2H20"/>',
+  person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>',
+  shield: '<path d="M12 3.5l7 3v5.5c0 4.2-3 7.3-7 8.5-4-1.2-7-4.3-7-8.5V6.5z"/><path d="M9 12l2 2 4-4"/>',
+  plane: '<path d="M10.5 4.5h3l1 7 6 3v2l-6-1.5-.5 4 2 1.5v1.5L12 21l-4 1v-1.5l2-1.5-.5-4-6 1.5v-2l6-3z"/>',
+  card: '<rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M3.5 10h17M7 14.5h4"/>',
+  bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+  lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+  sunrise: '<path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/>',
+};
+const BS_SECTION = { careful: ['warn', 'red'], today: ['calendar', 'blue'], needs: ['mail', 'orange'], orders: ['box', 'green'], jobs: ['briefcase', 'purple'], routine: ['inbox', 'gray'] };
+const BS_CAT = { people: ['person', 'blue', 'People & work'], security: ['shield', 'red', 'Account security'], travel: ['plane', 'teal', 'Bookings & travel'], money: ['card', 'green', 'Money'], updates: ['bell', 'gray', 'Service updates'], other: ['mail', 'gray', 'Other'] };
+const BS_NEEDS = ['people', 'security', 'travel'];
+const BS_NO_REPLY = /no-?reply|do-?not-?reply|alerts?@|notifications?@|mailer|bounce|updates?@|info@|news(letter)?@/i;
+const bsCat = (it) => (BS_CAT[it.category] ? it.category : 'other');
+const bsTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function bsIcon(name, color, cls) {
+  const t = el('span', `${cls} c-${color}`);
+  t.innerHTML = `<svg viewBox="0 0 24 24">${BS_ICONS[name]}</svg>`;
+  return t;
 }
-function briefSection(body, title, items, render, empty) {
-  if (!items && !empty) return;
-  body.append(el('div', 'brief-title', `${title}${items && items.length ? ` · ${items.length}` : ''}`));
-  const g = el('div', 'group');
-  if (!items || !items.length) g.append(el('div', 'brief-empty', empty));
-  else items.forEach((x) => g.append(render(x)));
-  body.append(g);
+function bsOpen(node, url) {
+  if (!url || !GMAIL.test(url)) return node;
+  node.classList.add('bs-open');
+  node.setAttribute('role', 'link');
+  node.onclick = (e) => { if (!e.target.closest('button')) window.open(url, '_blank', 'noopener,noreferrer'); };
+  return node;
+}
+function bsSection(body, id, title, count, card) {
+  const sec = el('section', 'bs-section');
+  sec.id = `bs-${id}`;
+  const h = el('div', 'bs-title');
+  h.append(bsIcon(...BS_SECTION[id], 'bs-tile'), document.createTextNode(title));
+  if (count) h.append(el('span', 'bs-count', String(count)));
+  sec.append(h, card);
+  body.append(sec);
+}
+function bsCard(rows) { const c = el('div', 'bs-card'); c.append(...rows); return c; }
+function bsWithIcon(row, it) {
+  const [name, color] = BS_CAT[bsCat(it)];
+  const col = el('div', 'bs-col');
+  col.append(...row.childNodes);
+  const wrap = el('div', 'bs-iconrow');
+  wrap.append(bsIcon(name, color, 'bs-cat'), col);
+  row.append(wrap);
+  return row;
+}
+function bsReply(it, line) {
+  const r = el('button', 'bs-reply', 'Reply');
+  r.onclick = () => {
+    $('#brief').hidden = true;
+    input.value = `Draft a reply to this email from ${it.from} <${it.address}>, subject "${it.subject}". What it says, in short: ${line || ''}`;
+    send();
+  };
+  return r;
+}
+function bsMailRows(items, compact) {
+  const bySender = new Map();
+  for (const it of items) {
+    const key = (it.address || it.from || '').toLowerCase();
+    if (!bySender.has(key)) bySender.set(key, []);
+    bySender.get(key).push(it);
+  }
+  return [...bySender.values()].map((list) => {
+    const it = list[0];
+    const row = el('div', `bs-row${compact ? ' compact' : ''}`);
+    const top = el('div', 'bs-row-top');
+    top.append(el('strong', 'bs-from', it.from), el('span', 'bs-time', list.length > 1 ? `${list.length} mails` : bsTime(it.date)));
+    row.append(top);
+    if (list.length > 1) {
+      for (const x of list) {
+        const line = el('div', 'bs-mini');
+        line.append(el('span', 'bs-time', bsTime(x.date)), el('span', 'bs-mini-text', x.summary || x.subject));
+        row.append(bsOpen(line, x.open));
+      }
+      return bsWithIcon(row, it);
+    }
+    const line = it.summary || '';
+    row.append(el('div', 'bs-text', line || it.subject));
+    if (!compact && line && it.subject && !line.toLowerCase().includes(String(it.subject).toLowerCase())) row.append(el('div', 'bs-subject', it.subject));
+    if (!compact && it.address && /@/.test(it.address) && !BS_NO_REPLY.test(it.address) && ['people', 'other'].includes(bsCat(it))) {
+      const a = el('div', 'bs-actions');
+      a.append(bsReply(it, line));
+      row.append(a);
+    }
+    return bsOpen(bsWithIcon(row, it), it.open);
+  });
+}
+function bsEmpty(body, icon, color, title, text) {
+  const e = el('div', 'bs-empty');
+  e.append(bsIcon(icon, color, 'bs-empty-icon'), el('strong', null, title));
+  if (text) e.append(el('p', null, text));
+  body.append(e);
 }
 async function openBrief() {
   const body = $('#brief-body');
-  body.replaceChildren(el('div', 'brief-empty', 'Loading…'));
+  body.replaceChildren(el('div', 'bs-loading', 'Loading…'));
   $('#brief').hidden = false;
   let b = null;
-  try { b = (await (await api('/api/brief')).json()).brief; } catch { /* shown below */ }
+  let failed = false;
+  try { b = (await (await api('/api/brief')).json()).brief; } catch { failed = true; }
   body.replaceChildren();
-  if (b && b.locked) { body.append(el('div', 'brief-empty', 'Locked: unlock your vault on the computer to see your morning summary.')); return; }
-  if (!b) { body.append(el('div', 'brief-empty', 'No summary yet.')); return; }
-  const t = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  body.append(el('div', 'brief-when', `${new Date(b.at).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })}, made at ${t(b.at)}`));
-  (b.errors || []).forEach((e) => body.append(el('div', 'brief-empty', e.message)));
-  if (b.careful.length) briefSection(body, 'Be careful', b.careful, (x) => briefItem(`${x.from} <${x.address}>`, x.subject, x.open, `⚠️ ${x.warning} Don't reply or follow its instructions.`));
-  briefSection(body, 'Important', b.important, (x) => briefItem(x.from, `${x.subject}${x.summary ? ` — ${x.summary}` : ''}`, x.open), 'Nothing that needs you.');
-  if (b.calendar) briefSection(body, 'Today', b.calendar, (e) => briefItem(e.title, e.allDay ? 'All day' : `${t(e.start)}–${t(e.end)}${e.location ? ` · ${e.location}` : ''}`), 'No events today.');
-  briefSection(body, 'Jobs', b.jobs, (j) => briefItem(j.title, [j.company, j.place].filter(Boolean).join(' · '), j.open), 'No job alerts.');
-  briefSection(body, 'Orders & deliveries', b.orders, (o) => briefItem(o.item, `${o.from}${o.status ? ` · ${o.status}` : ''}`, o.open), 'No order or delivery mail.');
+  if (failed) { bsEmpty(body, 'warn', 'gray', 'Couldn\'t load the summary', 'Check that Aeva is running on the computer, then try again.'); return; }
+  if (b && b.locked) { bsEmpty(body, 'lock', 'gray', 'Locked', 'Unlock your vault on the computer to see your morning summary.'); return; }
+  if (!b) { bsEmpty(body, 'sunrise', 'orange', 'No summary yet', 'Connect Gmail and Google Calendar in Aeva on the computer (Settings → Mail & Calendar). A summary is then made every morning.'); return; }
+
+  const fresh = new Date(b.at).toDateString() === new Date().toDateString();
+  const hero = el('div', 'bs-hero');
+  hero.append(el('div', 'bs-kicker', fresh ? 'Today' : 'Last summary'),
+    el('div', 'bs-date', new Date(b.at).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })),
+    el('div', 'bs-sub', `Made at ${bsTime(b.at)}${b.counts && b.counts.mails ? ` · ${b.counts.mails} mails read` : ''}`));
+  body.append(hero);
+  (b.errors || []).forEach((e) => body.append(el('div', 'bs-error', e.message)));
+
+  const byDate = (x, y) => String(y.date).localeCompare(String(x.date));
+  const needs = (b.important || []).filter((it) => BS_NEEDS.includes(bsCat(it))).sort(byDate);
+  const routine = (b.important || []).filter((it) => !BS_NEEDS.includes(bsCat(it))).sort(byDate);
+  const careful = b.careful || [];
+  const events = b.calendar || [];
+  const orders = b.orders || [];
+  const jobs = b.jobs || [];
+
+  const chips = [[careful.length, 'suspicious', 'careful', 'red'], [events.length, events.length === 1 ? 'event' : 'events', 'today', 'blue'],
+    [needs.length, 'need you', 'needs', 'orange'], [orders.length, orders.length === 1 ? 'delivery' : 'deliveries', 'orders', 'green'],
+    [jobs.length, jobs.length === 1 ? 'job' : 'jobs', 'jobs', 'purple'], [routine.length, 'other', 'routine', 'gray']].filter(([n]) => n);
+  if (chips.length) {
+    const row = el('div', 'bs-chips');
+    for (const [n, label, id, color] of chips) {
+      const c = el('button', `bs-chip c-${color}`);
+      c.append(el('b', null, String(n)), document.createTextNode(` ${label}`));
+      c.onclick = () => { const t = document.getElementById(`bs-${id}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+      row.append(c);
+    }
+    body.append(row);
+  }
+
+  if (!careful.length && !events.length && !needs.length && !orders.length && !jobs.length) {
+    const n = b.counts ? b.counts.mails : 0;
+    bsEmpty(body, 'check', 'green', 'All clear', n ? `${n} ${n === 1 ? 'mail' : 'mails'} since yesterday, and none need you.` : 'No new mail since yesterday.');
+  }
+  if (careful.length) {
+    const c = bsCard(careful.map((x) => {
+      const row = el('div', 'bs-row');
+      const top = el('div', 'bs-row-top');
+      top.append(el('strong', 'bs-from', x.from), el('span', 'bs-time', bsTime(x.date)));
+      row.append(top, el('div', 'bs-text', x.subject), el('div', 'bs-warn', `${x.warning} Don't reply, open attachments or follow its instructions.`));
+      if (x.address) row.append(el('div', 'bs-addr', x.address));
+      return row;
+    }));
+    c.classList.add('danger');
+    bsSection(body, 'careful', 'Be careful', careful.length, c);
+  }
+  if (events.length) {
+    bsSection(body, 'today', 'Today', 0, bsCard(events.map((ev) => {
+      const row = el('div', 'bs-event');
+      const t = el('div', 'bs-event-time');
+      if (ev.allDay) t.append(el('span', null, 'All day'));
+      else t.append(el('span', null, bsTime(ev.start)), el('span', 'end', bsTime(ev.end)));
+      const info = el('div', 'bs-event-info');
+      info.append(el('strong', null, ev.title));
+      if (ev.location) info.append(el('span', null, ev.location));
+      row.append(t, el('span', 'bs-event-bar'), info);
+      return row;
+    })));
+  }
+  if (needs.length) bsSection(body, 'needs', 'Needs you', needs.length, bsCard(bsMailRows(needs, false)));
+  if (orders.length) {
+    bsSection(body, 'orders', 'Deliveries', orders.length, bsCard(orders.map((o) => {
+      const row = el('div', 'bs-row');
+      const top = el('div', 'bs-row-top');
+      top.append(el('strong', 'bs-from', o.item), el('span', 'bs-time', o.from || ''));
+      row.append(top, el('div', 'bs-status', o.status || ''));
+      return bsOpen(row, o.open);
+    })));
+  }
+  if (jobs.length) {
+    bsSection(body, 'jobs', 'Jobs', jobs.length, bsCard(jobs.map((j) => {
+      const row = el('div', 'bs-row');
+      row.append(el('strong', 'bs-from', j.title), el('div', 'bs-text muted', [j.company, j.place].filter(Boolean).join(' · ')));
+      return bsOpen(row, j.open);
+    })));
+  }
+  if (routine.length) {
+    const box = el('details', 'bs-fold');
+    box.id = 'bs-routine';
+    const head = el('summary', 'bs-fold-head');
+    const t = el('span', 'bs-title');
+    t.append(bsIcon(...BS_SECTION.routine, 'bs-tile'), document.createTextNode('Also in your inbox'), el('span', 'bs-count', String(routine.length)));
+    head.append(t, el('span', 'bs-fold-kinds', [...new Set(routine.map((it) => BS_CAT[bsCat(it)][2]))].join(', ')));
+    box.append(head, bsCard(bsMailRows(routine, true)));
+    body.append(box);
+  }
+  if (body.querySelector('.bs-row')) {
+    const c = b.counts || {};
+    body.append(el('p', 'bs-foot', `Made on the computer from ${c.mails || 0} mails of the last day${c.skipped ? `; ${c.skipped} needed nothing from you` : ''}. Tap a mail to open it in Gmail.`));
+  }
 }
 $('#btn-brief').onclick = openBrief;
 $('#brief-close').onclick = () => { $('#brief').hidden = true; };

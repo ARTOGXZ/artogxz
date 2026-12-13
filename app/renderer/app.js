@@ -39,6 +39,16 @@ const ICONS = {
   heat: '<path d="M10 4.5a2 2 0 0 1 4 0v9.2a4 4 0 1 1-4 0z"/><path d="M12 10v6"/>',
   calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/>',
   sunrise: '<path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/>',
+  // Morning summary (mail-ui.js)
+  mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M4 7l8 6 8-6"/>',
+  person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5a7 7 0 0 1 14 0"/>',
+  shield: '<path d="M12 3.5l7 3v5.5c0 4.2-3 7.3-7 8.5-4-1.2-7-4.3-7-8.5V6.5z"/><path d="M9 12l2 2 4-4"/>',
+  plane: '<path d="M10.5 4.5h3l1 7 6 3v2l-6-1.5-.5 4 2 1.5v1.5L12 21l-4 1v-1.5l2-1.5-.5-4-6 1.5v-2l6-3z"/>',
+  card: '<rect x="3.5" y="6" width="17" height="12" rx="2.5"/><path d="M3.5 10h17M7 14.5h4"/>',
+  bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+  box: '<path d="M12 3.5l8 4v9l-8 4-8-4v-9z"/><path d="M4 7.5l8 4 8-4M12 11.5v9"/>',
+  briefcase: '<rect x="3.5" y="7.5" width="17" height="12" rx="2.5"/><path d="M9 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5.5v2M3.5 12.5h17"/>',
+  inbox: '<path d="M4 13.5l2.5-8h11l2.5 8v5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z"/><path d="M4 13.5h4.5l1 2h5l1-2H20"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24">${ICONS[name] || ''}</svg>`;
 
@@ -372,7 +382,7 @@ function briefCard() {
     const parts = [[c.important, 'important'], [c.jobs, 'job', 'jobs'], [c.orders, 'delivery', 'deliveries'], [c.events, 'event', 'events'], [c.careful, 'suspicious']]
       .filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 || !many ? one : many}`);
     if (fresh) {
-      text.append(el('strong', null, 'Morning summary'), el('span', null, parts.length ? parts.join(' · ') : 'Nothing new today.'));
+      text.append(el('strong', null, 'Morning summary'), el('span', null, parts.length ? parts.join(' · ') : 'All clear: nothing needs you today.'));
       button = el('button', 'btn ghost', 'Open');
       button.onclick = () => window.openBrief();
     } else {

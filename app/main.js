@@ -3022,13 +3022,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         return;
       }
       let result;
+      const searchStart = Date.now();
       try {
         result = await (direct ? webDirect : web).lookup(query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
       } catch (err) {
         if (controller.signal.aborted) throw err;
         result = { sources: [], error: err.message, note: `[Web search for "${query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
       }
-      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''}${result.error ? ` (${result.error})` : ''}`);
+      // How long the search itself took, and whether through Tor: to tell what slows an answer.
+      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''} in ${((Date.now() - searchStart) / 1000).toFixed(1)} s${hidingIp() && !direct ? ' via Tor' : ' direct'}${result.error ? ` (${result.error})` : ''}`);
       if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
       sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
       reply({ type: 'sources', sources });

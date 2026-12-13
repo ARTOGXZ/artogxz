@@ -168,57 +168,89 @@ async function renderNetworkPage() {
 // ---------- morning summary ----------
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-function openButton(url, text = 'Open in Gmail') {
-  const b = el('button', 'pill', text);
-  b.onclick = async () => { const r = await pai.openInGmail(url); if (r && r.error) toast(r.error, 'error'); };
-  return b;
+// The summary reads top to bottom as "what matters today": warnings, the day's calendar, mail
+// that needs you, deliveries, jobs; routine mail (money alerts, service updates, other) is
+// folded at the end. Each mail row opens it in Gmail; empty sections aren't shown.
+const openMail = async (url) => { const r = await pai.openInGmail(url); if (r && r.error) toast(r.error, 'error'); };
+const NEEDS_YOU = ['people', 'security', 'travel']; // the rest is folded under "Also in your inbox"
+const CAT_LABEL = { people: 'People & work', security: 'Account security', travel: 'Bookings & travel', money: 'Money', updates: 'Service updates', other: 'Other' };
+const catOf = (it) => (CAT_LABEL[it.category] ? it.category : 'other');
+// Automatic senders get no "Reply" (a reply would go nowhere).
+const NO_REPLY = /no-?reply|do-?not-?reply|alerts?@|notifications?@|mailer|bounce|updates?@|info@|news(letter)?@/i;
+const canReply = (it) => it.address && /@/.test(it.address) && !NO_REPLY.test(it.address) && ['people', 'other'].includes(catOf(it));
+
+// The icon and color of each section and mail category.
+const SECTION_ICON = { careful: ['warn', 'red'], today: ['calendar', 'blue'], needs: ['mail', 'orange'], orders: ['box', 'green'], jobs: ['briefcase', 'purple'], routine: ['inbox', 'gray'] };
+const CAT_ICON = { people: ['person', 'blue'], security: ['shield', 'red'], travel: ['plane', 'teal'], money: ['card', 'green'], updates: ['bell', 'gray'], other: ['mail', 'gray'] };
+function iconTile(name, color, cls = 'bs-tile') {
+  const t = el('span', `${cls} c-${color}`);
+  t.innerHTML = svg(name);
+  return t;
 }
 
-function section(title, items, render, empty) {
-  const wrap = el('div', 'brief-section');
-  wrap.append(el('p', 'group-title', `${title}${items.length ? ` · ${items.length}` : ''}`));
-  const g = el('div', 'group');
-  if (!items.length) g.append(el('div', 'cell muted', empty));
-  for (const it of items) g.append(render(it));
-  wrap.append(g);
-  return wrap;
+function bsSection(id, title, count, ...children) {
+  const sec = el('section', 'bs-section');
+  sec.id = `bs-${id}`;
+  const h = el('h4', 'bs-title');
+  if (SECTION_ICON[id]) h.append(iconTile(...SECTION_ICON[id]));
+  h.append(document.createTextNode(title));
+  if (count) h.append(el('span', 'bs-count', String(count)));
+  sec.append(h, ...children);
+  return sec;
 }
 
-function mailRow(it, line, extra) {
-  const c = el('div', 'cell stack brief-row');
-  const top = el('div', 'brief-top');
-  top.append(el('strong', null, it.from), el('span', 'value', fmtTime(it.date)));
-  c.append(top, el('div', 'brief-subject', it.subject));
-  if (line) c.append(el('div', 'brief-line', line));
-  if (extra) c.append(extra);
-  const acts = el('div', 'brief-actions');
-  if (it.open) acts.append(openButton(it.open));
-  // Important mail from a real address: Aeva drafts a reply in the chat (nothing is sent by itself).
-  if (it.category && it.address && /@/.test(it.address)) {
-    const r = el('button', 'pill', 'Draft a reply');
-    r.onclick = () => {
-      if (typeof closeSheets === 'function') closeSheets();
-      const input = document.querySelector('#input');
-      input.value = `Draft a reply to this email from ${it.from} <${it.address}>, subject "${it.subject}". What it says, in short: ${line || it.summary || ''}`;
-      if (typeof send === 'function') send();
-    };
-    acts.append(r);
-  }
-  if (acts.childNodes.length) c.append(acts);
-  return c;
+// A row that opens something when clicked (Enter or Space from the keyboard too).
+function clickable(node, url) {
+  if (!url) return node;
+  node.classList.add('bs-open');
+  node.tabIndex = 0;
+  node.setAttribute('role', 'link');
+  node.onclick = (e) => { if (!e.target.closest('button')) openMail(url); };
+  node.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === node) { e.preventDefault(); openMail(url); } };
+  return node;
 }
 
-// The Important section, grouped by what the mail is about (lib/brief.js CATEGORIES; a
-// summary made before categories existed has none, so its mail is under Other). Several
-// mails from one sender become one row, because their one-line summaries say the same.
-// Groups that tend to be long (money, service updates, other) start folded when they
-// have more than two mails; the header still says who they are from.
-const CATEGORIES = [
-  ['people', 'People & work', true], ['security', 'Account security', true], ['travel', 'Bookings & travel', true],
-  ['money', 'Money', false], ['updates', 'Service updates', false], ['other', 'Other', false],
-];
+function replyButton(it, line) {
+  const r = el('button', 'bs-reply', 'Reply');
+  r.title = 'Aeva drafts a reply in the chat; nothing is sent by itself';
+  r.onclick = (e) => {
+    e.stopPropagation();
+    if (typeof closeSheets === 'function') closeSheets();
+    const input = document.querySelector('#input');
+    input.value = `Draft a reply to this email from ${it.from} <${it.address}>, subject "${it.subject}". What it says, in short: ${line || it.summary || ''}`;
+    if (typeof send === 'function') send();
+  };
+  return r;
+}
 
-function senderRows(items) {
+// One mail: who and when, then what it means for you (the AI's one line), the subject small.
+function withIcon(row, it) {
+  const [name, color] = CAT_ICON[catOf(it)];
+  const wrap = el('div', 'bs-iconrow');
+  const ic = iconTile(name, color, 'bs-cat');
+  ic.title = CAT_LABEL[catOf(it)];
+  const col = el('div', 'bs-col');
+  col.append(...row.childNodes);
+  wrap.append(ic, col);
+  row.append(wrap);
+  return row;
+}
+
+function mailRow(it, { line = it.summary, compact = false } = {}) {
+  const row = el('div', `bs-row${compact ? ' compact' : ''}`);
+  const top = el('div', 'bs-row-top');
+  top.append(el('strong', 'bs-from', it.from), el('span', 'bs-time', fmtTime(it.date)));
+  row.append(top);
+  const main = el('div', 'bs-text', line || it.subject);
+  row.append(main);
+  if (!compact && line && it.subject && !line.toLowerCase().includes(String(it.subject).toLowerCase())) row.append(el('div', 'bs-subject', it.subject));
+  if (!compact && canReply(it)) { const a = el('div', 'bs-actions'); a.append(replyButton(it, line)); row.append(a); }
+  row.title = it.subject || '';
+  return clickable(withIcon(row, it), it.open);
+}
+
+// Several mails from one sender: one row, a line each.
+function senderRows(items, compact) {
   const bySender = new Map();
   for (const it of items) {
     const key = (it.address || it.from || '').toLowerCase();
@@ -226,98 +258,178 @@ function senderRows(items) {
     bySender.get(key).push(it);
   }
   return [...bySender.values()].map((list) => {
-    if (list.length === 1) return mailRow(list[0], list[0].summary);
-    const c = el('div', 'cell stack brief-row');
-    const top = el('div', 'brief-top');
-    top.append(el('strong', null, list[0].from), el('span', 'value', `${list.length} mails`));
-    c.append(top);
+    if (list.length === 1) return mailRow(list[0], { compact });
+    const row = el('div', 'bs-row');
+    const top = el('div', 'bs-row-top');
+    top.append(el('strong', 'bs-from', list[0].from), el('span', 'bs-time', `${list.length} mails`));
+    row.append(top);
     for (const it of list) {
-      const line = el('div', 'brief-mini');
-      line.append(el('span', 'brief-time', fmtTime(it.date)), el('span', 'brief-subject', it.subject));
-      if (it.open) line.append(openButton(it.open, 'Open'));
-      c.append(line);
+      const line = el('div', 'bs-mini');
+      line.append(el('span', 'bs-time', fmtTime(it.date)), el('span', 'bs-mini-text', it.summary || it.subject));
+      line.title = it.subject || '';
+      row.append(clickable(line, it.open));
     }
-    return c;
+    return withIcon(row, list[0]);
   });
 }
 
-function importantSection(items) {
-  const wrap = el('div', 'brief-section');
-  wrap.append(el('p', 'group-title', `Important${items.length ? ` · ${items.length}` : ''}`));
-  if (!items.length) {
-    const g = el('div', 'group');
-    g.append(el('div', 'cell muted', 'Nothing that needs you.'));
-    wrap.append(g);
-    return wrap;
-  }
-  const sorted = [...items].sort((a, b) => String(b.date).localeCompare(String(a.date)));
-  for (const [id, label, openByDefault] of CATEGORIES) {
-    const list = sorted.filter((it) => (CATEGORIES.some((c) => c[0] === it.category) ? it.category : 'other') === id);
-    if (!list.length) continue;
-    const box = el('details', 'brief-cat');
-    box.open = openByDefault || list.length <= 2;
-    const head = el('summary', 'brief-cat-head');
-    const senders = [...new Set(list.map((it) => it.from))];
-    head.append(el('span', 'brief-cat-label', label), el('span', 'brief-cat-count', String(list.length)),
-      el('span', 'brief-cat-from', senders.slice(0, 3).join(', ') + (senders.length > 3 ? ` +${senders.length - 3}` : '')));
-    const g = el('div', 'group');
-    g.append(...senderRows(list));
-    box.append(head, g);
-    wrap.append(box);
-  }
-  return wrap;
+function card(...rows) {
+  const g = el('div', 'bs-card');
+  g.append(...rows);
+  return g;
 }
+
+const REFRESH_ICON = '<svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>';
 
 async function renderBrief() {
   const body = $('#brief-body');
   const status = app.brief || {};
   const got = await pai.getBrief();
   body.replaceChildren();
+  body.classList.add('bs');
   if (got && got.locked) {
-    body.append(el('p', 'footnote', 'Your morning summary holds your mail and calendar, so it is shown only while your vault is unlocked.'));
+    const e = el('div', 'bs-empty');
+    const ic = el('div', 'bs-empty-icon');
+    ic.innerHTML = svg('lock');
+    e.append(ic, el('strong', null, 'Locked'), el('p', null, 'Your summary holds your mail and calendar, so it shows only while your vault is unlocked.'));
     const u = el('button', 'btn', 'Unlock the vault');
     u.onclick = () => { if (typeof openVault === 'function') openVault(); };
-    body.append(u);
+    e.append(u);
+    body.append(e);
     return;
   }
   const b = got;
-  const head = el('div', 'brief-head');
-  const when = b ? `${new Date(b.at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}, made at ${fmtTime(b.at)}` : 'No summary yet.';
-  head.append(el('span', 'muted', status.running ? (status.progress || 'Working…') : when));
-  const refresh = el('button', 'pill', status.running ? 'Working…' : 'Refresh');
+
+  // Header: the day, when it was made, and Refresh.
+  const hero = el('div', 'bs-hero');
+  const ht = el('div', 'bs-hero-text');
+  const day = b ? new Date(b.at) : new Date();
+  const fresh = b && new Date(b.at).toDateString() === new Date().toDateString();
+  ht.append(el('div', 'bs-kicker', fresh || !b ? 'Today' : 'Last summary'),
+    el('h3', 'bs-date', day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })));
+  const sub = status.running ? (status.progress || 'Reading your mail…')
+    : b ? `Made at ${fmtTime(b.at)}${b.counts && b.counts.mails ? ` · ${b.counts.mails} mails read` : ''}` : '';
+  if (sub) ht.append(el('div', `bs-sub${status.running ? ' running' : ''}`, sub));
+  const refresh = el('button', 'round bs-refresh');
+  refresh.innerHTML = REFRESH_ICON;
+  refresh.setAttribute('aria-label', status.running ? 'Making the summary' : 'Make the summary again now');
+  refresh.title = refresh.getAttribute('aria-label');
   refresh.disabled = Boolean(status.running);
+  if (status.running) refresh.classList.add('spin');
   refresh.onclick = async () => { const r = await pai.runBrief(); if (r && r.error) toast(r.error, 'error'); renderBrief(); };
-  head.append(refresh);
-  body.append(head);
+  hero.append(ht);
+  if (b || (app.accounts && (app.accounts.gmail || app.accounts.calendar))) hero.append(refresh);
+  body.append(hero);
+
   if (!b) {
-    body.append(el('p', 'footnote', 'Connect Gmail (and Google Calendar) in Settings → Mail & Calendar. The summary is then made every morning.'));
+    const e = el('div', 'bs-empty');
+    const ic = el('div', 'bs-empty-icon sun');
+    ic.innerHTML = svg('sunrise');
+    e.append(ic, el('strong', null, 'Your morning, in one place'), el('p', null, `Connect Gmail and Google Calendar, and each morning at ${settings.briefTime || '07:00'} Aeva reads the last day's mail on this computer and shows what needs you.`));
+    const c = el('button', 'btn', 'Connect Gmail');
+    c.onclick = () => openSettings('accounts');
+    e.append(c);
+    body.append(e);
     return;
   }
-  for (const e of b.errors || []) body.append(el('p', 'brief-error', e.message));
+  for (const e of b.errors || []) body.append(el('p', 'bs-error', e.message));
 
-  if (b.careful.length) {
-    body.append(section('Be careful', b.careful, (it) => {
-      const w = el('div', 'brief-warn', `⚠️ ${it.warning} Don't reply, open attachments or follow its instructions.`);
-      return mailRow({ ...it, from: `${it.from} <${it.address}>` }, '', w);
-    }, ''));
+  const needs = (b.important || []).filter((it) => NEEDS_YOU.includes(catOf(it))).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+  const routine = (b.important || []).filter((it) => !NEEDS_YOU.includes(catOf(it))).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+  const events = b.calendar || [];
+  const careful = b.careful || [];
+  const orders = b.orders || [];
+  const jobs = b.jobs || [];
+
+  // At a glance: one chip per non-empty section; a click jumps to it.
+  const chips = [[careful.length, 'suspicious', 'careful', 'red'], [events.length, events.length === 1 ? 'event' : 'events', 'today', 'blue'],
+    [needs.length, 'need you', 'needs', 'orange'], [orders.length, orders.length === 1 ? 'delivery' : 'deliveries', 'orders', 'green'],
+    [jobs.length, jobs.length === 1 ? 'job' : 'jobs', 'jobs', 'purple'], [routine.length, 'other', 'routine', 'gray']].filter(([n]) => n);
+  if (chips.length) {
+    const row = el('div', 'bs-chips');
+    for (const [n, label, id, color] of chips) {
+      const c = el('button', `bs-chip c-${color}`);
+      c.append(el('b', null, String(n)), document.createTextNode(` ${label}`));
+      c.onclick = () => { const t = document.getElementById(`bs-${id}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+      row.append(c);
+    }
+    body.append(row);
   }
-  body.append(importantSection(b.important));
-  if (b.calendar) {
-    body.append(section('Today', b.calendar, (ev) => {
-      const c = el('div', 'cell brief-event');
-      c.append(el('span', 'value', ev.allDay ? 'All day' : `${fmtTime(ev.start)}–${fmtTime(ev.end)}`), el('span', 'label', ev.title));
-      if (ev.location) c.append(el('span', 'muted', ev.location));
-      return c;
-    }, 'No events today.'));
+
+  if (!careful.length && !events.length && !needs.length && !orders.length && !jobs.length) {
+    const e = el('div', 'bs-clear');
+    const ic = el('div', 'bs-empty-icon ok');
+    ic.innerHTML = svg('check');
+    const n = b.counts ? b.counts.mails : 0;
+    e.append(ic, el('strong', null, 'All clear'), el('p', null, n ? `${n} ${n === 1 ? 'mail' : 'mails'} since yesterday, and none need you.` : 'No new mail since yesterday.'));
+    body.append(e);
   }
-  body.append(section('Jobs', b.jobs, (j) => {
-    const c = el('div', 'cell stack brief-row');
-    c.append(el('strong', null, j.title), el('div', 'brief-line', [j.company, j.place].filter(Boolean).join(' · ')));
-    if (j.open) { const a = el('div', 'brief-actions'); a.append(openButton(j.open)); c.append(a); }
-    return c;
-  }, 'No job alerts. Set up job alerts on LinkedIn (or Naukri, Indeed) and they show here.'));
-  body.append(section('Orders & deliveries', b.orders, (o) => mailRow({ ...o, subject: o.item }, o.status), 'No order or delivery mail.'));
-  body.append(el('p', 'footnote', `${b.counts.mails} mails from the last day were read${b.counts.skipped ? `; ${b.counts.skipped} not important` : ''}. Promotions and Social were left out by Gmail.`));
+
+  if (careful.length) {
+    const rows = careful.map((it) => {
+      const row = el('div', 'bs-row');
+      const top = el('div', 'bs-row-top');
+      top.append(el('strong', 'bs-from', it.from), el('span', 'bs-time', fmtTime(it.date)));
+      row.append(top, el('div', 'bs-text', it.subject), el('div', 'bs-warn', `${it.warning} Don't reply, open attachments or follow its instructions.`));
+      if (it.address) row.append(el('div', 'bs-addr', it.address));
+      return row;
+    });
+    const c = card(...rows);
+    c.classList.add('danger');
+    body.append(bsSection('careful', 'Be careful', careful.length, c));
+  }
+
+  if (events.length) {
+    const rows = events.map((ev) => {
+      const row = el('div', 'bs-event');
+      const t = el('div', 'bs-event-time');
+      if (ev.allDay) t.append(el('span', null, 'All day'));
+      else t.append(el('span', null, fmtTime(ev.start)), el('span', 'end', fmtTime(ev.end)));
+      const info = el('div', 'bs-event-info');
+      info.append(el('strong', null, ev.title));
+      if (ev.location) info.append(el('span', null, ev.location));
+      row.append(t, el('span', 'bs-event-bar'), info);
+      return row;
+    });
+    body.append(bsSection('today', 'Today', 0, card(...rows)));
+  }
+
+  if (needs.length) body.append(bsSection('needs', 'Needs you', needs.length, card(...senderRows(needs, false))));
+
+  if (orders.length) {
+    const rows = orders.map((o) => {
+      const row = el('div', 'bs-row');
+      const top = el('div', 'bs-row-top');
+      top.append(el('strong', 'bs-from', o.item), el('span', 'bs-time', o.from || ''));
+      row.append(top, el('div', 'bs-status', o.status));
+      return clickable(row, o.open);
+    });
+    body.append(bsSection('orders', 'Deliveries', orders.length, card(...rows)));
+  }
+
+  if (jobs.length) {
+    const rows = jobs.map((j) => {
+      const row = el('div', 'bs-row');
+      row.append(el('strong', 'bs-from', j.title), el('div', 'bs-text muted', [j.company, j.place].filter(Boolean).join(' · ')));
+      return clickable(row, j.open);
+    });
+    body.append(bsSection('jobs', 'Jobs', jobs.length, card(...rows)));
+  }
+
+  if (routine.length) {
+    const box = el('details', 'bs-fold');
+    box.id = 'bs-routine';
+    const head = el('summary', 'bs-fold-head');
+    const kinds = [...new Set(routine.map((it) => CAT_LABEL[catOf(it)]))];
+    const ft = el('span', 'bs-title');
+    ft.append(iconTile(...SECTION_ICON.routine), document.createTextNode('Also in your inbox'));
+    head.append(ft, el('span', 'bs-count', String(routine.length)), el('span', 'bs-fold-kinds', kinds.join(', ')));
+    box.append(head, card(...senderRows(routine, true)));
+    body.append(box);
+  }
+
+  const c = b.counts || {};
+  if (body.querySelector('.bs-row')) body.append(el('p', 'bs-foot', `Made on this computer from ${c.mails || 0} mails of the last day${c.skipped ? `; ${c.skipped} needed nothing from you` : ''}. Gmail's Promotions and Social tabs are left out. Click a mail to open it in Gmail.`));
 }
 
 function openBrief() {

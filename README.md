@@ -77,7 +77,7 @@ The AI asks to keep memories by writing `<remember section="…">fact</remember>
 
 ### Voice
 
-Answers can be spoken by **Kokoro** (82M, Apache-2.0), a natural-sounding offline voice run by a second llama.cpp process. The default is **Heart**, a female American English voice. Other female voices include Bella, Nicole and Emma (British). Speech starts with the first finished sentence while the answer is still being written. Replies to voice questions are spoken by default, and every answer has a Read aloud button. Kokoro reads English only; other languages, or a drive set up with `--no-voice`, use the computer's built-in voice. Facts the AI remembers or forgets are shown in the chat but not read aloud, and a saved note is only mentioned.
+Answers can be spoken by **Kokoro** (82M, Apache-2.0), a natural-sounding offline voice run by a second llama.cpp process. The default is **Heart**, a female American English voice. Other female voices include Bella, Nicole and Emma (British). Speech starts with the first finished sentence while the answer is still being written. Sentences play through one continuous audio stream, queued back to back with no gap between them; after more than a second of silence a 0.15 s lead-in lets outputs that sleep (Bluetooth headphones, displays, USB speakers) wake before the first word. The stream pauses after a minute of silence. (It used to be one audio clip per sentence, each started when the previous one ended.) Replies to voice questions are spoken by default, and every answer has a Read aloud button. Kokoro reads English only; other languages, or a drive set up with `--no-voice`, use the computer's built-in voice. Facts the AI remembers or forgets are shown in the chat but not read aloud, and a saved note is only mentioned.
 
 ### Talking to Aeva (Settings → Voice)
 
@@ -615,6 +615,8 @@ The decision (`app/lib/hardware.js`) uses what llama.cpp itself reports (`llama-
 **Speed:** how fast words appear depends mostly on the model size and the computer's memory speed. On a Mac mini, Gemma 4 12B measured about 12 tokens (word pieces) per second; a smaller model (E4B) is faster but less capable, and you can switch in the screen icon at the top of the chat. Long chats stay quick to start: older messages are dropped in large steps, so the engine can reuse its earlier work instead of reading the whole chat again for every question.
 
 Videos are read inside the app: frames are sampled about once per second with timestamps, plus up to 30 s of the soundtrack when the model can hear. No extra video tools are needed on the drive.
+
+**Which graphics card the model runs on:** Settings › This device shows it, read from the engine's log ("using device Vulkan1 (NVIDIA …)", "offloaded 49/49 layers to GPU"). On a computer with both built-in and separate graphics, the engine is told to use only the separate card (`--device`); if it won't start that way, it starts again with its own choice. If no graphics card is found on Windows, the page says to update the graphics driver (the engine uses Vulkan, which comes with NVIDIA, AMD and Intel drivers). Windows Task Manager's GPU "3D" graph stays near zero during AI work; the "Compute" graph and dedicated GPU memory show it.
 
 ## Drive layout
 

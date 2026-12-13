@@ -1823,6 +1823,25 @@ async function startCompact(opts, gen) {
     return { ...(await engine.start({ ...opts, compact: false })), compact: false, compactRefused: `the engine refused it: ${why.slice(0, 120)}` };
   }
 }
+// The separate graphics card to use when the computer also has built-in graphics: spreading
+// the model over both, or the engine picking the built-in one, is slower.
+function preferredDevices(hw) {
+  const gpus = (hw && hw.gpus) || [];
+  const discrete = gpus.filter((g) => g.kind === 'discrete').sort((a, b) => b.totalMiB - a.totalMiB);
+  const integrated = gpus.filter((g) => g.kind === 'integrated');
+  return discrete.length && integrated.length && hw.budget && hw.budget.accel === 'gpu' ? [discrete[0].id] : [];
+}
+// The engine on the chosen graphics card; if it won't start that way, with its own choice.
+async function startOnDevices(opts, gen) {
+  if (!opts.devices || !opts.devices.length) return startLookup(opts, gen);
+  try {
+    return await startLookup(opts, gen);
+  } catch (err) {
+    if (gen !== bootGen) throw err;
+    console.error(`[engine] on ${opts.devices.join(',')}: ${err.message.split('\n')[0]}; letting the engine choose the device`);
+    return startLookup({ ...opts, devices: [] }, gen);
+  }
+}
 // The engine with the word lookup (reuse words from the chat); if it refuses it (an older
 // engine), the same again without it.
 async function startLookup(opts, gen) {
@@ -1864,20 +1883,27 @@ async function startEngine(hw, installed, gen) {
         lookup: settings.get().reuseWords !== false,
         // Keep it cool: a third of the processor threads (at least 2).
         cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
+        devices: preferredDevices(hw),
       };
       try {
         let r;
         if (draft) {
           try {
-            r = await startLookup({ ...opts, draftPath: modelFiles(draft, paths.models).model }, gen);
+            r = await startOnDevices({ ...opts, draftPath: modelFiles(draft, paths.models).model }, gen);
           } catch (err) {
             // The helper may not load (memory, an engine that refuses it): start without it.
             if (gen !== bootGen) throw err;
             console.error(`[engine] with the helper model ${draft.id}: ${err.message.split('\n')[0]}; starting without it`);
-            r = { ...(await startLookup(opts, gen)), helperFailed: err.message.split('\n')[0] };
+            r = { ...(await startOnDevices(opts, gen)), helperFailed: err.message.split('\n')[0] };
           }
         } else {
-          r = await startLookup(opts, gen);
+          r = await startOnDevices(opts, gen);
+        }
+        // Where the model actually is (Settings > This device), from the engine's log.
+        plan.placement = r.placement || null;
+        if (r.placement) {
+          const pl = r.placement;
+          console.log(`[engine] model on: ${pl.devices.length ? pl.devices.map((d) => `${d.id} (${d.name})`).join(', ') : 'processor only'}${pl.layers ? `; ${pl.layers.onGpu}/${pl.layers.total} layers on the graphics card` : ''}`);
         }
         plan.draft = draft
           ? { id: draft.id, name: draft.name, active: Boolean(r.speculative), why: r.helperFailed ? `it could not be loaded (${r.helperFailed})` : r.speculative ? '' : 'the engine did not use it (the two models may not match)' }

@@ -228,8 +228,9 @@
   let chimeCtx = null;
   function chime(kind) {
     try {
-      chimeCtx = chimeCtx || new AudioContext();
-      const t = chimeCtx.currentTime;
+      if (!chimeCtx || chimeCtx.state === 'closed') chimeCtx = new AudioContext();
+      if (chimeCtx.state === 'suspended') chimeCtx.resume().catch(() => {});
+      const t = chimeCtx.currentTime + 0.05; // a moment for an output that was asleep
       const notes = kind === 'start' ? [660, 880] : kind === 'end' ? [700, 520] : kind === 'alarm' ? [880, 660, 880, 660, 880, 660] : [520];
       notes.forEach((f, i) => {
         const o = chimeCtx.createOscillator();

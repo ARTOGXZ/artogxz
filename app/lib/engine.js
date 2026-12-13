@@ -57,7 +57,8 @@ const LOOKUP_REFUSED = /spec|ngram|unknown argument|invalid argument|error while
 //   main.js starts it again without them (COMPACT_REFUSED tells such an error).
 const COMPACT = ['-fa', 'on', '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0'];
 const COMPACT_REFUSED = /flash.?attn|flash.?attention|cache.?type|invalid argument|unknown argument|quantiz|error while handling argument/i;
-function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false }) {
+// devices: engine device ids to put the model on (e.g. ['Vulkan1']); empty lets the engine choose.
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [] }) {
   // --cors-origins localhost: llama-server answers any web page by default (CORS "*"), so a
   //   site open in any browser on this computer could use the model or read the prompt it is
   //   working on (GET /slots). With "localhost" it refuses requests from other origins. The
@@ -68,6 +69,7 @@ function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = fa
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
+  if (devices && devices.length && !embedding) args.push('--device', devices.join(','));
   if (compact && !embedding) args.push(...COMPACT);
   const spec = [];
   if (draftPath && !embedding) { args.push('--spec-draft-model', draftPath); spec.push('draft-simple'); }
@@ -78,6 +80,21 @@ function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = fa
     args.push('-b', String(COOL.batch), '-ub', String(COOL.ubatch));
   }
   return args;
+}
+
+// Where the engine put the model, from its log:
+//   "llama_model_load_from_file_impl: using device Vulkan0 (NVIDIA GeForce RTX 3060) (0000:01:00.0) - 11034 MiB free"
+//   "load_tensors: offloaded 49/49 layers to GPU"
+function readPlacement(lines) {
+  const devices = [];
+  let layers = null;
+  for (const line of lines) {
+    const d = line.match(/using device (\S+) \((.+?)\)(?: \([^)]*\))? - (\d+) MiB free/);
+    if (d && !devices.some((x) => x.id === d[1])) devices.push({ id: d[1], name: d[2], freeMiB: Number(d[3]) });
+    const l = line.match(/offloaded (\d+)\/(\d+) layers to GPU/);
+    if (l && !layers) layers = { onGpu: Number(l[1]), total: Number(l[2]) }; // the first: the main model, not the helper
+  }
+  return { devices, layers };
 }
 
 class Engine extends EventEmitter {
@@ -115,9 +132,10 @@ class Engine extends EventEmitter {
     }
   }
 
-  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false }) {
+  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [] }) {
     const port = await freePort();
-    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup });
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup, devices });
+    const seen = []; // log lines until loaded, for readPlacement
     // A new random key each start. It goes in the environment (llama.cpp reads LLAMA_API_KEY),
     // not on the command line, so it isn't in engine.log or the process list.
     const apiKey = crypto.randomBytes(24).toString('base64url');
@@ -134,7 +152,11 @@ class Engine extends EventEmitter {
     this.apiKey = apiKey;
     const onData = (buf) => {
       log.write(buf);
-      for (const line of String(buf).split(/\r?\n/)) if (line.trim()) this.logTail.push(line);
+      for (const line of String(buf).split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        this.logTail.push(line);
+        if (seen.length < 4000) seen.push(line);
+      }
       if (this.logTail.length > 40) this.logTail.splice(0, this.logTail.length - 40);
     };
     proc.stdout.on('data', onData);
@@ -166,7 +188,8 @@ class Engine extends EventEmitter {
     }
     this.inputs = await this.readInputs();
     this.speculative = draftPath ? await this.readSpeculative() : false;
-    return { port, inputs: this.inputs, speculative: this.speculative };
+    this.placement = readPlacement(seen);
+    return { port, inputs: this.inputs, speculative: this.speculative, placement: this.placement };
   }
 
   // Whether the helper model is really in use (llama-server's /slots says so per slot). With the
@@ -340,4 +363,4 @@ async function* parseSse(body) {
   }
 }
 
-module.exports = { Engine, parseSse, freePort, serverArgs, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED };
+module.exports = { Engine, parseSse, freePort, serverArgs, readPlacement, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED };

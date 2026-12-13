@@ -14,8 +14,29 @@ const R = path.join(__dirname, '..', 'app', 'renderer');
 async function speak(pieces) {
   const classes = new Set();
   const sandbox = {
-    console, setTimeout, Promise, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} }, Blob: class {},
-    Audio: class { play() { setTimeout(() => this.onended && this.onended(), 5); return Promise.resolve(); } pause() {} },
+    console, clearTimeout, clearInterval, Promise, ArrayBuffer, Float32Array, performance,
+    // Long timers (the output pauses after a minute of silence) mustn't keep the test open either.
+    setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (ms >= 1000) t.unref(); return t; },
+    // The output's level meter ticks for as long as the app runs; here it mustn't keep the test open.
+    setInterval: (fn, ms) => { const t = setInterval(fn, ms); t.unref(); return t; },
+    // Web Audio: each sentence lasts 10 ms on a clock that runs in real time.
+    AudioContext: class {
+      constructor() { this.t0 = Date.now(); this.state = 'running'; this.destination = {}; }
+      get currentTime() { return (Date.now() - this.t0) / 1000; }
+      resume() { return Promise.resolve(); }
+      suspend() { return Promise.resolve(); }
+      decodeAudioData() { return Promise.resolve({ duration: 0.01 }); }
+      createGain() { return { gain: { value: 1, setTargetAtTime() {} }, connect: (n) => n }; }
+      createAnalyser() { return { fftSize: 0, connect: (n) => n, getFloatTimeDomainData() {} }; }
+      createBufferSource() {
+        const ctx = this;
+        return {
+          connect: (n) => n,
+          start(at) { setTimeout(() => this.onended && this.onended(), Math.max(0, (at - ctx.currentTime) * 1000) + 10); },
+          stop() {},
+        };
+      }
+    },
     CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
     window: { dispatchEvent() {} },
     document: { body: { classList: { contains: (c) => classes.has(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } }, querySelector: () => null },
@@ -30,7 +51,8 @@ async function speak(pieces) {
   let text = '';
   for (const p of pieces) { text += p; sp.feed(text); await new Promise((r) => setTimeout(r, 40)); }
   sp.feed(text, true);
-  await new Promise((r) => setTimeout(r, 150));
+  await new Promise((r) => setTimeout(r, 400)); // the first sentence starts after a 0.15 s lead-in
+  speak.timeline = sp.timeline;
   return classes.has('speaking');
 }
 
@@ -39,6 +61,14 @@ test('voice: "speaking" ends after every answer, also one that ends with an acti
   // The sentence is spoken before the answer ends; nothing speakable comes after it.
   assert.strictEqual(await speak(['Opening Safari. ', '<do action="open_app" name="Safari"/>']), false);
   assert.strictEqual(await speak(['Done.\n']), false);
+});
+
+test('voice: sentences are queued back to back on one output stream, with no gap', async () => {
+  // All four sentences are ready at once, as when the voice is faster than playback.
+  assert.strictEqual(await speak(['First sentence here. Second sentence here. Third sentence here. And the last one.']), false);
+  const tl = speak.timeline;
+  assert.strictEqual(tl.length, 4);
+  for (let i = 1; i < tl.length; i++) assert.ok(Math.abs(tl[i][0] - (tl[i - 1][0] + tl[i - 1][1])) < 1e-9, JSON.stringify(tl));
 });
 
 test('log file: private lines are left out, quotes blanked, and it rolls over', () => {

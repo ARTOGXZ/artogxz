@@ -2370,7 +2370,26 @@ function renderDevice() {
   g1.append(cell('AI runs on', accel));
   if (hw.gpus.length) g1.append(cell('Graphics', hw.gpus.map((x) => `${x.name} · ${(x.totalMiB / 1024).toFixed(1)} GB`).join(', ')));
   g1.append(cell('Room for the model', `about ${b.budgetGB} GB`));
+  // What the engine actually did when it loaded the model (from its log).
+  const pl = p && p.placement;
+  if (pl && app.phase === 'ready') {
+    const gpuUsed = pl.devices.filter((d) => !/^CPU/i.test(d.id));
+    let where;
+    if (pl.layers && pl.layers.onGpu > 0 && gpuUsed.length) where = `${gpuUsed.map((d) => d.name).join(' + ')} · ${pl.layers.onGpu} of ${pl.layers.total} layers`;
+    else if (pl.layers && pl.layers.onGpu > 0) where = `Graphics card · ${pl.layers.onGpu} of ${pl.layers.total} layers`;
+    else if (pl.layers || !gpuUsed.length) where = 'Processor (no graphics card in use)';
+    else where = gpuUsed.map((d) => d.name).join(' + ');
+    g1.append(cell('Model is running on', where));
+  }
   body.append(g1);
+  if (app.phase === 'ready' && hw.platform === 'win32' && !(hw.gpus || []).length) {
+    body.append(el('p', 'footnote', 'The AI engine found no graphics card it can use, so it runs on the processor. It uses graphics cards through Vulkan, which comes with current NVIDIA, AMD and Intel drivers: updating the graphics driver from the maker\'s website usually fixes this. Then restart Aeva.'));
+  } else if (pl && app.phase === 'ready' && hw.platform === 'win32' && pl.layers && pl.layers.onGpu > 0) {
+    body.append(el('p', 'footnote', 'To see the graphics card working in Task Manager, open Performance › GPU and switch one of the graphs from "3D" to "Compute" (or watch "Dedicated GPU memory"). The 3D graph stays near zero during AI work.'));
+  }
+  if (pl && app.phase === 'ready' && pl.layers && pl.layers.onGpu === 0 && (hw.gpus || []).some((x) => x.kind === 'discrete')) {
+    body.append(el('p', 'footnote', 'A graphics card was found, but the model is on the processor, usually because it does not fit in the card\'s memory. A smaller model (below) may fit and be faster.'));
+  }
 
   if (p) {
     body.append(el('p', 'group-title', 'Models on this drive'));

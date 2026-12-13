@@ -35,6 +35,18 @@ const hasMmproj = Boolean(arg('--mmproj'));
 const loadMs = Number(process.env.MOCK_LOAD_MS || 800);
 const started = Date.now();
 console.error(`mock llama-server: model=${arg('-m')} ctx=${arg('-c')} mmproj=${arg('--mmproj')}`);
+// Like the real engine: which devices hold the model, and how many layers went there.
+if (arg('--device') && process.env.MOCK_DEVICE_FAIL) {
+  console.error(`error: invalid device: ${arg('--device')}`);
+  process.exit(1);
+}
+if (!args.includes('--list-devices')) {
+  const all = (process.env.MOCK_DEVICES || '').split(';').filter(Boolean).map((d) => d.match(/^(\S+): (.+?) \((\d+) MiB, (\d+) MiB free\)/)).filter(Boolean);
+  const want = arg('--device') ? arg('--device').split(',') : null;
+  const used = all.filter((m) => !want || want.includes(m[1]));
+  for (const m of used) console.error(`llama_model_load_from_file_impl: using device ${m[1]} (${m[2]}) (0000:01:00.0) - ${m[4]} MiB free`);
+  if (!/kokoro|embed/i.test(arg('-m') || '')) console.error(`load_tensors: offloaded ${used.length ? 49 : 0}/49 layers to GPU`);
+}
 
 const isVoice = /kokoro/i.test(arg('-m') || '');
 const VOICES = ['af_heart', 'af_bella', 'am_adam', 'bf_emma'];

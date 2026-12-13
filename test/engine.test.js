@@ -109,3 +109,20 @@ test('reports the engine log when it fails to start', { skip }, async () => {
     delete process.env.MOCK_FAIL;
   }
 });
+
+test('reads which device the engine put the model on, from its log; --device picks one', () => {
+  const { readPlacement, serverArgs } = require('../app/lib/engine');
+  const p = readPlacement([
+    'llama_model_load_from_file_impl: using device Vulkan1 (NVIDIA GeForce RTX 3060) (0000:01:00.0) - 11034 MiB free',
+    'llama_model_load_from_file_impl: using device Vulkan1 (NVIDIA GeForce RTX 3060) (0000:01:00.0) - 11034 MiB free',
+    'load_tensors: offloaded 49/49 layers to GPU',
+    'load_tensors: offloaded 7/7 layers to GPU', // a helper model loaded after: not the main one
+  ]);
+  assert.deepStrictEqual(p.devices, [{ id: 'Vulkan1', name: 'NVIDIA GeForce RTX 3060', freeMiB: 11034 }]);
+  assert.deepStrictEqual(p.layers, { onGpu: 49, total: 49 });
+  assert.deepStrictEqual(readPlacement(['load_tensors: offloaded 0/49 layers to GPU']), { devices: [], layers: { onGpu: 0, total: 49 } });
+  const args = serverArgs({ modelPath: 'm', contextTokens: 2048, port: 1, devices: ['Vulkan1'] });
+  assert.strictEqual(args[args.indexOf('--device') + 1], 'Vulkan1');
+  assert.ok(!serverArgs({ modelPath: 'm', contextTokens: 2048, port: 1 }).includes('--device'));
+  assert.ok(!serverArgs({ modelPath: 'e', contextTokens: 2048, port: 1, embedding: true, devices: ['Vulkan1'] }).includes('--device'));
+});

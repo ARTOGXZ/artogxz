@@ -23,53 +23,53 @@ function systemVoiceFor(text) {
   return { voice: pool[0] || null, lang: script ? script[1] : undefined };
 }
 
-// Aeva's voice level at the output (Kokoro's audio, before the speakers). Hands-free
-// interrupting compares the microphone with it, so her own voice leaking back from the
-// speakers isn't taken for someone talking over her (listen.js, BargeIn).
-const outMeter = { ctx: null, analyser: null, buf: null, recent: [], timer: null };
-function meterDone(audio) {
-  if (!audio || !audio.meterSource) return;
-  try { audio.meterSource.disconnect(); } catch { /* already */ }
-  audio.meterSource = null;
-  try { audio.removeAttribute('src'); audio.load(); } catch { /* gone */ }
+// One audio output for everything Aeva says (and her chimes): a single Web Audio stream that
+// stays open while she talks. Sentences are queued back to back on its clock, so there are no
+// gaps between them, and outputs that wake up slowly (Bluetooth headphones, displays, USB
+// speakers; often just after the Mac wakes) don't clip the start of each sentence. It used to
+// be one <audio> element per sentence, started when the previous one ended.
+//   sources -> gain (ducking) -> analyser (her level, for interrupting) -> speakers
+// Hands-free interrupting compares the microphone with her level here, so her own voice
+// leaking back from the speakers isn't taken for someone talking over her (listen.js, BargeIn).
+const outMeter = { ctx: null, gain: null, analyser: null, buf: null, recent: [], timer: null, idleTimer: null };
+function aevaOutput() {
+  if (!outMeter.ctx || outMeter.ctx.state === 'closed') {
+    outMeter.ctx = new AudioContext({ latencyHint: 'playback' });
+    outMeter.gain = outMeter.ctx.createGain();
+    outMeter.analyser = outMeter.ctx.createAnalyser();
+    outMeter.analyser.fftSize = 512;
+    outMeter.buf = new Float32Array(512);
+    outMeter.gain.connect(outMeter.analyser);
+    outMeter.analyser.connect(outMeter.ctx.destination);
+    clearInterval(outMeter.timer);
+    outMeter.timer = setInterval(() => {
+      outMeter.analyser.getFloatTimeDomainData(outMeter.buf);
+      let e = 0;
+      for (let i = 0; i < outMeter.buf.length; i++) e += outMeter.buf[i] * outMeter.buf[i];
+      outMeter.recent.push(Math.sqrt(e / outMeter.buf.length));
+      if (outMeter.recent.length > 20) outMeter.recent.shift(); // 400 ms (speakers and Bluetooth lag behind)
+    }, 20);
+  }
+  if (outMeter.ctx.state === 'suspended') outMeter.ctx.resume().catch(() => {});
+  clearTimeout(outMeter.idleTimer);
+  return outMeter;
 }
-
-function meterAudio(audio) {
-  try {
-    if (!outMeter.ctx) {
-      outMeter.ctx = new AudioContext();
-      outMeter.analyser = outMeter.ctx.createAnalyser();
-      outMeter.analyser.fftSize = 512;
-      outMeter.buf = new Float32Array(512);
-      outMeter.analyser.connect(outMeter.ctx.destination);
-    }
-    // Routed through a stopped audio context the voice would be silent: play it directly then.
-    if (outMeter.ctx.state !== 'running') { outMeter.ctx.resume().catch(() => {}); return false; }
-    // Kept on the element so it can be disconnected when the sentence ends (meterDone); otherwise
-    // every sentence's audio stays connected to the context, and in memory.
-    audio.meterSource = outMeter.ctx.createMediaElementSource(audio);
-    audio.meterSource.connect(outMeter.analyser);
-    if (!outMeter.timer) {
-      outMeter.timer = setInterval(() => {
-        outMeter.analyser.getFloatTimeDomainData(outMeter.buf);
-        let e = 0;
-        for (let i = 0; i < outMeter.buf.length; i++) e += outMeter.buf[i] * outMeter.buf[i];
-        outMeter.recent.push(Math.sqrt(e / outMeter.buf.length));
-        if (outMeter.recent.length > 20) outMeter.recent.shift(); // 400 ms (speakers and Bluetooth lag behind)
-      }, 20);
-    }
-    return true;
-  } catch { return false; }
+// After a minute without sound the stream pauses, so the computer can idle.
+function aevaOutputIdle(busy) {
+  clearTimeout(outMeter.idleTimer);
+  outMeter.idleTimer = setTimeout(() => { if (outMeter.ctx && !busy()) outMeter.ctx.suspend().catch(() => {}); }, 60000);
 }
 
 class Speaker {
   constructor() {
     this.gen = 0;
     this.chain = Promise.resolve();
-    this.audio = null;
     this.stream = null;
     this.active = false;
     this.pending = 0;
+    this.sources = new Set(); // sentences queued or playing on the output stream
+    this.nextTime = -10;      // when the queued speech ends, on the stream's clock (long ago: none)
+    this.timeline = [];       // [start, duration] of recent sentences, for tests
   }
 
   // Starts following a new answer.
@@ -104,14 +104,18 @@ class Speaker {
     const audio = this.synth(sentence); // start making the audio now, while earlier sentences play
     this.pending++;
     setSpeaking(true);
-    this.chain = this.chain.then(async () => {
-      if (gen !== this.gen) return;
-      await this.play(await audio, sentence, gen);
-    }).catch(() => {}).finally(() => {
+    const done = () => {
       if (gen !== this.gen) return;
       this.pending--;
-      if (this.pending <= 0 && !this.active) setSpeaking(false);
-    });
+      if (this.pending <= 0 && !this.active) { setSpeaking(false); aevaOutputIdle(() => this.sources.size > 0); }
+    };
+    // play() returns as soon as the sentence is queued, with a promise for when it has been
+    // heard, so the next sentence is queued right behind it.
+    this.chain = this.chain.then(async () => {
+      if (gen !== this.gen) return;
+      const queued = await this.play(await audio, sentence, gen);
+      Promise.resolve(queued && queued.heard).catch(() => {}).finally(done);
+    }).catch(() => { done(); });
   }
 
   async synth(sentence) {
@@ -126,26 +130,33 @@ class Speaker {
   }
 
   async play(item, sentence, gen) {
-    if (gen !== this.gen) return;
+    if (gen !== this.gen) return null;
     if (item.wav) {
-      const url = URL.createObjectURL(new Blob([item.wav], { type: 'audio/wav' }));
-      const a = new Audio(url);
-      this.audio = a;
-      this.metered = meterAudio(a);
-      if (this.ducked) a.volume = 0.3;
-      a.onplaying = () => this.started(sentence, gen);
-      try {
-        const done = new Promise((resolve) => { a.onended = resolve; a.onerror = resolve; a.onpause = resolve; });
-        await a.play();
-        await done;
-      } catch { /* no audio output */ } finally {
-        URL.revokeObjectURL(url);
-        meterDone(a);
-        if (this.audio === a) { this.audio = null; outMeter.recent = []; }
-      }
-      return;
+      const out = aevaOutput();
+      const ctx = out.ctx;
+      const bytes = item.wav instanceof ArrayBuffer ? item.wav : item.wav.buffer.slice(item.wav.byteOffset, item.wav.byteOffset + item.wav.byteLength);
+      let buf;
+      try { buf = await ctx.decodeAudioData(bytes); } catch { return null; }
+      if (gen !== this.gen) return null;
+      out.gain.gain.value = this.ducked ? 0.3 : 1;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(out.gain);
+      // Straight after the previous sentence. If this one arrives a little late, as soon as
+      // possible; after more than a second of silence, with a short lead-in so an output that
+      // went to sleep is awake for the first word.
+      const now = ctx.currentTime;
+      const start = this.nextTime > now + 0.005 ? this.nextTime : now + (now - this.nextTime < 1 ? 0.02 : 0.15);
+      src.start(start);
+      this.nextTime = start + buf.duration;
+      this.sources.add(src);
+      this.timeline.push([start, buf.duration]);
+      if (this.timeline.length > 50) this.timeline.shift();
+      setTimeout(() => this.started(sentence, gen), Math.max(0, (start - ctx.currentTime) * 1000));
+      // Wrapped: an async function would otherwise wait for the promise before returning.
+      return { heard: new Promise((resolve) => { src.onended = () => { this.sources.delete(src); if (!this.sources.size) outMeter.recent = []; resolve(); }; }) };
     }
-    if (!('speechSynthesis' in window)) return;
+    if (!('speechSynthesis' in window)) return null;
     await new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(sentence);
       const { voice, lang } = systemVoiceFor(sentence);
@@ -179,13 +190,13 @@ class Speaker {
   // Someone may be talking over her: quieter at once, back to full if it was nothing.
   duck(on) {
     this.ducked = Boolean(on);
-    if (this.audio) this.audio.volume = on ? 0.3 : 1;
+    if (outMeter.gain) outMeter.gain.gain.setTargetAtTime(on ? 0.3 : 1, outMeter.ctx.currentTime, 0.02);
   }
 
   // How loud her voice is at the output now (the loudest of the last 400 ms), or null when it
   // can't be measured (the computer's own voice).
   outputLevel() {
-    if (!this.audio || !this.metered || !outMeter.recent.length) return null;
+    if (!this.sources.size || !outMeter.recent.length) return null;
     return Math.max(...outMeter.recent);
   }
 
@@ -194,7 +205,11 @@ class Speaker {
     this.active = false;
     this.pending = 0;
     this.chain = Promise.resolve();
-    if (this.audio) { this.audio.pause(); this.audio = null; }
+    for (const src of this.sources) { try { src.onended = null; src.stop(); } catch { /* already ended */ } }
+    this.sources.clear();
+    this.nextTime = -10;
+    outMeter.recent = [];
+    if (outMeter.ctx) aevaOutputIdle(() => this.sources.size > 0);
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     setSpeaking(false);
   }

@@ -33,11 +33,13 @@ test('what is sent always fits, and the newest question is always included', () 
   assert.strictEqual(big.length, 2);
 });
 
-test('the engine does not keep old chats in RAM (it made new chats slow after a long one)', () => {
-  const { serverArgs } = require('../app/lib/engine');
+test('the engine keeps only a small prompt cache in RAM (the 8 GB default made new chats slow after a long one)', () => {
+  const { serverArgs, PROMPT_CACHE_MB } = require('../app/lib/engine');
   const args = serverArgs({ modelPath: 'm.gguf', mmprojPath: 'p.gguf', contextTokens: 16384, port: 1234 });
   const val = (name) => args[args.indexOf(name) + 1];
-  assert.strictEqual(val('--cache-ram'), '0');
+  // Small enough for a 16 GB Mac, big enough for the decision and the chat to both be resumed.
+  assert.strictEqual(val('--cache-ram'), String(PROMPT_CACHE_MB));
+  assert.ok(PROMPT_CACHE_MB > 0 && PROMPT_CACHE_MB <= 1024);
   assert.strictEqual(val('--ctx-checkpoints'), '4');
   assert.strictEqual(val('-np'), '1');
   assert.strictEqual(val('--mmproj'), 'p.gguf');

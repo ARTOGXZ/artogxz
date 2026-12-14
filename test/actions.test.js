@@ -247,7 +247,8 @@ test('the model only gets the action rules when actions are on', () => {
   const base = { hw: { identity: { name: 'Mac mini' }, osName: 'macOS', totalRamGB: 16 }, plan: { tier: { label: 'Full' }, model: { name: 'Gemma 4 12B' }, tierId: 'full' }, inputs: ['text'] };
   assert.ok(!systemPrompt(base).includes('<do action='));
   const on = systemPrompt({ ...base, canAct: true, platform: 'darwin' });
-  assert.ok(on.includes('<do action="open_app" name="Safari"/>'));
+  assert.ok(on.includes('<do action="open_app" name="Calculator"/>'));
+  assert.match(on, /open any app on this computer by its name/);
   assert.ok(on.includes('(macOS)'));
 });
 

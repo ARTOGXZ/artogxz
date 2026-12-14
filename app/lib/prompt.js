@@ -64,10 +64,10 @@ function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false
       : '',
   ].filter(Boolean);
   return [
-    `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries out each one as soon as you write it, stops your answer there and tells you the result; then you continue. For a task with several steps, write one tag, wait for its result, then write the next (at most 6 per answer; the same command is never done twice). Only these exist:`,
+    `Computer actions: you can do a few things on this computer (${os}) by writing a tag in your answer. The app carries out each one as soon as you write it, stops your answer there and tells you the result; then you continue. For a task with several steps, write one tag, wait for its result, then write the next (at most 6 per answer; the same command is never done twice). These are the only commands (an app or a site can be any the user names):`,
     linksInAeva
-      ? '<do action="open_app" name="Spotify"/>  open an app by its name, or switch to it if it is already open (a web browser only when the user names it: see open_url)'
-      : '<do action="open_app" name="Safari"/>  open an app by its name, or switch to it if it is already open',
+      ? '<do action="open_app" name="Calculator"/>  open any app on this computer by its name (Calculator, Notes, Spotify, Figma, …), or switch to it if it is already open (a web browser only when the user names it: see open_url)'
+      : '<do action="open_app" name="Calculator"/>  open any app on this computer by its name (Calculator, Notes, Safari, Spotify, …), or switch to it if it is already open',
     linksInAeva
       ? '<do action="open_url" url="https://example.com"/>  open a web page in your own browser, the pane next to the chat (use it when the user asks to open a link, a site such as YouTube or Gmail, a search, or "the browser": then use https://duckduckgo.com). Don\'t open Safari, Chrome or another browser app unless the user names that app; when they do ("open YouTube in Safari", "open Safari"), the app opens it there. Write the tag; don\'t only say you are opening it.'
       : '<do action="open_url" url="https://example.com"/>  open a web page in the browser',

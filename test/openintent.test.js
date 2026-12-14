@@ -89,9 +89,12 @@ test('a site restated from "open youtube" only when the user said its name', () 
   assert.ok(siteNamedIn('https://www.bbc.co.uk', 'open bbc'));
 });
 
-test('the prompt: no browser app unless named; Spotify, not Safari, as the app example', () => {
+test('the prompt: no browser app unless named; Calculator, not Safari, as the app example; any app may be opened', () => {
   const rules = actionRules('darwin', [], [], true);
-  assert.match(rules, /open_app" name="Spotify"/);
+  assert.match(rules, /open_app" name="Calculator"/);
+  // The 12B read "Only these exist" before a Spotify example as "only Spotify" and refused Calculator.
+  assert.match(rules, /open any app on this computer by its name/);
+  assert.doesNotMatch(rules, /Only these exist/);
   assert.doesNotMatch(rules, /open_app" name="Safari"/);
   assert.match(rules, /Don't open Safari, Chrome or another browser app unless the user names that app/);
 });

@@ -3750,12 +3750,18 @@ async function modelSays(question, { act = false, search = false, note = '' } = 
   const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, canBrowse: act && settings.get().linksInAeva !== false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts, linksInAeva: settings.get().linksInAeva !== false });
   const messages = buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: question }] }], contextTokens: state.plan.tier.contextTokens, maxAnswerTokens: 300, liveNote: note });
   let text = '';
+  let reasoning = '';
+  let finish = '';
   let tps = 0;
   for await (const d of engine.chat({ purpose: 'check', messages, maxTokens: 300, thinking: false, temperature: 0 })) {
     text += d.content || '';
+    reasoning += d.reasoning || '';
+    if (d.finish) finish = d.finish;
     if (d.tokensPerSecond) tps = d.tokensPerSecond;
   }
-  return { text, tps };
+  // An empty answer: say what the model did instead (wrote only "thinking", or stopped at once).
+  const empty = text.trim() ? '' : `(empty answer; the model ${reasoning.trim() ? `wrote only thinking: "${oneLine(reasoning, 100)}"` : 'stopped at once'}${finish ? `, finish: ${finish}` : ''})`;
+  return { text: text || empty, tps, empty: Boolean(empty) };
 }
 const oneLine = (t, n = 160) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
 

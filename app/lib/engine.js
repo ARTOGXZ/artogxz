@@ -23,13 +23,16 @@ function freePort() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PROMPT_CACHE_MB = 512;
 
 // llama-server's command line. Two of its memory defaults are turned down:
-// --cache-ram: by default it keeps up to 8 GB of earlier prompts in RAM (for example the
-//   whole previous chat when a new one starts). On a Mac that RAM is shared with the model,
-//   so a long chat followed by a new one could push the computer into swapping, and every
-//   answer after that was slow. Aeva has one chat at a time, so this cache is off; the
-//   current chat is still reused from the engine's own memory.
+// --cache-ram: earlier prompts the engine keeps in RAM to resume instead of reading them again.
+//   The default (up to 8 GB) could push a 16 GB Mac into swapping after a long chat, so it is
+//   capped at PROMPT_CACHE_MB. Each question first asks the model for a decision (lib/decide.js)
+//   with the same long instructions, then for the answer with the chat: with one slot, each
+//   pushes the other out of the engine's memory, so both were read in full every time (on the
+//   12B, about 4 s for the decision alone). With this small cache both can be resumed. A prompt
+//   larger than the cap is simply not kept, as before.
 // --ctx-checkpoints: snapshots that let models with sliding-window attention (Gemma)
 //   reuse the start of a chat. The default keeps up to 32 per chat; a few are enough here.
 // embedding: a server that only turns text into vectors (/v1/embeddings); the whole
@@ -65,7 +68,7 @@ function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = fa
   //   API key (LLAMA_API_KEY, set in start()) also keeps out other programs on this computer.
   const args = ['-m', modelPath, '--host', '127.0.0.1', '--port', String(port),
     '-c', String(contextTokens), '-np', '1', '--no-webui', '--alias', 'local',
-    '--cache-ram', '0', '--ctx-checkpoints', '4', '--cors-origins', 'localhost'];
+    '--cache-ram', String(PROMPT_CACHE_MB), '--ctx-checkpoints', '4', '--cors-origins', 'localhost'];
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
@@ -363,4 +366,4 @@ async function* parseSse(body) {
   }
 }
 
-module.exports = { Engine, parseSse, freePort, serverArgs, readPlacement, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED };
+module.exports = { Engine, parseSse, freePort, serverArgs, readPlacement, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED, PROMPT_CACHE_MB };

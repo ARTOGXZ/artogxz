@@ -32,12 +32,18 @@ test('decision: the format only offers what is allowed, and the prompt carries t
   assert.ok(!D.schema({ canAct: true }).properties.action.properties.action.enum.includes('copy'));
   const m = D.prompt('turn on the lights', [{ role: 'assistant', text: 'Hi' }], { today: '2026-12-06', time: '19:31', canAct: true, canSearch: true, linksInAeva: true,
     shortcuts: ['Focus'], devices: [{ name: 'Living room', label: 'Philips Hue', commands: ['power', 'brightness'] }], browser: { url: 'https://www.google.com/maps', title: 'Maps' } });
-  assert.match(m[0].content, /Now: 2026-12-06 19:31/);
+  // What changes each time goes with the message, so the instructions stay the same (cached).
+  assert.doesNotMatch(m[0].content, /2026-12-06|19:31|Maps/);
+  assert.match(m[1].content, /^Now: 2026-12-06 19:31\./);
   assert.match(m[0].content, /"Living room" \(Philips Hue: power, brightness\)/);
   assert.match(m[0].content, /"Focus"/);
   assert.match(m[0].content, /Aeva's own browser/);
-  assert.match(m[0].content, /currently shows "Maps"/);
+  assert.match(m[1].content, /currently shows "Maps"/);
   assert.match(m[1].content, /Aeva: Hi\n\nThe user's latest message: turn on the lights/);
+  // Same instructions for two questions at different times and pages.
+  const m2 = D.prompt('what time is it', [], { today: '2026-12-07', time: '08:02', canAct: true, canSearch: true, linksInAeva: true,
+    shortcuts: ['Focus'], devices: [{ name: 'Living room', label: 'Philips Hue', commands: ['power', 'brightness'] }], browser: { url: 'https://example.org', title: 'Ex' } });
+  assert.strictEqual(m2[0].content, m[0].content);
 });
 
 test('decision: worked examples for the commands a small model skips', () => {

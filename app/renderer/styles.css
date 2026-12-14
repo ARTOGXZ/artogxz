@@ -1093,3 +1093,7 @@ iframe.work-preview { background: #fff; padding: 0; }
 #sheet-settings.limited .page[data-page="voice"] > :not(.basic),
 #sheet-settings.limited .page[data-page="location"] > :not(.basic) { display: none; }
 #sheet-settings .footnote.limited-only { margin: 10px 14px 12px; }
+/* A footnote normally tucks under the group above it (negative top margin); at the top of a page,
+   or under a row of buttons, it needs its own space instead of sliding under them. */
+.page > .footnote:first-child, .page > div:first-child > .footnote:first-child, .sheet-body > .footnote:first-child, .auto-add + .footnote { margin-top: 6px; }
+.auto-add { margin-bottom: 14px; }

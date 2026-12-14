@@ -7,7 +7,9 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
+  // text: a string, or an element to put inside (a muted line in a cell, for example).
+  if (text instanceof Node) n.append(text);
+  else if (text != null) n.textContent = text;
   return n;
 };
 const ICONS = {
@@ -350,7 +352,7 @@ setInterval(() => { if (app.live) renderLive(); }, 30 * 1000);
 // ---------- welcome ----------
 function greeting() {
   const h = new Date().getHours();
-  return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
 const calendarOn = () => Boolean(app.accounts && app.accounts.calendar && settings.computerActions !== false);
@@ -2769,7 +2771,8 @@ function closeSheets() {
   for (const s of open) {
     if (!animated()) { s.hidden = true; continue; }
     s.classList.add('out');
-    setTimeout(() => { s.hidden = true; s.classList.remove('out'); }, 190);
+    // Reopened before the animation ended (openSheet removes 'out'): it stays open.
+    setTimeout(() => { if (!s.classList.contains('out')) return; s.hidden = true; s.classList.remove('out'); }, 190);
   }
 }
 

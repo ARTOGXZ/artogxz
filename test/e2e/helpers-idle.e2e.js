@@ -38,7 +38,7 @@ const running = (file) => execFileSync('ps', ['-eo', 'args']).toString().split('
   const m = st.results.find((x) => x.id === 'memory');
   console.log(`   ${m.detail}`);
   assert.ok(m.ok, m.detail);
-  assert.match(m.detail, /^\d+ (MB|\.\d GB|GB) in all: chat model \d+ MB, natural voice \d+ MB, note search \d+ MB, voice recognition not loaded, Aeva's windows and browser \d+ MB\. Computer: [\d.]+ GB, [\d.]+ GB free; compact conversation memory on$/);
+  assert.match(m.detail, /^\d+ (MB|\.\d GB|GB) in all: chat model \d+ MB, natural voice \d+ MB, note search \d+ MB, voice recognition not loaded, Aeva's windows and browser \d+ MB\. Computer: [\d.]+ GB, about [\d.]+ GB available; compact conversation memory on$/);
   ok('the self-test shows what each part uses and the computer\'s free memory');
 
   assert.ok(await until(() => !running(catalog.voice.file) && !running(catalog.embed.file), 20000), 'both unloaded when idle');

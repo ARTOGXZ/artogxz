@@ -35,7 +35,7 @@ async function renderCloudPage() {
   const g1 = el('div', 'group');
   if (st.provider === 'claude') {
     const model = el('select');
-    for (const m of st.claudeModels) { const o = el('option', null, `${m.name} · $${m.input}/$${m.output} per million tokens`); o.value = m.id; model.append(o); }
+    for (const m of st.claudeModels) { const o = el('option', null, `${m.name} · $${m.input} / $${m.output}`); o.value = m.id; model.append(o); }
     model.value = st.claudeModels.some((m) => m.id === st.model) ? st.model : 'claude-opus-5-5';
     model.onchange = () => saveSetting({ cloudModel: model.value }).then(renderCloudPage);
     const r = el('label', 'cell'); r.append(el('span', 'label', 'Model'), model); g1.append(r);
@@ -114,7 +114,7 @@ async function renderCloudPage() {
   body.append(g1);
 
   const notes = {
-    claude: 'Get a key at platform.claude.com (Claude Console → API keys). It is billed by use, separately from a claude.ai Pro or Max plan, which other apps can\'t use. If a model declines a question, a fallback model answers it automatically (not on Haiku).',
+    claude: 'Get a key at platform.claude.com (Claude Console → API keys). It is billed by use, separately from a claude.ai Pro or Max plan, which other apps can\'t use. The prices next to each model are US dollars per million tokens read / written. If a model declines a question, a fallback model answers it automatically (not on Haiku).',
     gemini: 'Get a key at aistudio.google.com (Get API key). Google\'s free tier has daily limits, and on the free tier Google may use what you send to improve its products; with billing turned on it doesn\'t. A Google AI Pro subscription doesn\'t include API use. Flash models are faster and cheaper; Pro models are stronger.',
     openai: 'ChatGPT\'s models: choose OpenAI as the service and get a key at platform.openai.com (API keys). It is billed by use, separately from a ChatGPT Plus or Pro plan, which other apps can\'t use. Also any other service with an OpenAI-compatible API (OpenRouter, Mistral, Groq…). Only https addresses are accepted.',
   };

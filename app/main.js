@@ -2067,7 +2067,40 @@ function createWindow() {
     if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
   win.on('closed', () => { win = null; });
+  // The window is see-through: if its page stops (a crash, or macOS ending it for memory), Aeva
+  // looks closed but keeps running. Log why, put the window back to the orb, and load the page
+  // again (at most 3 times a minute, so a page that keeps crashing doesn't loop).
+  win.webContents.on('render-process-gone', (_e, d) => {
+    console.error(`[window] Aeva's page stopped: ${d.reason} (exit ${d.exitCode}); ${memoryLine()}`);
+    if (d.reason === 'clean-exit' || appQuitting || !win || win.isDestroyed()) return;
+    const now = Date.now();
+    pageRestarts = pageRestarts.filter((t) => now - t < 60000);
+    if (pageRestarts.length >= 3) { console.error('[window] the page stopped 4 times in a minute; not loading it again'); return; }
+    pageRestarts.push(now);
+    try { if (browser.isOpen) browser.detach(); } catch { /* the pane is gone with it */ }
+    browserDrag = null;
+    browserHome = null;
+    const wa = screen.getDisplayMatching(win.getBounds()).workArea;
+    const saved = settings.get().orb;
+    const pos = onScreen(saved) ? saved : { x: wa.x + wa.width - ORB - 28, y: wa.y + wa.height - ORB - 28 };
+    mode = 'orb';
+    win.setBounds({ x: pos.x, y: pos.y, width: ORB, height: ORB });
+    setClickThrough(true);
+    win.webContents.reload();
+    console.log('[window] the page was loaded again');
+  });
+  win.webContents.on('unresponsive', () => console.error(`[window] Aeva's page is not responding; ${memoryLine()}`));
+  win.webContents.on('responsive', () => console.log('[window] Aeva\'s page responds again'));
 }
+let pageRestarts = [];
+let appQuitting = false;
+app.on('before-quit', () => { appQuitting = true; });
+// Any other part of Electron that stops (the GPU, a helper, a web page's process): logged, with
+// the memory figures, so a sudden close can be traced in aeva.log.
+app.on('child-process-gone', (_e, d) => console.error(`[process] ${d.type}${d.name ? ` (${d.name})` : ''} stopped: ${d.reason} (exit ${d.exitCode}); ${memoryLine()}`));
+// An error nothing caught in the main process: logged instead of ending Aeva.
+process.on('uncaughtException', (err) => console.error(`[main] uncaught error: ${err && err.stack ? err.stack : err}`));
+process.on('unhandledRejection', (err) => console.error(`[main] unhandled rejection: ${err && err.stack ? err.stack : err}`));
 
 // The right-click menu's items for the main window (empty: no menu).
 function spellMenu(params, wc) {

@@ -3767,12 +3767,17 @@ function selfTestChecks(fromWindow = {}) {
   const appName = process.platform === 'darwin' ? 'Calculator' : process.platform === 'win32' ? 'Notepad' : 'Calculator';
   return [
     { id: 'model', group: 'Model', name: 'Model loaded', run: async () => (ready()
-      ? { ok: true, detail: `${state.plan.model.name}, ${state.plan.tier.label} mode, hears audio: ${state.inputs.includes('audio') ? 'yes' : 'no'}, sees images: ${state.inputs.includes('image') ? 'yes' : 'no'}` }
+      ? (() => {
+        // A smaller model than this computer can run: say why (catalog.js smallerWhy).
+        const w = state.plan.smaller;
+        const why = !w ? '' : { cool: 'Keep it cool is on', chosen: 'it was chosen in Settings → This device', heat: 'the computer got hot', failed: `${w.best.name} didn't load: ${oneLine(w.detail || '', 160)}` }[w.reason] || '';
+        return { ok: true, warn: Boolean(w && w.reason === 'failed'), detail: `${state.plan.model.name}, ${state.plan.tier.label} mode, hears audio: ${state.inputs.includes('audio') ? 'yes' : 'no'}, sees images: ${state.inputs.includes('image') ? 'yes' : 'no'}${w ? `. Not ${w.best.name}, because ${why}` : ''}` };
+      })()
       : { ok: false, detail: `${state.message}${state.error ? ` (${oneLine(state.error, 200)})` : ''}` }) },
     { id: 'speed', group: 'Model', name: 'Answer speed', run: needModel(async () => {
       const r = await modelSays('Write the numbers from 1 to 40, separated by commas, and nothing else.');
       speeds.push(r.tps);
-      return { ok: r.tps > 0, warn: r.tps > 0 && r.tps < 6, detail: r.tps ? `${r.tps.toFixed(1)} tokens/s${r.tps < 6 ? ' (slow)' : ''}${state.plan.draft ? `, with the helper model ${state.plan.draft.name}` : ''}` : 'no speed reported', data: { tps: r.tps } };
+      return { ok: r.tps > 0, warn: r.tps > 0 && r.tps < 6, detail: r.tps ? `${r.tps.toFixed(1)} tokens/s${r.tps < 6 ? ' (slow)' : ''}${state.plan.draft && state.plan.draft.active ? `, with the helper model ${state.plan.draft.name}` : ''}${state.plan.lookup && state.plan.lookup.on ? ', reusing words from the chat' : ''}` : 'no speed reported', data: { tps: r.tps } };
     }) },
     { id: 'tag-command', group: 'Commands', name: 'Writes a command', run: needModel(async () => {
       const r = await modelSays(`Open ${appName}.`, { act: true });
@@ -3979,7 +3984,12 @@ function selfTestChecks(fromWindow = {}) {
       const st = stt.state();
       if (!settings.get().speechToText) return { ok: true, warn: true, detail: 'off (Settings → Voice)' };
       if (!st.available) return { ok: false, detail: 'not on this drive' };
-      return st.ready ? { ok: true, detail: `ready (${st.model})` } : { ok: false, detail: st.error || 'not started yet' };
+      if (st.ready) return { ok: true, detail: `ready (${st.model})` };
+      // It loads when first needed and unloads after 3 minutes unused: load it now to check it.
+      const loaded = await Promise.race([stt.start(), new Promise((r) => setTimeout(() => r(null), 90000))]);
+      const now = stt.state();
+      if (loaded) return { ok: true, detail: `works (${now.model}); loaded for this check, it unloads again after 3 minutes unused` };
+      return { ok: false, detail: loaded === null ? 'took over 90 s to load' : now.error || 'did not load' };
     } },
     { id: 'wake', group: 'Voice', name: 'Wake word ("Aeva")', run: async () => {
       const w = wake.state();
@@ -4008,12 +4018,13 @@ function selfTestChecks(fromWindow = {}) {
       const shown = parts.map(([name, p]) => (p ? (sizes[p] != null ? `${name} ${MemUse.mb(sizes[p])}` : `${name} running (size not read)`) : `${name} not loaded`));
       if (appBytes) shown.push(`Aeva's windows and browser ${MemUse.mb(appBytes)}`);
       const total = Object.values(sizes).reduce((a, b) => a + b, 0) + appBytes;
-      const free = require('os').freemem();
+      // On a Mac, "free" leaves out memory macOS gives back at once (inactive, purgeable): use available.
+      const free = (await MemUse.availableMemory({ run })) || require('os').freemem();
       const all = require('os').totalmem();
       const c = state.plan && state.plan.compact;
       const compact = c ? (c.on ? 'compact conversation memory on' : `compact conversation memory off${c.why ? ` (${c.why})` : ''}`) : '';
-      // macOS counts file cache as used, so "free" is low there even when memory is fine: a warning only under 0.5 GB.
-      return { ok: Boolean(sizes[pid(engine)] != null || !pid(engine)), warn: free < 512 * 1024 ** 2, detail: `${MemUse.mb(total)} in all: ${shown.join(', ')}. Computer: ${MemUse.gb(all)}, ${MemUse.gb(free)} free${compact ? `; ${compact}` : ''}` };
+      // A warning only under 1 GB available.
+      return { ok: Boolean(sizes[pid(engine)] != null || !pid(engine)), warn: free < 1024 ** 3, detail: `${MemUse.mb(total)} in all: ${shown.join(', ')}. Computer: ${MemUse.gb(all)}, about ${MemUse.gb(free)} available${compact ? `; ${compact}` : ''}` };
     } },
     { id: 'drive', group: 'This computer', name: 'Free space on the drive', run: async () => {
       const st = fs.statfsSync(paths.root);

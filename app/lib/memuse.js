@@ -56,4 +56,22 @@ async function memoryOf(pids, { platform = process.platform, run }) {
 const gb = (b) => `${(b / 1024 ** 3).toFixed(b >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
 const mb = (b) => (b >= 1024 ** 3 ? gb(b) : `${Math.round(b / 1024 ** 2)} MB`);
 
-module.exports = { memoryOf, sizeOf, gb, mb };
+// Memory the computer can give to apps now, in bytes (null: not read; the caller uses os.freemem).
+// macOS's "free" pages leave out inactive and purgeable memory, which it hands back at once, so
+// os.freemem() says almost nothing is free on a Mac that is fine. vm_stat has the pages:
+// available = free + inactive + speculative + purgeable. Elsewhere os.freemem() is right
+// (Linux: MemAvailable; Windows: available physical memory).
+function parseVmStat(text) {
+  const t = String(text || '');
+  const ps = t.match(/page size of (\d+) bytes/);
+  if (!ps) return null;
+  const pages = (name) => { const m = t.match(new RegExp(`^Pages ${name}:\\s+(\\d+)`, 'm')); return m ? Number(m[1]) : 0; };
+  const n = pages('free') + pages('inactive') + pages('speculative') + pages('purgeable');
+  return n ? n * Number(ps[1]) : null;
+}
+async function availableMemory({ platform = process.platform, run }) {
+  if (platform !== 'darwin') return null;
+  try { return parseVmStat((await run('vm_stat', [], { timeout: 5000 })).stdout); } catch { return null; }
+}
+
+module.exports = { memoryOf, sizeOf, gb, mb, parseVmStat, availableMemory };

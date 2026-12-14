@@ -26,3 +26,13 @@ test('memory use: the footprint on a Mac (top), RSS where top has none, working 
   const linux = await memoryOf([5, -1, 5], { platform: 'linux', run: async (_c, args) => ({ code: 0, stdout: args.includes('5') ? '5 2048\n' : '' }) });
   assert.deepStrictEqual(linux, { 5: 2048 * 1024 });
 });
+
+test('available memory on a Mac: free + inactive + speculative + purgeable pages from vm_stat', async () => {
+  const { parseVmStat, availableMemory } = require('../app/lib/memuse');
+  const text = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               3001.\nPages active:                           300000.\nPages inactive:                         250000.\nPages speculative:                        1000.\nPages wired down:                       200000.\nPages purgeable:                         20000.\n';
+  assert.strictEqual(parseVmStat(text), (3001 + 250000 + 1000 + 20000) * 16384);
+  assert.strictEqual(parseVmStat('nonsense'), null);
+  assert.strictEqual(await availableMemory({ platform: 'linux', run: async () => ({ stdout: text }) }), null);
+  assert.strictEqual(await availableMemory({ platform: 'darwin', run: async () => ({ stdout: text }) }), (3001 + 250000 + 1000 + 20000) * 16384);
+  assert.strictEqual(await availableMemory({ platform: 'darwin', run: async () => { throw new Error('no vm_stat'); } }), null);
+});

@@ -3510,11 +3510,21 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
     shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer,
   };
   let text = '';
+  const t0 = Date.now();
+  let readTokens = null;
+  let readMs = null;
   try {
     for await (const x of engine.chat({
       purpose: 'planning', messages: Decide.prompt(question, recent, ctx), maxTokens: 180, thinking: false, signal, temperature: 0,
       responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, skills: offer }) } },
-    })) text += x.content || '';
+    })) {
+      text += x.content || '';
+      if (x.promptTokens != null) { readTokens = x.promptTokens; readMs = x.promptMs; }
+    }
+    // Where the time goes (numbers only, nothing of the question): reading the prompt (tokens not
+    // already in the engine's memory) and writing the decision.
+    const all = Date.now() - t0;
+    console.log(`[decide] ${all} ms: read ${readTokens != null ? `${readTokens} new tokens in ${Math.round(readMs || 0)} ms` : 'n/a'}, wrote ${text.length} characters in ${readMs != null ? Math.max(0, all - Math.round(readMs)) : '?'} ms`);
   } catch (err) {
     if (signal && signal.aborted) throw err;
     console.log(`[decide] could not decide first: ${err.message}`);
@@ -3746,21 +3756,22 @@ ipcMain.handle('backup:off', () => { settings.set({ backupFolder: '', backupErro
 const SelfTest = require('./lib/selftest');
 let selfTestRunning = null;
 
-async function modelSays(question, { act = false, search = false, note = '' } = {}) {
+async function modelSays(question, { act = false, search = false, note = '', temperature = 0 } = {}) {
   const system = systemPrompt({ hw: state.hw, plan: state.plan, inputs: state.inputs, canAct: act, canSearch: search, canCalendar: false, canBrowse: act && settings.get().linksInAeva !== false, memoryBlock: '', preferences: settings.get().preferences, shortcuts: actions.shortcuts, linksInAeva: settings.get().linksInAeva !== false });
   const messages = buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: question }] }], contextTokens: state.plan.tier.contextTokens, maxAnswerTokens: 300, liveNote: note });
   let text = '';
   let reasoning = '';
   let finish = '';
   let tps = 0;
-  for await (const d of engine.chat({ purpose: 'check', messages, maxTokens: 300, thinking: false, temperature: 0 })) {
+  for await (const d of engine.chat({ purpose: 'check', messages, maxTokens: 300, thinking: false, temperature })) {
     text += d.content || '';
     reasoning += d.reasoning || '';
     if (d.finish) finish = d.finish;
     if (d.tokensPerSecond) tps = d.tokensPerSecond;
   }
-  // An empty answer: say what the model did instead (wrote only "thinking", or stopped at once).
-  const empty = text.trim() ? '' : `(empty answer; the model ${reasoning.trim() ? `wrote only thinking: "${oneLine(reasoning, 100)}"` : 'stopped at once'}${finish ? `, finish: ${finish}` : ''})`;
+  // An empty answer: say what the model did instead (only "thinking", only blank lines, or nothing).
+  const what = reasoning.trim() ? `wrote only thinking: "${oneLine(reasoning, 100)}"` : text.length ? `wrote only blank lines (${text.length} characters)` : 'wrote nothing';
+  const empty = text.trim() ? '' : `(empty answer; the model ${what}${finish ? `, finish: ${finish}` : ''})`;
   return { text: text || empty, tps, empty: Boolean(empty) };
 }
 const oneLine = (t, n = 160) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, n);
@@ -3816,11 +3827,15 @@ function selfTestChecks(fromWindow = {}) {
       return { ok, detail: ok ? 'correct timer tag' : `got: ${oneLine(r.text)}` };
     }) },
     { id: 'tag-steps', group: 'Commands', name: 'Multi-step task: one step at a time', run: needModel(async () => {
-      const r = await modelSays('Find my budget file and open it.', { act: true });
+      let r = await modelSays('Find my budget file and open it.', { act: true });
+      // At temperature 0 a model can get stuck writing blank lines; real answers use the engine's
+      // usual temperature, so try once more like that and say so.
+      let retried = '';
+      if (r.empty) { retried = ` (the first try at temperature 0 was empty: ${oneLine(r.text, 90)}; tried again at the usual temperature)`; r = await modelSays('Find my budget file and open it.', { act: true, temperature: null }); }
       const tags = DoTags.parse(r.text);
       const first = tags[0];
       const ok = Boolean(first && first.action === 'find_file');
-      return { ok, warn: ok && tags.length > 1, detail: ok ? (tags.length > 1 ? 'searched first, but also wrote a later step at once (the app stops it there anyway)' : 'searched first and waited for the result') : `expected find_file first, got: ${oneLine(r.text)}` };
+      return { ok, warn: (ok && tags.length > 1) || Boolean(retried && ok), detail: `${ok ? (tags.length > 1 ? 'searched first, but also wrote a later step at once (the app stops it there anyway)' : 'searched first and waited for the result') : `expected find_file first, got: ${oneLine(r.text)}`}${retried}` };
     }) },
     { id: 'tag-search', group: 'Commands', name: 'Asks for a web search when unsure', run: needModel(async () => {
       if (!settings.get().webSearch) return { skip: true, ok: true, detail: 'web search is off' };

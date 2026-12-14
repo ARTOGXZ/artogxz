@@ -51,7 +51,11 @@ function schema({ canAct, canSearch, skills = [] }) {
         additionalProperties: false,
       },
     },
-    required: skills.length ? ['next', 'query', 'action', 'skill'] : ['next', 'query', 'action'],
+    // Only "next" is required: each token takes the 12B about 80 ms to write, and the full form
+    // ({"next":"answer","query":"","action":{"action":"none"},"skill":"none"}) cost about 2 s on
+    // every question. A query or an action is written only when it matters; the skill stays
+    // required when there are skills (a few tokens, and picking one is more reliable that way).
+    required: skills.length ? ['next', 'skill'] : ['next'],
     additionalProperties: false,
   };
   if (skills.length) out.properties.skill = { type: 'string', enum: [...skills.map((x) => x.id), 'none'] };
@@ -82,19 +86,19 @@ function prompt(question, recent = [], ctx = {}) {
     lines.push('Choose "action" only when the user clearly asks for it to be done now. Asking how to do something, or talking about an app, is "answer". When an action is needed and facts too, choose the action.');
   }
   // Worked examples: the small model copies a pattern far more reliably than it follows a rule.
-  const ex = ['Examples (the fields that matter):', '"Write a short poem about rain." -> {"next":"answer","query":"","action":{"action":"none"}}'];
-  if (ctx.canSearch) ex.push('"Who is the CEO of Nvidia now?" -> {"next":"search","query":"Nvidia CEO","action":{"action":"none"}}');
+  const ex = ['Examples (the fields that matter):', '"Write a short poem about rain." -> {"next":"answer"}'];
+  if (ctx.canSearch) ex.push('"Who is the CEO of Nvidia now?" -> {"next":"search","query":"Nvidia CEO"}');
   if (ctx.canAct) {
-    ex.push('"Set a timer for 10 minutes." -> {"next":"action","query":"","action":{"action":"timer","minutes":10}}');
-    ex.push('"Timer for 2 minutes called eggs" -> {"next":"action","query":"","action":{"action":"timer","minutes":2,"label":"eggs"}}');
-    ex.push('"Remind me to call Mom at 6 pm." -> {"next":"action","query":"","action":{"action":"remind","at":"18:00","text":"Call Mom"}}');
-    ex.push('"Turn the volume down." -> {"next":"action","query":"","action":{"action":"volume","change":"down"}}');
-    ex.push('"Set the volume to 30." -> {"next":"action","query":"","action":{"action":"volume","level":30}}');
-    ex.push('"Mute." -> {"next":"action","query":"","action":{"action":"volume","mute":"true"}}');
-    ex.push('"Pause the music." -> {"next":"action","query":"","action":{"action":"media","media":"pause"}}');
-    ex.push('"Open Calculator." -> {"next":"action","query":"","action":{"action":"open_app","name":"Calculator"}}');
-    if (ctx.linksInAeva) ex.push('"Open YouTube." -> {"next":"action","query":"","action":{"action":"open_url","url":"https://www.youtube.com"}}');
-    ex.push('"How do I set a timer on my phone?" -> {"next":"answer","query":"","action":{"action":"none"}}');
+    ex.push('"Set a timer for 10 minutes." -> {"next":"action","action":{"action":"timer","minutes":10}}');
+    ex.push('"Timer for 2 minutes called eggs" -> {"next":"action","action":{"action":"timer","minutes":2,"label":"eggs"}}');
+    ex.push('"Remind me to call Mom at 6 pm." -> {"next":"action","action":{"action":"remind","at":"18:00","text":"Call Mom"}}');
+    ex.push('"Turn the volume down." -> {"next":"action","action":{"action":"volume","change":"down"}}');
+    ex.push('"Set the volume to 30." -> {"next":"action","action":{"action":"volume","level":30}}');
+    ex.push('"Mute." -> {"next":"action","action":{"action":"volume","mute":"true"}}');
+    ex.push('"Pause the music." -> {"next":"action","action":{"action":"media","media":"pause"}}');
+    ex.push('"Open Calculator." -> {"next":"action","action":{"action":"open_app","name":"Calculator"}}');
+    if (ctx.linksInAeva) ex.push('"Open YouTube." -> {"next":"action","action":{"action":"open_url","url":"https://www.youtube.com"}}');
+    ex.push('"How do I set a timer on my phone?" -> {"next":"answer"}');
   }
   lines.push(ex.join('\n'));
   const skills = ctx.skills || [];
@@ -102,7 +106,7 @@ function prompt(question, recent = [], ctx = {}) {
     lines.push(`skill: the way of answering that fits the message, or "none". The user's skills: ${skills.map((x) => `"${x.id}" (${x.name}: use ${String(x.when || '').replace(/\s+/g, ' ').slice(0, 140)})`).join('; ')}.`);
     lines.push('Pick a skill only when the message clearly is what it is for; small talk, jokes, greetings and commands are "none".');
   }
-  lines.push('When next is not "action", set action to {"action": "none"}. When next is not "search", query is "".');
+  lines.push('Write only the fields that matter: "query" only with next="search", "action" only with next="action"' + (skills.length ? ', and always "skill"' : '') + '.');
   const context = recent.slice(-4).map((m) => `${m.role === 'user' ? 'User' : 'Aeva'}: ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
   // What changes from one question to the next (the time, the page in the browser) goes with the
   // message, not in the instructions: then the instructions read the same every time and the

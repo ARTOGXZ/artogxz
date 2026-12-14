@@ -58,7 +58,12 @@ test('decision: the skill is chosen in the same call, only from the offered ones
   const skills = [{ id: 'explain-simply', name: 'Explain simply', when: 'when I ask what something means' }, { id: 'find-open-file', name: 'Find a file', when: 'when I ask where a file is' }];
   const sc = D.schema({ canAct: true, canSearch: true, skills });
   assert.deepStrictEqual(sc.properties.skill.enum, ['explain-simply', 'find-open-file', 'none']);
-  assert.ok(sc.required.includes('skill'));
+  assert.deepStrictEqual(sc.required, ['next', 'skill']);
+  // Without skills only "next" is required: the short form {"next":"answer"} saves about 2 s on the 12B.
+  assert.deepStrictEqual(D.schema({ canAct: true, canSearch: true }).required, ['next']);
+  assert.deepStrictEqual(D.parse('{"next":"answer"}'), { next: 'answer', query: '', action: null, skill: '' });
+  assert.strictEqual(D.parse('{"next":"search","query":"Nvidia CEO"}').query, 'Nvidia CEO');
+  assert.deepStrictEqual(D.parse('{"next":"action","action":{"action":"timer","minutes":10}}').action, { action: 'timer', minutes: 10 });
   assert.strictEqual(D.schema({ canAct: true, canSearch: true }).properties.skill, undefined);
   assert.match(D.prompt('x', [], { skills })[0].content, /"explain-simply" \(Explain simply: use when I ask what something means\)/);
   const ids = skills.map((x) => x.id);

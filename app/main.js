@@ -148,6 +148,11 @@ console.log(`[aeva] starting on ${process.platform} ${process.arch}, Electron ${
 app.setName('Aeva');
 fs.mkdirSync(paths.electronData, { recursive: true });
 app.setPath('userData', paths.electronData); // keep browser data on the drive, not the host
+// The graphics helper (Chromium's GPU process) crashed on the user's Mac when the browser pane
+// opened (crash report: Electron Helper, CrGpuMain, EXC_BREAKPOINT). After a few such crashes
+// Chromium ends the whole app ("GPU process isn't usable"), so Aeva closed. With this switch it
+// starts the helper again instead; each crash is logged ([process] gpu stopped: …).
+app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
 
 // The orb's window is larger than the orb itself, so its soft shadow fits inside the
 // window instead of being cut off into a visible square. The clear margin lets clicks

@@ -56,6 +56,20 @@ const ok = (m) => console.log(`ok - ${m}`);
     for (let i = 0; i < 80 && !/You said/.test(t); i++) { await new Promise((r) => setTimeout(r, 250)); t = await js('(() => { const m = history[history.length - 1]; return m && m.display ? m.display.text : ""; })()'); }
     assert.match(t, /You said: \*\*still here\?\*\*/);
     ok('after it loads again, Aeva answers');
+
+    // The graphics helper (GPU process) crashing again and again, as on the user's Mac when the
+    // browser opened: Aeva keeps running (Chromium would otherwise end the app after a few) and logs it.
+    assert.ok(await app.evaluate(({ app: a }) => a.commandLine.hasSwitch('disable-gpu-process-crash-limit')));
+    for (let i = 0; i < 4; i++) {
+      await app.evaluate(({ BrowserWindow }) => { const w = new BrowserWindow({ show: false }); w.loadURL('chrome://gpucrash').catch(() => {}); setTimeout(() => { if (!w.isDestroyed()) w.destroy(); }, 1500); });
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+    const alive = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible())).catch(() => false);
+    assert.ok(alive, 'Aeva is still running after 4 graphics helper crashes');
+    const log2 = fs.readFileSync(path.join(root, 'Aeva System', 'data', 'logs', 'aeva.log'), 'utf8');
+    const gpu = (log2.match(/\[process\] GPU[^\n]*stopped/g) || []).length;
+    assert.ok(gpu >= 1, `the GPU crashes are logged (${gpu})`);
+    ok(`after the graphics helper crashed 4 times, Aeva is still running; ${gpu} crashes logged`);
   } finally {
     await app.close();
   }

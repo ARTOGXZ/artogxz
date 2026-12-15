@@ -193,13 +193,18 @@ class AevaBrowser extends EventEmitter {
     for (const ev of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading']) wc.on(ev, () => this.emitState());
     // A thin, see-through scrollbar on every page, so a dark page doesn't get a white bar down
     // its side (Chromium's default is light unless the page says it is dark).
-    wc.on('dom-ready', () => { wc.insertCSS(PAGE_SCROLLBAR_CSS).catch(() => {}); this.layout(); });
+    // Whether the page has a live renderer: Electron's device emulation reads the page's view
+    // without checking it is there, and crashed the whole app (a crash report from the user's Mac:
+    // EnableDeviceEmulation, null pointer) when called while the page's process was gone or not
+    // yet started. layout() only emulates while this is true, and runs again when it is.
+    this.pageLive = false;
+    wc.on('dom-ready', () => { this.pageLive = true; wc.insertCSS(PAGE_SCROLLBAR_CSS).catch(() => {}); this.layout(); });
     // A new page or a reload drops the desktop/phone sizing: set it again.
     wc.on('did-start-navigation', (_e, _url, inPage, isMain) => { if (isMain && !inPage) this.layout(); });
-    wc.on('did-navigate', () => this.layout());
+    wc.on('did-navigate', () => { this.pageLive = true; this.layout(); });
     // The view mode chosen before (main.js sets it): the browser name for it from the first page.
     if (this.viewMode === 'phone') wc.setUserAgent(PHONE_UA);
-    wc.on('render-process-gone', () => { this.log('[browser] the page stopped'); this.emitState(); });
+    wc.on('render-process-gone', (_e, d) => { this.pageLive = false; this.log(`[browser] the page stopped${d && d.reason ? ` (${d.reason})` : ''}`); this.emitState(); });
     this.view = view;
     this.restoring = this.restore().catch(() => {});
     this.timer = setInterval(() => this.save(), SAVE_EVERY_MS);
@@ -252,6 +257,12 @@ class AevaBrowser extends EventEmitter {
     const wc = this.view.webContents;
     this.emuScale = 1; // page (CSS) pixels to view pixels, for Aeva's clicks
     if (!b.width || !b.height) { this.view.setBounds(b); return; }
+    // No live page: only place the view; the sizing is set when the page is ready (dom-ready).
+    const live = this.pageLive && !wc.isDestroyed() && !(typeof wc.isCrashed === 'function' && wc.isCrashed());
+    if (!live) {
+      this.view.setBounds(this.viewMode === 'phone' ? { ...b, x: b.x + Math.floor((b.width - Math.min(b.width, PHONE_W)) / 2), width: Math.min(b.width, PHONE_W) } : b);
+      return;
+    }
     try {
       if (this.viewMode === 'phone') {
         const width = Math.min(b.width, PHONE_W);

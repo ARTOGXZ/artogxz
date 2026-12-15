@@ -4312,7 +4312,7 @@ async function speak({ text, voice, speed }) {
   try { return await speakNow({ text, voice, speed }); } finally { helpers.voice.busy--; helpers.voice.used = Date.now(); }
 }
 async function speakNow({ text, voice, speed }) {
-  if (!(await startVoice())) return { fallback: true, error: state.voice.error };
+  if (!(await startVoice())) { voiceFallbackLog(state.voice.error || 'the natural voice did not start'); return { fallback: true, error: state.voice.error }; }
   const voices = state.voice.voices || [];
   const v = voices.includes(voice) ? voice : (voices.includes(catalog.voice.defaultVoice) ? catalog.voice.defaultVoice : voices[0]);
   try {
@@ -4321,8 +4321,17 @@ async function speakNow({ text, voice, speed }) {
       signal: AbortSignal.timeout(20000) });
     return { wav };
   } catch (err) {
+    voiceFallbackLog(err.message);
     return { fallback: true, error: err.message };
   }
+}
+// A sentence said in the computer's voice because the natural one failed: logged (at most once a
+// minute), so mixed voices can be traced.
+let voiceFallbackAt = 0;
+function voiceFallbackLog(why) {
+  if (Date.now() - voiceFallbackAt < 60000) return;
+  voiceFallbackAt = Date.now();
+  console.log(`[voice] a sentence used the computer's voice: ${String(why).split('\n')[0].slice(0, 160)}`);
 }
 
 // ---------- vault ----------

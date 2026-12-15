@@ -2898,7 +2898,9 @@ if (pai.onHeadsUp) pai.onHeadsUp((n) => {
   else toast(`${n.title}. ${n.body}`, 'info', n.kind === 'welcome' ? 30000 : 20000);
   if (!n.speak) return;
   PaiListen.chime('note');
-  setTimeout(() => { if (!current) speaker.speakText(n.said); else speaker.enqueue(n.said); }, 600);
+  // Several at once (back at the computer: the welcome, a heads-up kept while locked, a "when I'm
+  // back" reminder): each waits for the one before instead of cutting it off.
+  setTimeout(() => { if (current || speaker.pending > 0) speaker.enqueue(n.said); else speaker.speakText(n.said); }, 600);
 });
 
 // Typing or clicking here means the user is signed in (main.js: the lock state, lib/lockstate.js).

@@ -157,6 +157,14 @@ class Speaker {
       return { heard: new Promise((resolve) => { src.onended = () => { this.sources.delete(src); if (!this.sources.size) outMeter.recent = []; resolve(); }; }) };
     }
     if (!('speechSynthesis' in window)) return null;
+    // The computer's voice (a sentence the natural voice couldn't make, for example while it was
+    // loading again after a while unused) starts at once, while natural-voice sentences are
+    // queued on the audio clock: wait until those have played, or both voices talk at once.
+    const ctx = outMeter.ctx;
+    if (ctx && this.nextTime > ctx.currentTime) {
+      await new Promise((r) => setTimeout(r, (this.nextTime - ctx.currentTime) * 1000 + 30));
+      if (gen !== this.gen) return null;
+    }
     await new Promise((resolve) => {
       const u = new SpeechSynthesisUtterance(sentence);
       const { voice, lang } = systemVoiceFor(sentence);

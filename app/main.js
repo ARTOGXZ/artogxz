@@ -3467,7 +3467,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Templates and skills it drafted: shown for the user to save or not.
     const drafts = prepareDrafts(full);
     // How long each step before the first word took (numbers only), to find what is slow.
-    console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}${shots ? `; ${shots} page screenshot${shots > 1 ? 's' : ''}` : ''}`);
+    // Also how much the model had to read before writing (tokens not reused from its memory) and
+    // how fast it wrote: a long read means the chat wasn't reused.
+    const readPart = prompt && prompt.tokens != null ? `; read ${prompt.tokens} new tokens in ${Math.round(prompt.ms || 0)} ms` : '';
+    const writePart = tokensPerSecond ? `; wrote at ${Number(tokensPerSecond).toFixed(1)} tokens/s` : '';
+    console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}${readPart}${writePart}${think ? '; thinking on' : ''}${shots ? `; ${shots} page screenshot${shots > 1 ? 's' : ''}` : ''}`);
     reply({
       type: 'done', tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,

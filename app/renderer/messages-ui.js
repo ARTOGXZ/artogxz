@@ -14,7 +14,7 @@ function messageCards(wrap, m) {
     const isMail = d.kind !== 'whatsapp';
     card.append(el('div', 'confirm-title', isMail ? '✉️ Email draft' : '💬 WhatsApp draft'));
     const to = el('input', 'field');
-    to.placeholder = isMail ? 'To: name@example.com' : 'Number with country code, e.g. +91 98765 43210 (or leave empty)';
+    to.placeholder = isMail ? 'name@example.com' : 'Number with country code, e.g. +91 98765 43210 (or leave empty)';
     to.value = d.to || '';
     const subject = el('input', 'field');
     subject.placeholder = 'Subject';
@@ -24,9 +24,22 @@ function messageCards(wrap, m) {
     body.value = d.body;
     const keep = () => { d.to = to.value; d.subject = subject.value; d.body = body.value; try { pai.saveChat(history); } catch { /* not saved */ } };
     for (const f of [to, subject, body]) f.onchange = keep;
-    card.append(to);
-    if (isMail) card.append(subject);
+    // Labelled fields: To (and Subject for an email).
+    const labelled = (name, field) => { const l = el('label', 'msg-field'); l.append(el('span', 'msg-label', name), field); return l; };
+    card.append(labelled(isMail ? 'To' : 'To', to));
+    // The model wrote an address or number the user never gave: left empty instead (messagetags.js).
+    if (d.guessed && !to.value) card.append(el('div', 'msg-note', `You didn't give ${isMail ? 'an address' : 'a number'}, so I left it empty rather than guess. Type it in.`));
+    if (isMail) card.append(labelled('Subject', subject));
     card.append(body);
+    // Gaps the model left for the user ("[Manager's Name]", "[Your Name]"): listed under the text,
+    // kept up to date while typing, and asked about before sending.
+    const gapsNote = el('div', 'msg-gaps');
+    const gaps = () => PaiMessageTags.placeholders(`${subject.value}\n${body.value}`);
+    const showGaps = () => { const g = gaps(); gapsNote.hidden = !g.length; gapsNote.textContent = g.length ? `Fill in: ${g.join(', ')}` : ''; };
+    body.addEventListener('input', showGaps);
+    subject.addEventListener('input', showGaps);
+    showGaps();
+    card.append(gapsNote);
     const row = el('div', 'confirm-actions');
     const copy = el('button', 'btn ghost', 'Copy');
     copy.onclick = async () => { try { await navigator.clipboard.writeText(body.value); toast('Copied', 'ok', 1500); } catch { toast('Couldn\'t copy', 'error'); } };
@@ -36,7 +49,9 @@ function messageCards(wrap, m) {
       send.title = send.disabled ? 'Connect Gmail in Settings → Mail & Calendar to send from here' : 'Send from your Gmail';
       send.onclick = async () => {
         keep();
-        if (!to.value.trim()) { toast('Add who it goes to.', 'error'); return; }
+        if (!to.value.trim()) { toast('Add who it goes to.', 'error'); to.focus(); return; }
+        const left = gaps();
+        if (left.length && !window.confirm(`The email still has ${left.join(', ')} in it. Send it anyway?`)) { body.focus(); return; }
         if (!window.confirm(`Send this email to ${to.value.trim()} from your Gmail?`)) return;
         send.disabled = true;
         const r = await pai.sendMail(to.value, subject.value, body.value);

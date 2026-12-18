@@ -204,9 +204,11 @@ const notice = (text, kind) => toast(text, kind || (/could not|couldn't|can't|ca
 // Hide my IP address (main.js, lib/tor.js): the switch and what Tor is doing.
 function renderTorSetting() {
   const t = app.tor || {};
-  $('#set-hideip').checked = settings.hideIp !== false;
+  $('#set-hideip').checked = settings.hideIp === true || Boolean(t.forced);
+  $('#set-hideip').disabled = Boolean(t.forced);
   let status;
-  if (settings.hideIp === false) status = 'Off: searches, the pages Aeva reads and the weather service see this computer\'s IP address.';
+  if (t.forced) status = t.ready ? 'On while Gemma 4 12B Uncensored runs: connected through Tor.' : `On while Gemma 4 12B Uncensored runs. ${t.state === 'starting' ? `Connecting to Tor… ${t.progress || 0}%. Searches wait until it is connected.` : t.available ? '' : 'Tor is not on this drive, so searches are refused. Run the drive setup again.'}`;
+  else if (settings.hideIp !== true) status = 'Off (the default, faster): searches, the pages Aeva reads and the weather service see this computer\'s IP address. Always on while Gemma 4 12B Uncensored runs.';
   else if (!t.available) status = 'Tor is not on this drive, so searches and weather are refused while this is on. Run the drive setup again to add it.';
   else if (t.ready) status = 'Connected through Tor.';
   else if (t.state === 'starting') status = `Connecting to Tor… ${t.progress || 0}%. Searches wait until it is connected.`;
@@ -1535,7 +1537,7 @@ pai.onChat((ev) => {
     const msg = {
       role: 'assistant', parts: [{ type: 'text', text }], display: { text }, screen: c.screen, memory: ev.memory || [], sources: ev.sources || c.sources,
       tps: ev.tokensPerSecond, cloud: ev.cloud || null, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), talkedOver: Boolean(ev.stopped && Date.now() - lastBargeAt < 5000), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
-      actions: ev.actions || [], files: ev.files || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
+      actions: ev.actions || [], files: ev.files || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text, { known: Array.isArray(ev.contacts) ? ev.contacts : null }), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;

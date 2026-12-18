@@ -30,18 +30,55 @@
     return { kind, to: String(a.to || '').trim().slice(0, 200), subject: kind === 'email' ? String(a.subject || '').trim().slice(0, 200) : '', body: text };
   }
 
-  function parse(text) {
+  // The email addresses and phone numbers (digits only) in a text: what the user actually gave.
+  const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+  const PHONE = /\+?\d[\d\s().-]{6,18}\d/g;
+  function contactsIn(text) {
+    const t = String(text || '');
+    const emails = (t.match(EMAIL) || []).map((e) => e.toLowerCase());
+    const phones = (t.match(PHONE) || []).map((p) => p.replace(/\D/g, '')).filter((d) => d.length >= 8 && d.length <= 15);
+    return [...new Set([...emails, ...phones])].slice(0, 500);
+  }
+
+  // known: contactsIn() of what the user gave. A "to" that isn't there was made up by the model
+  // (it invents "your_manager@company.com"): it is left out and the card says so (d.guessed).
+  function checkTo(d, known) {
+    if (!known || !d.to) return d;
+    const set = new Set(known);
+    if (d.kind === 'whatsapp') {
+      const digits = d.to.replace(/\D/g, '');
+      const ok = digits && [...set].some((k) => /^\d+$/.test(k) && (k === digits || k.endsWith(digits.slice(-10)) || digits.endsWith(k.slice(-10))));
+      return ok ? d : { ...d, to: '', guessed: true };
+    }
+    const all = d.to.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
+    const kept = all.filter((a) => set.has(a.toLowerCase()));
+    return kept.length === all.length ? d : { ...d, to: kept.join(', '), guessed: true };
+  }
+
+  // Gaps a model leaves for the user to fill in: "[Manager's Name]", "[Your Name]", "[date]".
+  // Not a Markdown link "[text](url)" or a checkbox "[ ]".
+  function placeholders(text) {
+    const out = [];
+    for (const m of String(text || '').matchAll(/\[([^\[\]\n]{2,40})\](?!\()/g)) {
+      if (/^\s*x?\s*$/i.test(m[1])) continue;
+      if (!out.includes(m[0])) out.push(m[0]);
+    }
+    return out.slice(0, 8);
+  }
+
+  function parse(text, { known = null } = {}) {
     const out = [];
     for (const m of String(text || '').matchAll(TAG)) {
       const d = toDraft(m[1], m[2]);
-      if (d) out.push(d);
+      if (d) out.push(checkTo(d, known));
       if (out.length >= MAX) break;
     }
     return out;
   }
 
   const esc = (s) => String(s).replace(/[<>*_`[\]]/g, ' ');
-  const what = (d) => (d.kind === 'whatsapp' ? `💬 WhatsApp message${d.to ? ` to ${esc(d.to)}` : ''}` : `✉️ Email${d.to ? ` to ${esc(d.to)}` : ''}${d.subject ? `: “${esc(d.subject)}”` : ''}`);
+  // The line in the chat: what and the subject, not the address (the card shows it, checked).
+  const what = (d) => (d.kind === 'whatsapp' ? '💬 WhatsApp message' : `✉️ Email${d.subject ? `: “${esc(d.subject)}”` : ''}`);
 
   function display(text, { streaming = false } = {}) {
     let out = String(text || '').replace(TAG, (_m, attrs, body) => {
@@ -82,7 +119,7 @@
     return n ? `https://web.whatsapp.com/send?${new URLSearchParams({ phone: n, text: d.body })}` : 'https://web.whatsapp.com/';
   }
 
-  const api = { parse, display, strip, gmailCompose, whatsappLink, whatsappNumber, localNumber, MAX };
+  const api = { parse, display, strip, gmailCompose, whatsappLink, whatsappNumber, localNumber, contactsIn, checkTo, placeholders, MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiMessageTags = api;
 })(typeof self !== 'undefined' ? self : this);

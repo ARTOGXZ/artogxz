@@ -15,7 +15,7 @@ test('drafts are read from the answer, at most 3', () => {
 });
 
 test('the chat shows a line instead, and the voice doesn\'t read the draft out', () => {
-  assert.match(M.display(EMAIL), /\*✉️ Email to sam@example\.com: “Friday review”, drafted below\. Nothing is sent until you send it\.\*/);
+  assert.match(M.display(EMAIL), /\*✉️ Email: “Friday review”, drafted below\. Nothing is sent until you send it\.\*/); // no address: the card shows it, checked
   assert.doesNotMatch(M.display(EMAIL), /See you Friday/);
   assert.strictEqual(M.display('Writing it now. <message_draft kind="email" to="a@b.c">Hi', { streaming: true }), 'Writing it now. ');
   assert.match(M.strip(EMAIL), /The email is drafted below\./);
@@ -44,4 +44,29 @@ test('the model is told how to draft, and never to say it was sent', () => {
   const p = systemPrompt({ hw: { osName: 'macOS', totalRamGB: 16 }, plan: { tier: { label: 'Standard' }, model: { name: 'Gemma' } }, inputs: [], canAct: true, platform: 'darwin' });
   assert.match(p, /<message_draft kind="email"/);
   assert.match(p, /Never say it was sent/);
+});
+
+test('a drafted address or number the user never gave is left out (the model invented "your_manager@cred.com")', () => {
+  const M = require('../app/renderer/messagetags');
+  const known = M.contactsIn('write a mail to my manager for a sick leave. Sam is sam.lee@example.com, call +91 98765 43210');
+  assert.deepStrictEqual(known, ['sam.lee@example.com', '919876543210']);
+  const invented = M.parse('<message_draft kind="email" to="your_manager@cred.com" subject="Sick Leave">Dear…</message_draft>', { known });
+  assert.deepStrictEqual([invented[0].to, invented[0].guessed], ['', true]);
+  const given = M.parse('<message_draft kind="email" to="Sam.Lee@example.com" subject="Hi">Hi</message_draft>', { known });
+  assert.deepStrictEqual([given[0].to, Boolean(given[0].guessed)], ['Sam.Lee@example.com', false]);
+  const mixed = M.parse('<message_draft kind="email" to="sam.lee@example.com, boss@cred.com" subject="Hi">Hi</message_draft>', { known });
+  assert.deepStrictEqual([mixed[0].to, mixed[0].guessed], ['sam.lee@example.com', true]);
+  const wa = M.parse('<message_draft kind="whatsapp" to="+91 98765 43210">On my way</message_draft><message_draft kind="whatsapp" to="+1 555 0100 222">Hi</message_draft>', { known });
+  assert.deepStrictEqual(wa.map((d) => [d.to, Boolean(d.guessed)]), [['+91 98765 43210', false], ['', true]]);
+  // Without a list (an older answer), nothing is changed.
+  assert.strictEqual(M.parse('<message_draft kind="email" to="x@y.com">Hi</message_draft>')[0].to, 'x@y.com');
+  // The chat line doesn't repeat the address (it may be made up; the card shows it, checked).
+  assert.doesNotMatch(M.display('<message_draft kind="email" to="your_manager@cred.com" subject="Sick Leave">Dear…</message_draft>'), /cred\.com|manager/);
+});
+
+test('the gaps a model leaves in a draft ("[Manager\'s Name]") are found; links and checkboxes are not gaps', () => {
+  const M = require('../app/renderer/messagetags');
+  assert.deepStrictEqual(M.placeholders("Dear [Manager's Name],\nI am unwell.\nRegards,\n[Your Name]\n[Your Name]"), ["[Manager's Name]", '[Your Name]']);
+  assert.deepStrictEqual(M.placeholders('See [the doc](https://x.y) and [ ] done, [x] done'), []);
+  assert.deepStrictEqual(M.placeholders('Hi Sam, see you Friday.'), []);
 });

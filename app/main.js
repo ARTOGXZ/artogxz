@@ -56,6 +56,7 @@ const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
+const MessageTagsLib = require('./renderer/messagetags');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, momentReminder, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
 const Decide = require('./lib/decide');
@@ -179,7 +180,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   orb: null,
   motion: 'auto',       // animations: 'auto' (by device) | 'full' | 'reduced' | 'off'
   liveInternet: true,   // weather and approximate location over the internet
-  hideIp: true,         // send searches, the pages read and weather through Tor (lib/tor.js)
+  hideIp: false,        // send searches, the pages read and weather through Tor (lib/tor.js); always on with the uncensored model (hidingIp)
   manualLocation: null, // a city the user picked, instead of automatic
   tempUnit: 'auto',     // 'auto' | 'C' | 'F'
   memoryEnabled: true,  // the assistant may keep memories and notes in the vault
@@ -233,6 +234,9 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   remoteAccess: false,  // Phone & iPad: serve a chat page on the local network for paired devices
   remotePort: 8765,
 });
+// December 2026: Tor became off by default (it was on). Drives set up before had it on, so it is
+// turned off once; the switch in Settings → Answers turns it back on.
+if (!settings.get().torOffByDefault) settings.set({ hideIp: false, torOffByDefault: true });
 // Preferences saved before the sources rule existed get it once (any edits are kept).
 if (!settings.get().prefsSourcesRule) settings.set({ preferences: withSourcesRule(settings.get().preferences), prefsSourcesRule: true });
 // The wake word is on by default now; drives that saved it as off get it turned on once.
@@ -540,7 +544,11 @@ const tor = new Tor({ dir: process.env.PORTABLE_AI_TOR_DIR || path.join(paths.sy
 let torSession = null;
 let torTransport = null;
 let torProxyPort = null;
-const hidingIp = () => settings.get().hideIp !== false;
+// Tor is off by default (searches are a few seconds faster without it) and always on while the
+// uncensored model runs, whatever the switch says.
+const UNCENSORED_ID = 'gemma4-12b-uncensored';
+const uncensoredRunning = () => { try { return Boolean(state.plan && state.plan.model && state.plan.model.id === UNCENSORED_ID); } catch { return false; } }; // state isn't set up yet early on
+const hidingIp = () => settings.get().hideIp === true || uncensoredRunning();
 const torWanted = () => hidingIp() && (settings.get().webSearch !== false || Boolean(settings.get().liveInternet));
 function applyTor() {
   if (torWanted()) tor.start();
@@ -557,7 +565,7 @@ tor.on('status', async (st) => {
   publish({ tor: torState() });
 });
 function torState() {
-  return { on: hidingIp(), available: tor.available, ...tor.status, ready: tor.ready && torProxyPort === tor.status.port };
+  return { on: hidingIp(), forced: uncensoredRunning() && settings.get().hideIp !== true, available: tor.available, ...tor.status, ready: tor.ready && torProxyPort === tor.status.port };
 }
 // The transport for searches and weather: through Tor when hiding the IP, refused if Tor isn't ready.
 function privateTransport(url, opts) {
@@ -1949,6 +1957,9 @@ async function boot() {
     const { plan, inputs } = await startEngine(hw, installed, gen);
     if (gen !== bootGen) return;
     publish({ phase: 'ready', plan, inputs, features: featuresFor(plan, inputs), message: 'Ready', error: null, engineAsleep: false });
+    // Tor follows the model: on while the uncensored one runs (hidingIp).
+    applyTor();
+    publish({ tor: torState() });
     engineReadyAt = Date.now();
     console.log(`[engine] ready: ${plan.model.name}, ${plan.tier.label} mode, hears audio: ${inputs.includes('audio') ? 'yes' : 'no'}`);
     applyWake();
@@ -3472,8 +3483,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const readPart = prompt && prompt.tokens != null ? `; read ${prompt.tokens} new tokens in ${Math.round(prompt.ms || 0)} ms` : '';
     const writePart = tokensPerSecond ? `; wrote at ${Number(tokensPerSecond).toFixed(1)} tokens/s` : '';
     console.log(`[timing] ${Object.entries(timing).map(([k, v]) => `${k} ${v} ms`).concat(firstWordAt ? [`first word ${firstWordAt - startedAt} ms`] : []).join(', ') || 'no steps'}${readPart}${writePart}${think ? '; thinking on' : ''}${shots ? `; ${shots} page screenshot${shots > 1 ? 's' : ''}` : ''}`);
+    // The addresses and numbers the user actually gave (this chat's messages) or that the model was
+    // shown (memories, notes, live details): a drafted email or WhatsApp message may only go to
+    // one of these; any other was made up, and the draft card leaves it empty (messagetags.js).
+    const contacts = MessageTagsLib.contactsIn([
+      ...history.filter((m) => m.role === 'user').flatMap((m) => (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text)),
+      memoryBlock, notes, liveNote(),
+    ].join('\n'));
     reply({
-      type: 'done', tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
+      type: 'done', contacts, tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,

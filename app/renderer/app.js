@@ -82,7 +82,15 @@ function motionLevel() {
   if (tier === 'basic') return 'off';
   return 'reduced';
 }
+// Background opacity (Settings → Appearance): only the panel's background, so text and icons
+// stay crisp; 100% is fully solid. (It used to fade the whole window, and the background itself
+// was only 90% opaque, so even 100% was see-through.)
+function applyOpacity() {
+  const a = Math.min(1, Math.max(0.6, Number(settings.opacity) || 0.97));
+  document.documentElement.style.setProperty('--panel-alpha', String(a));
+}
 function applyMotion() {
+  applyOpacity();
   const level = motionLevel();
   document.body.classList.remove('motion-full', 'motion-reduced', 'motion-off');
   document.body.classList.add(`motion-${level}`);

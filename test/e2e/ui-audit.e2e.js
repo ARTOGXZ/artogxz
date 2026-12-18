@@ -54,6 +54,24 @@ const ok = (m) => console.log(`ok - ${m}`);
     });
     assert.ok(stays === true || stays === 'animations are off here', String(stays));
     ok(stays === true ? 'Settings reopened while closing stay open' : `sheet reopen check skipped: ${stays}`);
+    // Background opacity: 100% is a solid panel; lower makes only the background see-through.
+    await win.evaluate(() => closeSheets());
+    const look = () => win.evaluate(() => {
+      const bg = getComputedStyle(document.querySelector('#panel')).backgroundColor;
+      const m = bg.match(/rgba?\(([^)]+)\)/)[1].split(',').map((x) => Number(x.trim()));
+      return { alpha: m.length > 3 ? m[3] : 1 };
+    });
+    const winOpacity = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getOpacity());
+    await win.evaluate(() => saveSetting({ opacity: 1 }));
+    await win.waitForTimeout(300);
+    assert.deepStrictEqual([(await look()).alpha, await winOpacity()], [1, 1], 'at 100% the panel is solid');
+    await win.evaluate(() => saveSetting({ opacity: 0.7 }));
+    await win.waitForTimeout(300);
+    const half = await look();
+    assert.ok(Math.abs(half.alpha - 0.7) < 0.01, `at 70% the background is 70% (${half.alpha})`);
+    assert.strictEqual(await winOpacity(), 1, 'the window (and its text) stays fully opaque');
+    await win.evaluate(() => saveSetting({ opacity: 0.97 }));
+    ok('background opacity: 100% is a solid panel; lower makes only the background see-through, text stays opaque');
     assert.deepStrictEqual(errors, []);
   } finally {
     await app.close();

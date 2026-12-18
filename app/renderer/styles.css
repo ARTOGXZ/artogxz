@@ -2,7 +2,8 @@
    Motion depends on the device: body.motion-full (springs, glow), .motion-reduced (short fades), .motion-off (none). */
 
 :root {
-  --bg: rgba(28, 28, 30, 0.9);
+  /* --panel-alpha: Settings → Appearance → Background opacity (app.js applyOpacity); 1 is solid. */
+  --bg: rgba(28, 28, 30, var(--panel-alpha, 0.97));
   --bg-solid: #1c1c1e;
   --grouped: #000000;
   --cell: #1c1c1e;
@@ -45,7 +46,7 @@
 }
 @media (prefers-color-scheme: light) {
   :root {
-    --bg: rgba(246, 246, 248, 0.94);
+    --bg: rgba(246, 246, 248, var(--panel-alpha, 0.97));
     --bg-solid: #f2f2f7;
     --grouped: #f2f2f7;
     --cell: #ffffff;

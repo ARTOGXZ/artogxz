@@ -2058,7 +2058,7 @@ function createWindow() {
   });
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  win.setOpacity(settings.get().opacity);
+  // The window is always opaque; the opacity setting is the panel's background (renderer applyOpacity).
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => { win.showInactive(); setClickThrough(true); });
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -3680,7 +3680,6 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('preferences' in clean) clean.preferences = clean.preferences == null ? DEFAULT_PREFERENCES : String(clean.preferences).slice(0, MAX_PREFERENCES);
   const before = settings.get();
   const next = settings.set(clean);
-  if (win && clean.opacity) win.setOpacity(Math.min(1, Math.max(0.5, Number(clean.opacity))));
   if ('toggleHotkey' in clean || 'screenHotkey' in clean || 'talkHotkey' in clean) registerHotkeys();
   if ('wakeWord' in clean || 'wakeSensitivity' in clean) applyWake();
   if ('remoteAccess' in clean) applyRemote();

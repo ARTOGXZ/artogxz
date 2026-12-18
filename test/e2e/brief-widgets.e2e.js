@@ -163,6 +163,32 @@ const wait = async (win, fn, arg, ms = 8000) => {
     assert.match((await win.evaluate(() => pai.openNews('https://evil.example/x'))).error, /Not a headline/);
     ok('a headline opens in Aeva\'s browser; an address that wasn\'t a headline is refused');
 
+    // Close a widget after reading: hidden (with its tile) until the next summary.
+    await win.evaluate(() => openBrief());
+    await win.waitForTimeout(800);
+    const vis = () => win.evaluate(() => ({ orders: !document.querySelector('#bs-orders').hidden, tile: !document.querySelector('.bs-gt[data-target="bs-orders"]').hidden, restore: (document.querySelector('.bs-restore:not([hidden])') || {}).textContent || '' }));
+    assert.deepStrictEqual(await vis(), { orders: true, tile: true, restore: '' });
+    await win.click('#bs-orders .bs-close');
+    assert.deepStrictEqual(await vis(), { orders: false, tile: false, restore: 'Show 1 closed widget' });
+    await win.evaluate(() => openBrief());
+    await win.waitForTimeout(800);
+    assert.deepStrictEqual(await vis(), { orders: false, tile: false, restore: 'Show 1 closed widget' }, 'still closed when opened again');
+    fs.writeFileSync(path.join(root, 'widgets-closed.png'), await win.screenshot());
+    await win.evaluate(() => document.querySelector('.bs-restore').click());
+    assert.deepStrictEqual(await vis(), { orders: true, tile: true, restore: '' });
+    await win.click('#bs-orders .bs-close');
+    await win.evaluate(async () => { app.brief.at = new Date(Date.now() + 1000).toISOString(); openBrief(); });
+    await win.waitForTimeout(800);
+    assert.strictEqual((await vis()).orders, true, 'a new summary shows it again');
+    assert.ok(await win.evaluate(() => document.querySelectorAll('#brief-body > .bs-widget[id] .bs-close').length >= 5), 'every widget has a close button');
+    await win.click('.bs-clear-all');
+    const cleared = await win.evaluate(() => ({ shown: [...document.querySelectorAll('#brief-body > .bs-widget[id]')].filter((w) => !w.hidden).length, done: !document.querySelector('.bs-cleared').hidden, glance: !document.querySelector('.bs-glance').hidden, all: !document.querySelector('.bs-clear-all').hidden }));
+    assert.deepStrictEqual(cleared, { shown: 0, done: true, glance: false, all: false });
+    fs.writeFileSync(path.join(root, 'widgets-cleared.png'), await win.screenshot());
+    await win.evaluate(() => document.querySelector('.bs-restore').click());
+    assert.ok(await win.evaluate(() => [...document.querySelectorAll('#brief-body > .bs-widget[id]')].every((w) => !w.hidden)));
+    ok('each widget closes with ×, stays closed until the next summary; "Show 1 closed widget" brings it back; Clear all closes them all ("All cleared"), Show brings them back');
+
     // Locked: the inbox isn't read.
     const before = imap.log.length;
     assert.ok(!(await win.evaluate(() => pai.vault('create', 'correct horse battery'))).error);

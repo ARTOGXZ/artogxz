@@ -478,13 +478,85 @@ function glance(stats) {
     const ic = el('span', 'bs-gt-ic');
     ic.innerHTML = svg(name);
     t.append(ic, el('b', null, String(n)), el('span', null, label));
+    t.dataset.target = `bs-${id}`;
     t.onclick = () => { const x = document.getElementById(`bs-${id}`); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     grid.append(t);
   }
   return grid;
 }
 
+// ---------- closing widgets ----------
+// Each widget has a × to put it away once read. Closed widgets stay hidden until the next summary
+// is made (the list is kept per summary, in this window's storage); "Show closed" brings them back.
+const CLOSE_ICON = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+const closedKey = () => (app.brief && app.brief.at) || 'none';
+function readClosed() {
+  try {
+    const c = JSON.parse(localStorage.getItem('briefClosed') || 'null');
+    return c && c.at === closedKey() && Array.isArray(c.ids) ? c.ids : [];
+  } catch { return []; }
+}
+function writeClosed(ids) {
+  try { localStorage.setItem('briefClosed', JSON.stringify({ at: closedKey(), ids })); } catch { /* no storage: closes for now only */ }
+}
+
+function applyClosed(body) {
+  const widgets = [...body.querySelectorAll(':scope > .bs-widget[id]')];
+  if (!widgets.length) return;
+  let closed = readClosed();
+  const restore = el('button', 'bs-mini-btn bs-restore');
+  const all = el('button', 'bs-mini-btn bs-clear-all', 'Clear all');
+  all.title = 'Close every widget until the next summary';
+  const done = el('div', 'bs-cleared');
+  done.append(el('strong', null, 'All cleared'), el('span', null, 'The widgets come back with the next summary.'));
+  const update = () => {
+    for (const w of widgets) w.hidden = closed.includes(w.id);
+    for (const t of body.querySelectorAll('.bs-gt[data-target]')) t.hidden = closed.includes(t.dataset.target);
+    const n = widgets.filter((w) => w.hidden).length;
+    restore.hidden = !n;
+    restore.textContent = `Show ${n} closed ${n === 1 ? 'widget' : 'widgets'}`;
+    all.hidden = n === widgets.length;
+    done.hidden = n !== widgets.length;
+    const grid = body.querySelector('.bs-glance');
+    if (grid) grid.hidden = n === widgets.length;
+  };
+  all.onclick = () => { closed = widgets.map((w) => w.id); writeClosed(closed); update(); };
+  for (const w of widgets) {
+    const x = el('button', 'bs-close');
+    x.innerHTML = CLOSE_ICON;
+    const name = (w.querySelector('.bs-title') || {}).textContent || 'this';
+    x.title = `Close ${name.replace(/\d+( unread)?$/, '').trim()} until the next summary`;
+    x.setAttribute('aria-label', x.title);
+    x.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closed = [...new Set([...closed, w.id])];
+      writeClosed(closed);
+      update();
+    };
+    const head = w.querySelector('.bs-wh-right') || w.querySelector('.bs-fold-head');
+    head.append(x);
+  }
+  restore.onclick = () => { closed = []; writeClosed(closed); update(); };
+  const foot = body.querySelector('.bs-foot');
+  if (foot) foot.before(done, restore); else body.append(done, restore);
+  const hero = body.querySelector('.bs-hero');
+  if (hero) {
+    const tools = el('div', 'bs-hero-tools');
+    const refresh = hero.querySelector('.bs-refresh');
+    tools.append(all);
+    if (refresh) tools.append(refresh);
+    hero.append(tools);
+  }
+  update();
+}
+
 async function renderBrief() {
+  await buildBrief();
+  applyClosed($('#brief-body'));
+}
+
+async function buildBrief() {
   const body = $('#brief-body');
   const status = app.brief || {};
   const got = await pai.getBrief();

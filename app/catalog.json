@@ -185,6 +185,27 @@
       "sha256": {
         "gemma-4-26B-A4B-it-Q4_0.gguf": "d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03",
         "mmproj-gemma-4-26B-A4B-it-Q8_0.gguf": "cc4e855736da450bf1e162d8cccfe0ad685727d0c9e04ef7dd8d884f3121039b"
+      },
+      "quality": 30
+    },
+    {
+      "id": "qwen35-9b",
+      "name": "Qwen3.5 9B",
+      "tier": "full",
+      "repo": "unsloth/Qwen3.5-9B-GGUF",
+      "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+      "file": "Qwen3.5-9B-Q4_0.gguf",
+      "mmproj": "mmproj-F16.gguf",
+      "mmprojAs": "mmproj-Qwen3.5-9B-F16.gguf",
+      "sizeGB": 6.3,
+      "needGB": 8,
+      "activeParamsB": 9,
+      "license": "Apache-2.0",
+      "quality": 20,
+      "note": "Default: smaller and faster than Gemma 4 12B, sees images (no audio input; speech-to-text writes down what you say)",
+      "sha256": {
+        "Qwen3.5-9B-Q4_0.gguf": "17670346b4260ddcb0173965145155885024f3c9a4a24389a3370751edbcde24",
+        "mmproj-F16.gguf": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
       }
     },
     {
@@ -202,7 +223,8 @@
       "sha256": {
         "gemma-4-12B-it-Q4_0.gguf": "3712b9bd32cae83a22f67ee7a4466d8d7a4f21646ac8a07d19bf9418e8767a70",
         "mmproj-gemma-4-12B-it-Q8_0.gguf": "6b1088334bda27d7f293dcf426c0efaf1f1f20b65415ea354b695dbed9a0d65d"
-      }
+      },
+      "quality": 15
     },
     {
       "id": "gemma4-12b-uncensored",
@@ -224,7 +246,8 @@
       "optional": true,
       "manual": true,
       "note": "Uncensored (abliterated by huihui-ai): refuses less. Used only when you choose it.",
-      "mmprojRevision": "501d13dba70e3c02b1b12c78fd9e6b08ad413960"
+      "mmprojRevision": "501d13dba70e3c02b1b12c78fd9e6b08ad413960",
+      "quality": 15
     },
     {
       "id": "gemma4-e4b",
@@ -241,7 +264,8 @@
       "sha256": {
         "gemma-4-E4B-it-Q4_0.gguf": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
         "mmproj-gemma-4-E4B-it-Q8_0.gguf": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34"
-      }
+      },
+      "quality": 10
     },
     {
       "id": "gemma4-e2b",
@@ -258,7 +282,8 @@
       "sha256": {
         "gemma-4-E2B-it-Q4_0.gguf": "8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52",
         "mmproj-gemma-4-E2B-it-Q8_0.gguf": "042cc2561806cd3b5cb5efb25cab76911e3100c43cc09d854904f921924b1429"
-      }
+      },
+      "quality": 5
     },
     {
       "id": "qwen3vl-2b",
@@ -274,7 +299,8 @@
       "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
       "sha256": {
         "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
-      }
+      },
+      "quality": 2
     }
   ],
   "electronFiles": {

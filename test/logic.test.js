@@ -35,10 +35,28 @@ test('classifies GPUs', () => {
   assert.strictEqual(classifyDevice({ id: 'Vulkan0', name: 'llvmpipe (LLVM 17.0.6, 256 bits)' }), 'software');
 });
 
-test('Mac mini M4 16 GB gets Full mode with Gemma 4 12B', () => {
+test('Mac mini M4 16 GB gets Full mode with Qwen3.5 9B (the default since December 2026)', () => {
   const p = choose({ ramGB: 16, gpus: [gpu('Apple M4', 10922, 'MTL0')] });
-  assert.strictEqual(p.model.id, 'gemma4-12b');
+  assert.strictEqual(p.model.id, 'qwen35-9b');
   assert.strictEqual(p.tierId, 'full');
+});
+
+test('a drive without Qwen3.5 9B (set up before) keeps Gemma 4 12B', () => {
+  const p = choose({ ramGB: 16, gpus: [gpu('Apple M4', 10922, 'MTL0')], installed: all.filter((m) => m.id !== 'qwen35-9b') });
+  assert.strictEqual(p.model.id, 'gemma4-12b');
+});
+
+test('Qwen3.5 9B: its vision file under its own name, smaller than Gemma 4 12B, ranked above it', () => {
+  const { modelFiles, better, smallerWhy } = require('../app/lib/catalog');
+  const q = byId('qwen35-9b');
+  assert.deepStrictEqual(modelFiles(q, '/m'), { model: path.join('/m', 'Qwen3.5-9B-Q4_0.gguf'), mmproj: path.join('/m', 'mmproj-Qwen3.5-9B-F16.gguf') });
+  assert.ok(q.needGB < byId('gemma4-12b').needGB && !q.optional && !q.manual);
+  assert.ok(better(q, byId('gemma4-12b')) < 0 && better(byId('gemma4-26b-a4b'), q) < 0);
+  assert.ok(Object.keys(q.sha256).includes('mmproj-F16.gguf') && q.revision);
+  // Running Gemma 4 12B while Qwen is there and fits: the smaller-model note names Qwen as better.
+  const budget = computeBudget({ totalRamGB: 16, cpuThreads: 8, gpus: [gpu('Apple M4', 10922, 'MTL0')] });
+  const w = smallerWhy({ installed: all, budget, loadedId: 'gemma4-12b', overrideId: 'gemma4-12b' });
+  assert.deepStrictEqual([w.best.id, w.reason], ['qwen35-9b', 'chosen']);
 });
 
 test('8 GB Mac gets Standard mode with Gemma 4 E2B', () => {
@@ -49,9 +67,9 @@ test('8 GB Mac gets Standard mode with Gemma 4 E2B', () => {
 
 const defaultInstall = all.filter((m) => !m.optional);
 
-test('Windows PC with a 12 GB graphics card gets Full mode with Gemma 4 12B', () => {
+test('Windows PC with a 12 GB graphics card gets Full mode with Qwen3.5 9B', () => {
   const p = choose({ ramGB: 32, gpus: [gpu('NVIDIA GeForce RTX 3060', 12288)], installed: defaultInstall });
-  assert.strictEqual(p.model.id, 'gemma4-12b');
+  assert.strictEqual(p.model.id, 'qwen35-9b');
   assert.strictEqual(p.tierId, 'full');
 });
 

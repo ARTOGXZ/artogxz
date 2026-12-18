@@ -1872,10 +1872,10 @@ async function startEngine(hw, installed, gen) {
   let lastError = null;
   for (const model of candidates) {
     if (model.id !== plan.model.id) plan = makePlan(catalog, installed, hw.budget, model.id, { cool });
-    // A 12B or bigger on a computer with 16 GB or less: half the conversation room (8,192 tokens),
+    // A Full-mode model (Qwen3.5 9B, Gemma 4 12B or bigger) on a computer with 16 GB or less: half the conversation room (8,192 tokens),
     // so the engine holds less memory and macOS keeps room for other apps. Long chats are
     // summarized (lib/compact.js) instead of cut.
-    if (model.needGB >= 9 && hw.totalRamGB && hw.totalRamGB <= 16 && plan.tier.contextTokens > 8192) {
+    if ((model.needGB >= 9 || model.tier === 'full') && hw.totalRamGB && hw.totalRamGB <= 16 && plan.tier.contextTokens > 8192) {
       plan = { ...plan, tier: { ...plan.tier, contextTokens: 8192 }, contextCapped: true };
     }
     const files = modelFiles(model, paths.models);

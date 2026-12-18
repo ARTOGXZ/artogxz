@@ -655,6 +655,9 @@ On macOS and Linux the launcher unpacks the app and engine once into a local cac
 
 ## Models
 
+**Qwen3.5 9B is the default** where it fits (Full mode; a 16 GB Mac, a 12 GB graphics card): Qwen's model from February 2026 (Apache-2.0; the GGUF build is Unsloth's, pinned to a commit and checked by SHA-256). It is smaller than Gemma 4 12B (6.3 GB with its vision file, against 7.4 GB) and third-party comparisons put it ahead on knowledge, reasoning and agent tasks and level on images. It does not take audio directly: speech-to-text writes down what you say first, as for any model. The catalog's `quality` ranks it above Gemma 4 12B (the automatic choice used to be simply the biggest model that fits). A drive set up before has only Gemma: run the drive setup again to add it (6.3 GB). Gemma 4 12B stays on the drive and can be chosen in Settings → This device. How it compares on your computer: run Check everything with each.
+
+
 All models are Apache-2.0 licensed and come from Hugging Face. They are listed in `app/catalog.json`:
 
 | id | File | Size |

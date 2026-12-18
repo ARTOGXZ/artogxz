@@ -486,14 +486,15 @@ Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
     // Each file comes from a pinned commit of its repository and must match the SHA-256 in
     // the catalog (Hugging Face's own figure is no longer used: a repository can change).
     const parts = [{ repo: m.repo, revision: m.revision, file: m.file }];
-    if (m.mmproj) parts.push(m.mmprojRepo ? { repo: m.mmprojRepo, revision: m.mmprojRevision, file: m.mmproj } : { repo: m.repo, revision: m.revision, file: m.mmproj });
-    for (const { repo, revision, file } of parts) {
+    // mmprojAs: saved under its own name (a repository's "mmproj-F16.gguf" is too generic).
+    if (m.mmproj) parts.push(m.mmprojRepo ? { repo: m.mmprojRepo, revision: m.mmprojRevision, file: m.mmproj, as: m.mmprojAs } : { repo: m.repo, revision: m.revision, file: m.mmproj, as: m.mmprojAs });
+    for (const { repo, revision, file, as } of parts) {
       if (!revision) throw new Error(`${repo}: no pinned commit in app/catalog.json`);
       const info = await hfFileInfo(repo, revision);
       const meta = info[file];
       if (!meta) throw new Error(`${repo} has no ${file} at ${revision}. Update app/catalog.json.`);
-      await download(`https://huggingface.co/${repo}/resolve/${revision}/${encodeURIComponent(file)}`, path.join(sys, 'models', file),
-        { size: meta.size, sha256: m.sha256 && m.sha256[file], label: file });
+      await download(`https://huggingface.co/${repo}/resolve/${revision}/${encodeURIComponent(file)}`, path.join(sys, 'models', as || file),
+        { size: meta.size, sha256: m.sha256 && m.sha256[file], label: as || file });
     }
   }
 

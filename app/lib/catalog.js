@@ -12,7 +12,9 @@ function loadCatalog(appDir) {
 function modelFiles(model, modelsDir) {
   return {
     model: path.join(modelsDir, model.file),
-    mmproj: model.mmproj ? path.join(modelsDir, model.mmproj) : null,
+    // mmprojAs: the vision file's name on the drive, when the repository's name is too generic
+    // to share the models folder (Qwen's is just mmproj-F16.gguf).
+    mmproj: model.mmproj ? path.join(modelsDir, model.mmprojAs || model.mmproj) : null,
   };
 }
 
@@ -25,9 +27,12 @@ function installedModels(catalog, modelsDir) {
 
 // cool (Keep it cool): the automatic choice skips Full-mode models (12B, 26B), which do
 // about three times the work per word of E4B; a model chosen in Settings is still used.
+// Which model is better, for the automatic choice: the catalog's "quality" when it has one (a
+// newer, smaller model can beat an older, bigger one: Qwen3.5 9B over Gemma 4 12B), else size.
+const better = (a, b) => ((b.quality != null ? b.quality : b.needGB) - (a.quality != null ? a.quality : a.needGB)) || (b.needGB - a.needGB);
 function plan(catalog, installed, budget, overrideId, { cool = false } = {}) {
   if (installed.length === 0) return null;
-  const bySize = [...installed].sort((a, b) => b.needGB - a.needGB);
+  const bySize = [...installed].sort(better);
   // Models marked "manual" (the uncensored one) are never picked automatically.
   let autoList = bySize.filter((m) => !m.manual);
   if (cool && autoList.some((m) => m.tier !== 'full')) autoList = autoList.filter((m) => m.tier !== 'full');
@@ -50,9 +55,9 @@ function plan(catalog, installed, budget, overrideId, { cool = false } = {}) {
 // better and why it isn't used: 'cool' (Keep it cool is on), 'heat' (the computer got hot),
 // 'chosen' (picked in Settings), 'failed' (it would not load; detail says why). Else null.
 function smallerWhy({ installed, budget, loadedId, overrideId = null, cool = false, heat = false, failed = '' }) {
-  const best = [...installed].filter((m) => !m.manual && fits(m, budget)).sort((a, b) => b.needGB - a.needGB)[0];
+  const best = [...installed].filter((m) => !m.manual && fits(m, budget)).sort(better)[0];
   const loaded = installed.find((m) => m.id === loadedId);
-  if (!best || !loaded || loaded.id === best.id || loaded.needGB >= best.needGB) return null;
+  if (!best || !loaded || loaded.id === best.id || better(loaded, best) <= 0) return null;
   const out = { best: { id: best.id, name: best.name }, running: { id: loaded.id, name: loaded.name } };
   if (failed) return { ...out, reason: 'failed', detail: String(failed).split('\n')[0].slice(0, 200) };
   if (heat) return { ...out, reason: 'heat' };
@@ -61,4 +66,4 @@ function smallerWhy({ installed, budget, loadedId, overrideId = null, cool = fal
   return null;
 }
 
-module.exports = { loadCatalog, modelFiles, installedModels, plan, smallerWhy };
+module.exports = { loadCatalog, modelFiles, installedModels, plan, smallerWhy, better };

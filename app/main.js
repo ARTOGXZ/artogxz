@@ -74,7 +74,7 @@ const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
 const { News } = require('./lib/news');
-const { Mailbox } = require('./lib/mailbox');
+const { Mailbox, isMailCheck } = require('./lib/mailbox');
 const { NetGuard, blockRenderers, electronTransport, streamingTransport } = require('./lib/netguard');
 const { SecretFile, electronCipher } = require('./lib/secrets');
 const { MorningBrief, isDue } = require('./lib/brief');
@@ -3257,6 +3257,29 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         quick(`I'll guide you through ${goal}, one step at a time: I point to each thing on the screen and say what to do. Do it, and I'll look again. Say "next" if I'm waiting, or "stop" to end. I only point; I won't click anything. The screenshots stay on this computer and are deleted after each look.`);
         return;
       }
+    }
+    // "Check mail": read from Gmail here and shown in the Inbox widget, not by opening the Mail
+    // app (the model only knows open_app, and never gets the mail). Senders only in the chat.
+    if (local && !template && isMailCheck(questionText)) {
+      const say = (t) => { reply({ type: 'delta', content: t }); reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt }); };
+      if (!accounts.get('gmail')) { say('Gmail isn\'t connected, so I can\'t check it. Connect it in Settings → Mail & Calendar (it takes an app password), and "check mail" will show your inbox here.'); return; }
+      if (briefLocked()) { say('Your mail is private, so I check it only while your vault is unlocked. Unlock it (the lock button at the top), then ask again.'); return; }
+      try {
+        const mails = await mailbox.recent(8);
+        mailboxUids.clear();
+        for (const m of mails) mailboxUids.add(m.uid);
+        const unread = mails.filter((m) => m.unread);
+        const names = [...new Set(unread.map((m) => String(m.from || m.address).replace(/\s+/g, ' ').slice(0, 40)))];
+        const list = names.length <= 3 ? names.join(', ').replace(/, ([^,]*)$/, ' and $1') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
+        console.log(`[mailbox] checked from the chat: ${mails.length} mails, ${unread.length} unread`);
+        say(!mails.length ? 'Your inbox is empty.'
+          : unread.length ? `You have ${unread.length} unread ${unread.length === 1 ? 'mail' : 'mails'}, from ${list}. They're in the Inbox in your morning summary: tap one to read it, reply, mark it read or archive it.`
+            : `No unread mail. Your ${mails.length} newest ${mails.length === 1 ? 'mail is' : 'mails are'} in the Inbox in your morning summary.`);
+        if (mails.length && win && !win.isDestroyed()) win.webContents.send('brief:show', 'mailbox');
+      } catch (err) {
+        say(`I couldn't check your mail: ${err.message}.`);
+      }
+      return;
     }
     // "Undo that": the newest thing that can be undone, undone (lib/activity.js). No model needed.
     if (local && !template && Activity.isUndoPhrase(questionText)) {

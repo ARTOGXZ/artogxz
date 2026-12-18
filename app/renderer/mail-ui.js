@@ -706,11 +706,15 @@ async function buildBrief() {
   if (body.querySelector('.bs-row')) body.append(el('p', 'bs-foot', `Made on this computer from ${c.mails || 0} mails of the last day${c.skipped ? `; ${c.skipped} needed nothing from you` : ''}. Gmail's Promotions and Social tabs are left out. Click a mail to open it in Gmail.`));
 }
 
-function openBrief() {
+// target: a widget to scroll to ("mailbox" after "check mail"); it is shown even if it was closed.
+async function openBrief(target) {
   $('#brief-badge').hidden = true;
   try { localStorage.setItem('briefSeen', (app.brief && app.brief.at) || ''); } catch { /* no storage */ }
   openSheet('#sheet-brief');
-  renderBrief();
+  if (typeof target === 'string' && target) writeClosed(readClosed().filter((id) => id !== `bs-${target}`));
+  await renderBrief();
+  const t = typeof target === 'string' && target ? document.getElementById(`bs-${target}`) : null;
+  if (t) setTimeout(() => t.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
 }
 
 // Called with each state update: shows a dot on the button when a new summary is ready,
@@ -767,8 +771,8 @@ function calendarCards(wrap, msg) {
   }
 }
 
-$('#btn-brief').onclick = openBrief;
-pai.onBriefShow(() => openBrief());
+$('#btn-brief').onclick = () => openBrief();
+pai.onBriefShow((target) => openBrief(target));
 
 Object.assign(window, { renderAccountsPage, renderNetworkPage, openBrief, briefState, calendarCards });
 }());

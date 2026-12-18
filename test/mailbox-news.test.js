@@ -90,3 +90,11 @@ test('news: local and world fetched together, kept 30 minutes, one feed failing 
   assert.deepStrictEqual([c.local.length, c.world.length], [2, 0]);
   assert.match(c.error, /503/);
 });
+
+test('"check mail" and the like are mail checks; "open mail" and other talk are not', () => {
+  const { isMailCheck } = require('../app/lib/mailbox');
+  for (const t of ['check mail', 'Check my email', 'check my mails please', 'any new mail?', 'Do I have any new emails?', 'Aeva, check my inbox',
+    'can you check my gmail', "what's in my inbox", 'did I get any mail today?', 'show me my unread emails', 'read my mail']) assert.ok(isMailCheck(t), t);
+  for (const t of ['open mail', 'open the mail app', 'check the weather', 'send a mail to sam@example.com', 'write an email to my manager',
+    'check my mail and reply to Priya about the contract', 'how do I check mail on iPhone']) assert.ok(!isMailCheck(t), t);
+});

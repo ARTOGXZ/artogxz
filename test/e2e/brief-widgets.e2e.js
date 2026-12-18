@@ -189,6 +189,18 @@ const wait = async (win, fn, arg, ms = 8000) => {
     assert.ok(await win.evaluate(() => [...document.querySelectorAll('#brief-body > .bs-widget[id]')].every((w) => !w.hidden)));
     ok('each widget closes with ×, stays closed until the next summary; "Show 1 closed widget" brings it back; Clear all closes them all ("All cleared"), Show brings them back');
 
+    // "check mail" in the chat: read here and shown in the Inbox, not the Mail app.
+    await win.evaluate(() => closeSheets());
+    await win.waitForTimeout(400);
+    await win.evaluate(() => { document.querySelector('#input').value = 'check mail'; send(); });
+    for (let i = 0; i < 60; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(200); }
+    const said = await win.evaluate(() => { const m = history[history.length - 1]; return { text: m.display ? m.display.text : '', actions: m.actions || [] }; });
+    assert.match(said.text, /^You have 5 unread mails, from Amazon\.in, LinkedIn Job Alerts, Amazon Security and 2 more\./, said.text);
+    assert.ok(!said.actions.some((a) => a.action === 'open_app'), 'the Mail app is not opened');
+    assert.ok(!/contract|delivered today/i.test(said.text), 'no subjects or text in the chat');
+    assert.ok(await wait(win, () => !document.querySelector('#sheet-brief').hidden && document.querySelectorAll('#bs-mailbox .bs-mail').length > 0), 'the summary opens at the Inbox');
+    ok(`"check mail" reads Gmail here and opens the Inbox widget, not the Mail app: "${said.text.slice(0, 60)}…"`);
+
     // Locked: the inbox isn't read.
     const before = imap.log.length;
     assert.ok(!(await win.evaluate(() => pai.vault('create', 'correct horse battery'))).error);
@@ -196,12 +208,15 @@ const wait = async (win, fn, arg, ms = 8000) => {
     await win.waitForTimeout(400);
     assert.deepStrictEqual(await win.evaluate(() => pai.mailboxRecent()), { locked: true });
     assert.match((await win.evaluate(() => pai.mailboxAct(3, 'read'))).error, /Unlock/);
+    await win.evaluate(() => { closeSheets(); document.querySelector('#input').value = 'any new mail?'; send(); });
+    for (let i = 0; i < 60; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(200); }
+    assert.match(await win.evaluate(() => history[history.length - 1].display.text), /only while your vault is unlocked/);
     assert.strictEqual(imap.log.length, before, 'no connection to Gmail while locked');
     await win.evaluate(() => openBrief());
     await win.waitForTimeout(600);
     const lockedPage = await win.evaluate(() => ({ mailbox: Boolean(document.querySelector('#bs-mailbox')), news: Boolean(document.querySelector('#bs-news')), text: document.querySelector('#brief-body').innerText }));
     assert.ok(!lockedPage.mailbox && lockedPage.news && !/Priya|Contract/.test(lockedPage.text), JSON.stringify(lockedPage));
-    ok('vault locked: no inbox (Gmail isn\'t even contacted), headlines still shown');
+    ok('vault locked: no inbox and "any new mail?" asks to unlock (Gmail isn\'t even contacted); headlines still shown');
     console.log(`all widget checks passed (screenshots in ${root})`);
   } finally {
     await app.close();

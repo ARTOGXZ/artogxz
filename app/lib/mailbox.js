@@ -9,6 +9,11 @@ const { parseMessage } = require('./mime');
 
 const QUERY = 'in:inbox -category:promotions -category:social';
 
+// "check mail", "check my email", "any new mail?", "what's in my inbox": shown from the Inbox here,
+// not by opening the Mail app (main.js). "open mail" still opens the app.
+const MAIL_CHECK = /^(?:(?:hey |ok )?aeva[,.]?\s*)?(?:(?:can you |could you |please |pls )?(?:check|show|read|see|look at|go through)(?: me)?(?: my| the| for)?(?: new| latest| unread| recent)? (?:e-?mails?|mails?|inbox|gmail)(?: for me)?(?: now| today)?|(?:any|do i have(?: any)?|is there(?: any)?|are there(?: any)?|got any|did i get(?: any)?) (?:new |unread )?(?:e-?mails?|mails?)(?: today| now)?|what'?s (?:new )?in my (?:inbox|mail|e-?mail|gmail))\s*(?:please|pls)?\s*[?.!]*$/i;
+const isMailCheck = (text) => MAIL_CHECK.test(String(text || '').trim());
+
 class Mailbox {
   // accounts: the SecretFile with { gmail: { user, password } }; imap: options for tests.
   constructor({ accounts, guard, imap = {}, log = () => {} }) {
@@ -71,4 +76,4 @@ class Mailbox {
   }
 }
 
-module.exports = { Mailbox, QUERY };
+module.exports = { Mailbox, QUERY, isMailCheck };

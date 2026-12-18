@@ -95,10 +95,10 @@ test('16 GB laptop without a graphics card avoids the slow dense 12B model', () 
   assert.strictEqual(p.tierId, 'standard');
 });
 
-test('4 GB machine gets Basic mode', () => {
+test('4 GB machine gets the smallest model, Gemma 4 E2B (Qwen3-VL 2B was removed)', () => {
   const p = choose({ ramGB: 4, threads: 4 });
-  assert.strictEqual(p.model.id, 'qwen3vl-2b');
-  assert.strictEqual(p.tierId, 'basic');
+  assert.strictEqual(p.model.id, 'gemma4-e2b');
+  assert.ok(!all.some((m) => m.id === 'qwen3vl-2b'));
 });
 
 test('falls back to the smallest installed model when nothing fits', () => {
@@ -109,8 +109,8 @@ test('falls back to the smallest installed model when nothing fits', () => {
 
 test('a user override wins and is reported', () => {
   const budget = computeBudget({ totalRamGB: 16, cpuThreads: 8, gpus: [] });
-  const p = plan(catalog, all, budget, 'qwen3vl-2b');
-  assert.strictEqual(p.model.id, 'qwen3vl-2b');
+  const p = plan(catalog, all, budget, 'gemma4-e2b');
+  assert.strictEqual(p.model.id, 'gemma4-e2b');
   assert.strictEqual(p.overridden, true);
   assert.strictEqual(fits(byId('gemma4-12b'), budget), false);
 });

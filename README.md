@@ -608,9 +608,8 @@ The answer shows each search (🔎 Searched the web for "…"). At most 3 search
 
 | Mode     | Typical computer                                   | Model                    | What it can do |
 |----------|----------------------------------------------------|--------------------------|----------------|
-| Basic    | under ~8 GB memory, old or very weak computers     | Qwen3-VL 2B (text only)  | short chat |
 | Standard | most laptops, 8 GB Macs, 16 GB PCs without a graphics card | Gemma 4 E2B or E4B | chat, images, screen, voice, short videos (12 frames), text files |
-| Full     | 16 GB+ Apple Silicon Macs, PCs with an 8 GB+ graphics card | Gemma 4 12B (or 26B-A4B if installed) | everything, with longer chats, answers and videos (32 frames) |
+| Full     | 16 GB+ Apple Silicon Macs, PCs with an 8 GB+ graphics card | Qwen3.5 9B (Gemma 4 12B on drives set up before; 26B-A4B if installed) | everything, with longer chats, answers and videos (32 frames) |
 
 The decision (`app/lib/hardware.js`) uses what llama.cpp itself reports (`llama-server --list-devices`):
 
@@ -662,9 +661,9 @@ All models are Apache-2.0 licensed and come from Hugging Face. They are listed i
 
 | id | File | Size |
 |----|------|------|
-| `qwen3vl-2b` | Qwen/Qwen3-VL-2B-Instruct-GGUF · Q4_K_M | 1.1 GB |
 | `gemma4-e2b` | ggml-org/gemma-4-E2B-it-GGUF · Q4_0 + vision/audio projector | 3.4 GB |
 | `gemma4-e4b` | ggml-org/gemma-4-E4B-it-GGUF · Q4_0 + projector | 5.2 GB |
+| `qwen35-9b` | unsloth/Qwen3.5-9B-GGUF · Q4_0 + projector (default) | 6.3 GB |
 | `gemma4-12b` | ggml-org/gemma-4-12B-it-GGUF · Q4_0 + projector | 7.4 GB |
 | `gemma4-26b-a4b` (optional) | ggml-org/gemma-4-26B-A4B-it-GGUF · Q4_0 + projector | 15.4 GB |
 | `gemma4-12b-uncensored` (optional) | huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF · Q4_K, pinned to commit `2c26f29e`, SHA-256 checked; uses the official 12B vision projector | 7.4 GB |
@@ -696,7 +695,7 @@ npm test     # unit tests + engine tests against a stand-in llama-server
 
 **Icons:** the logo is a plain orange tile (`#FFA42E`). `scripts/make-icons.js` draws it and exports every file from one design: the macOS `.icns` (Apple's grid: an 824 px tile on 1024, with a soft shadow), the Windows `.ico` (16–256 px), the window and tray icons, and the phone icons and manifest. It needs Playwright with Chromium; the exported files are committed. After changing `icon.ico`, rebuild the Windows launcher with `bash scripts/build-windows-launcher.sh`. The Mac menu bar keeps its black-and-white outline icon, which macOS requires there.
 
-To run the app from the project folder, put models in `models/` (for example `node scripts/make-drive.js . --models qwen3vl-2b --platforms win-x64`) and point it at an unpacked llama.cpp build: `npm start -- --engine-dir=/path/to/llama.cpp/bin`.
+To run the app from the project folder, put models in `models/` (for example `node scripts/make-drive.js . --models gemma4-e2b --platforms win-x64`) and point it at an unpacked llama.cpp build: `npm start -- --engine-dir=/path/to/llama.cpp/bin`.
 
 ## Not built yet
 

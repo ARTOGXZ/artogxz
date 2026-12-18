@@ -138,7 +138,7 @@ http.createServer((req, res) => {
   }
   if (req.url === '/v1/models') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ data: [{ id: 'local', architecture: { input_modalities: hasMmproj ? ['text', 'image', 'audio'] : ['text'], output_modalities: ['text'] } }] }));
+    res.end(JSON.stringify({ data: [{ id: 'local', architecture: { input_modalities: hasMmproj ? (/Qwen3\.5/i.test(arg('-m') || '') ? ['text', 'image'] : ['text', 'image', 'audio']) : ['text'], output_modalities: ['text'] } }] }));
     return;
   }
   if (req.url === '/v1/chat/completions' && req.method === 'POST') {

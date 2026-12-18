@@ -381,7 +381,7 @@ async function main() {
 Reformat it as exFAT. This ERASES everything on the drive:
   Mac:     Disk Utility > select the USB drive > Erase > Format: ExFAT, Scheme: GUID Partition Map
   Windows: File Explorer > right-click the drive > Format > File system: exFAT
-Or use only the smaller models:  --models gemma4-e2b,qwen3vl-2b`);
+Or use only the smaller models:  --models gemma4-e2b`);
   }
   if (!opts.yes && process.stdin.isTTY) {
     if (!['y', 'yes'].includes(await ask('\nContinue? [y/N] '))) return;

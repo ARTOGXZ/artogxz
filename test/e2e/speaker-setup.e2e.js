@@ -57,7 +57,7 @@ function setup(name, basic = false, voice = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `aeva-voice-${name}-`));
   fs.mkdirSync(path.join(root, 'Aeva System', 'models'), { recursive: true });
   fs.mkdirSync(path.join(root, 'Aeva System', 'data'), { recursive: true });
-  const files = basic ? ['Qwen3VL-2B-Instruct-Q4_K_M.gguf'] : ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf'];
+  const files = basic ? ['Qwen3.5-9B-Q4_0.gguf', 'mmproj-Qwen3.5-9B-F16.gguf'] /* sees images, can't hear */ : ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf'];
   if (voice) files.push('Kokoro-82M-F32.gguf', 'mmproj-Kokoro-82M-F16.gguf'); // the natural voice (a stand-in that plays a tone)
   for (const f of files) fs.writeFileSync(path.join(root, 'Aeva System', 'models', f), 'x');
   const engine = path.join(root, 'engine');

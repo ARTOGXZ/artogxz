@@ -1294,12 +1294,13 @@ ipcMain.handle('brief:open', (_e, url) => {
 // Headlines for the morning summary (lib/news.js): only with "Use the internet" on, like the
 // weather; the place is the one the weather uses (a city set by hand, or found from the IP).
 const news = new News({ fetchFn: guard.fetcher('news', privateTransport), log: (m) => console.log(m), ...(process.env.PORTABLE_AI_NEWS ? { host: process.env.PORTABLE_AI_NEWS } : {}) });
-ipcMain.handle('news:get', async (_e, force) => {
+async function newsFor(force) {
   if (!settings.get().liveInternet) return { off: true };
   const loc = live.location();
   const place = loc ? { city: loc.city || '', countryCode: loc.countryCode || '', label: loc.short || '' } : {};
   try { return await news.get(place, { force: Boolean(force) }); } catch (err) { return { error: err.message }; }
-});
+}
+ipcMain.handle('news:get', (_e, force) => newsFor(force));
 // A headline opens in Aeva's browser: only an address from the headlines just shown.
 ipcMain.handle('news:open', async (_e, url) => {
   const u = String(url || '');
@@ -1313,7 +1314,7 @@ ipcMain.handle('news:open', async (_e, url) => {
 // read or archived on a press. Mail is private: only while the vault is unlocked (or there is none).
 const mailbox = new Mailbox({ accounts, guard, imap: imapOptions, log: (m) => console.log(m) });
 const mailboxUids = new Set(); // what was last shown: only those can be acted on
-ipcMain.handle('mailbox:recent', async () => {
+async function mailboxRecent() {
   if (briefLocked()) return { locked: true };
   if (!accounts.get('gmail')) return { none: true };
   try {
@@ -1322,8 +1323,9 @@ ipcMain.handle('mailbox:recent', async () => {
     for (const m of mails) mailboxUids.add(m.uid);
     return { mails };
   } catch (err) { return { error: err.message }; }
-});
-ipcMain.handle('mailbox:act', async (_e, uid, what) => {
+}
+ipcMain.handle('mailbox:recent', () => mailboxRecent());
+async function mailboxAct(uid, what) {
   if (briefLocked()) return { error: 'Unlock the vault first.' };
   if (!mailboxUids.has(Number(uid))) return { error: 'That mail isn\'t in the list any more. Refresh it.' };
   try {
@@ -1331,7 +1333,8 @@ ipcMain.handle('mailbox:act', async (_e, uid, what) => {
     if (what === 'archive') mailboxUids.delete(Number(uid));
     return r;
   } catch (err) { return { error: err.message }; }
-});
+}
+ipcMain.handle('mailbox:act', (_e, uid, what) => mailboxAct(uid, what));
 ipcMain.handle('net:recent', () => guard.recent.slice(-40).reverse());
 
 // Memories, forgotten facts and notes the model wrote, waiting for the user's Keep (30 minutes).
@@ -1652,6 +1655,11 @@ const remote = new RemoteServer({
     // The morning summary, for paired phones (it is the user's own data, sent over their
     // Wi-Fi or their encrypted tailnet only).
     brief: async () => briefForViewing(),
+    // The News and Inbox widgets: the same rules as on the computer (the inbox only while the
+    // vault is unlocked; Mark read and Archive only on a mail just listed). Headlines open on the phone.
+    news: (force) => newsFor(force),
+    mailbox: () => mailboxRecent(),
+    mailboxAct: (uid, what) => mailboxAct(uid, what),
     transcribe: async (samples) => {
       if (!state.stt.ready) return { error: 'Speech-to-text is off on the computer (Settings → Voice).' };
       try { return { text: await transcribeSpeech(samples) }; } catch (err) { return { error: err.message }; }

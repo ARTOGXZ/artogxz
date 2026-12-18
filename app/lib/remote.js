@@ -185,7 +185,7 @@ function cleanHistory(history) {
 
 class RemoteServer {
   // handlers: { state(): object, chat({ history, thinking, voice, template, reply, signal }), tts({ text, voice, speed }),
-  //   brief(), transcribe(samples), templates(): [{ id, icon, name }], skills(): [{ id, icon, name }],
+  //   brief(), news(), mailbox(), mailboxAct(uid, what), transcribe(samples), templates(): [{ id, icon, name }], skills(): [{ id, icon, name }],
 //   useModel(id | null), decideDraft(id, save), decideMemory(id, keep) }
   constructor({ dataDir, staticDir, handlers, log = () => {}, now = () => Date.now() }) {
     this.file = path.join(dataDir, 'remote-devices.json');
@@ -381,6 +381,22 @@ class RemoteServer {
     if (p === '/api/brief' && req.method === 'GET') {
       const b = this.handlers.brief ? await this.handlers.brief() : null;
       this.json(res, 200, { brief: b || null });
+      return;
+    }
+
+    // The summary's News and Inbox widgets (main.js decides what may be shown: the inbox only
+    // while the vault is unlocked).
+    if (p === '/api/news' && req.method === 'GET') {
+      this.json(res, 200, this.handlers.news ? await this.handlers.news(url.searchParams.get('force') === '1') : { off: true });
+      return;
+    }
+    if (p === '/api/mailbox' && req.method === 'GET') {
+      this.json(res, 200, this.handlers.mailbox ? await this.handlers.mailbox() : { none: true });
+      return;
+    }
+    if (p === '/api/mailbox' && req.method === 'POST') {
+      const body = JSON.parse((await readBody(req, 4 * 1024)) || '{}');
+      this.json(res, 200, this.handlers.mailboxAct ? await this.handlers.mailboxAct(Number(body.uid), String(body.what || '')) : { error: 'Not available.' });
       return;
     }
 

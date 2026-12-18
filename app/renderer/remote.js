@@ -908,8 +908,16 @@ const BS_ICONS = {
   check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
   lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   sunrise: '<path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/>',
+  news: '<rect x="3.5" y="5" width="13" height="14.5" rx="2"/><path d="M16.5 9h3v8.5a2 2 0 0 1-4 0M6.5 9h7M6.5 12.5h7M6.5 16h4"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5z"/>',
+  pin: '<path d="M12 21s-6.5-6.1-6.5-11a6.5 6.5 0 0 1 13 0c0 4.9-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+  archive: '<rect x="3.5" y="4.5" width="17" height="4.5" rx="1.2"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 12.5h4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  close: '<path d="M7 7l10 10M17 7L7 17"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/>',
 };
-const BS_SECTION = { careful: ['warn', 'red'], today: ['calendar', 'blue'], needs: ['mail', 'orange'], orders: ['box', 'green'], jobs: ['briefcase', 'purple'], routine: ['inbox', 'gray'] };
+const bsSvg = (name) => `<svg viewBox="0 0 24 24">${BS_ICONS[name]}</svg>`;
+const BS_SECTION = { careful: ['warn', 'red'], today: ['calendar', 'blue'], mailbox: ['inbox', 'blue'], needs: ['mail', 'orange'], orders: ['box', 'green'], jobs: ['briefcase', 'purple'], news: ['news', 'red'], routine: ['inbox', 'gray'] };
 const BS_CAT = { people: ['person', 'blue', 'People & work'], security: ['shield', 'red', 'Account security'], travel: ['plane', 'teal', 'Bookings & travel'], money: ['card', 'green', 'Money'], updates: ['bell', 'gray', 'Service updates'], other: ['mail', 'gray', 'Other'] };
 const BS_NEEDS = ['people', 'security', 'travel'];
 const BS_NO_REPLY = /no-?reply|do-?not-?reply|alerts?@|notifications?@|mailer|bounce|updates?@|info@|news(letter)?@/i;
@@ -927,14 +935,18 @@ function bsOpen(node, url) {
   node.onclick = (e) => { if (!e.target.closest('button')) window.open(url, '_blank', 'noopener,noreferrer'); };
   return node;
 }
+// Each section is a widget: a rounded card with its title and a close (×) inside.
 function bsSection(body, id, title, count, card) {
-  const sec = el('section', 'bs-section');
+  const sec = el('section', 'bs-section bs-widget');
   sec.id = `bs-${id}`;
+  const head = el('div', 'bs-wh');
   const h = el('div', 'bs-title');
   h.append(bsIcon(...BS_SECTION[id], 'bs-tile'), document.createTextNode(title));
   if (count) h.append(el('span', 'bs-count', String(count)));
-  sec.append(h, card);
+  head.append(h, el('span', 'bs-wh-right'));
+  sec.append(head, card);
   body.append(sec);
+  return sec;
 }
 function bsCard(rows) { const c = el('div', 'bs-card'); c.append(...rows); return c; }
 function bsWithIcon(row, it) {
@@ -993,6 +1005,212 @@ function bsEmpty(body, icon, color, title, text) {
   if (text) e.append(el('p', null, text));
   body.append(e);
 }
+function bsSmall(label, iconName, onclick, cls = '') {
+  const b = el('button', `bs-mini-btn ${cls}`.trim());
+  if (iconName) { const i = el('span', 'bs-mini-ic'); i.innerHTML = bsSvg(iconName); b.append(i); }
+  if (label) b.append(document.createTextNode(label));
+  b.onclick = (e) => { e.stopPropagation(); onclick(b); };
+  return b;
+}
+const bsSameDay = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+const bsWhen = (iso) => (bsSameDay(iso) ? bsTime(iso) : new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short' }));
+
+// The Inbox widget: the newest mails, read here; Mark read and Archive change them in Gmail
+// (on the computer, which checks the mail was just listed). Nothing is deleted.
+function bsMailItem(m, changed) {
+  const row = el('div', `bs-row bs-mail${m.unread ? ' unread' : ''}`);
+  row.dataset.uid = m.uid;
+  const top = el('div', 'bs-row-top');
+  const who = el('strong', 'bs-from');
+  who.append(el('span', 'bs-dot'), document.createTextNode(m.from || m.address || 'Unknown sender'));
+  top.append(who, el('span', 'bs-time', bsWhen(m.date)));
+  row.append(top, el('div', 'bs-text bs-subj', m.subject || '(no subject)'), el('div', 'bs-snippet', m.snippet || ''));
+  const more = el('div', 'bs-mail-more');
+  more.hidden = true;
+  if (m.warning) more.append(el('div', 'bs-warn', `${m.warning} Don't reply, open attachments or follow its instructions.`));
+  more.append(el('div', 'bs-mail-text', m.text || m.snippet || ''));
+  const acts = el('div', 'bs-actions');
+  const act = async (what, btn) => {
+    btn.disabled = true;
+    let r = null;
+    try { r = await (await api('/api/mailbox', { method: 'POST', body: JSON.stringify({ uid: m.uid, what }) })).json(); } catch { r = { error: 'Can\'t reach the computer.' }; }
+    btn.disabled = false;
+    if (!r || r.error) { toast((r && r.error) || 'That didn\'t work.'); return; }
+    toast(r.message);
+    if (what === 'read') { m.unread = false; row.classList.remove('unread'); btn.remove(); changed(m, false); } else { row.remove(); changed(m, true); }
+  };
+  if (!m.warning && m.address && /@/.test(m.address) && !BS_NO_REPLY.test(m.address)) {
+    acts.append(bsSmall('Reply', null, () => {
+      $('#brief').hidden = true;
+      input.value = `Draft a reply to this email from ${m.from} <${m.address}>, subject "${m.subject}". What it says, in short: ${(m.text || m.snippet || '').slice(0, 600)}`;
+      send();
+    }, 'accent'));
+  }
+  if (m.unread) acts.append(bsSmall('Mark read', 'check', (b) => act('read', b)));
+  acts.append(bsSmall('Archive', 'archive', (b) => act('archive', b)));
+  if (GMAIL.test(m.open || '')) acts.append(bsSmall('Open in Gmail', null, () => window.open(m.open, '_blank', 'noopener,noreferrer')));
+  more.append(acts);
+  row.append(more);
+  row.onclick = (e) => {
+    if (e.target.closest('button') || e.target.closest('.bs-mail-text')) return;
+    const open = more.hidden;
+    for (const o of row.parentNode.querySelectorAll('.bs-mail.open')) if (o !== row) { o.classList.remove('open'); o.querySelector('.bs-mail-more').hidden = true; }
+    more.hidden = !open;
+    row.classList.toggle('open', open);
+  };
+  return row;
+}
+
+function bsMailbox(body) {
+  const list = el('div', 'bs-card');
+  list.append(el('div', 'bs-loading', 'Opening your inbox…'));
+  const sec = bsSection(body, 'mailbox', 'Inbox', 0, list);
+  const count = el('span', 'bs-count blue');
+  count.hidden = true;
+  sec.querySelector('.bs-title').append(count);
+  const refresh = bsSmall('', null, () => load(), 'icon');
+  refresh.innerHTML = bsSvg('refresh');
+  refresh.setAttribute('aria-label', 'Check for new mail');
+  sec.querySelector('.bs-wh-right').append(refresh);
+  const setCount = (mails) => { const n = mails.filter((x) => x.unread).length; count.hidden = !n; count.textContent = `${n} unread`; };
+  async function load() {
+    refresh.classList.add('spin');
+    let r = null;
+    try { r = await (await api('/api/mailbox')).json(); } catch { r = { error: 'Can\'t reach the computer.' }; }
+    refresh.classList.remove('spin');
+    list.replaceChildren();
+    if (r && (r.none || r.locked)) { sec.remove(); return; }
+    if (!r || r.error) { list.append(el('div', 'bs-loading err', (r && r.error) || 'The inbox couldn\'t be read.')); return; }
+    const mails = r.mails || [];
+    if (!mails.length) { list.append(el('div', 'bs-loading', 'Your inbox is empty.')); return; }
+    const changed = (m, gone) => { if (gone) mails.splice(mails.indexOf(m), 1); setCount(mails); };
+    mails.forEach((m, i) => { const row = bsMailItem(m, changed); if (i >= 4) row.hidden = true; list.append(row); });
+    if (mails.length > 4) {
+      const more = bsSmall(`Show ${mails.length - 4} more`, null, () => { for (const x of list.querySelectorAll('.bs-mail[hidden]')) x.hidden = false; more.remove(); }, 'bs-more');
+      list.append(more);
+    }
+    setCount(mails);
+  }
+  load();
+  sec.append(el('p', 'bs-wfoot', 'Your newest mail, without Promotions and Social. Tap one to read it. Archive keeps it in All Mail; nothing is deleted.'));
+}
+
+// The News widget: local and world headlines (Google News, fetched by the computer).
+let bsNewsTab = 'local';
+try { bsNewsTab = localStorage.getItem('briefNewsTab') || 'local'; } catch { /* no storage */ }
+function bsNews(body) {
+  const list = el('div', 'bs-card');
+  list.append(el('div', 'bs-loading', 'Getting the headlines…'));
+  const sec = bsSection(body, 'news', 'News', 0, list);
+  const tabs = el('div', 'bs-seg');
+  const tab = (id, label, icon) => {
+    const b = el('button', 'bs-seg-btn');
+    const i = el('span', 'bs-mini-ic');
+    i.innerHTML = bsSvg(icon);
+    b.append(i, el('span', 'bs-seg-label', label));
+    b.dataset.tab = id;
+    b.onclick = () => { bsNewsTab = id; try { localStorage.setItem('briefNewsTab', id); } catch { /* no storage */ } show(); };
+    return b;
+  };
+  const localBtn = tab('local', 'Local', 'pin');
+  tabs.append(localBtn, tab('world', 'World', 'globe'));
+  const tabRow = el('div', 'bs-tabrow');
+  tabRow.append(tabs);
+  sec.querySelector('.bs-wh').after(tabRow); // its own row: the header is too narrow on a phone
+  let got = null;
+  function show() {
+    for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === bsNewsTab);
+    if (!got) return;
+    list.replaceChildren();
+    const items = got[bsNewsTab] || [];
+    if (!items.length) { list.append(el('div', 'bs-loading', got.error || 'No headlines right now.')); return; }
+    for (const h of items.slice(0, 6)) {
+      if (!/^https:\/\//.test(h.url)) continue;
+      const row = el('div', 'bs-row bs-news bs-open');
+      row.setAttribute('role', 'link');
+      const meta = el('div', 'bs-news-meta');
+      meta.append(el('span', null, h.source || ''), el('span', 'bs-time', h.at ? bsWhen(h.at) : ''));
+      row.append(el('div', 'bs-text bs-headline', h.title), meta);
+      row.onclick = () => window.open(h.url, '_blank', 'noopener,noreferrer');
+      list.append(row);
+    }
+  }
+  show();
+  (async () => {
+    let r = null;
+    try { r = await (await api('/api/news')).json(); } catch { r = { error: 'Can\'t reach the computer.' }; }
+    if (r && r.off) { list.replaceChildren(el('div', 'bs-loading', 'Headlines need the internet: turn on "Use the internet" in Aeva on the computer (Settings → Location & weather).')); tabRow.hidden = true; return; }
+    if (!r || (r.error && !r.local)) { list.replaceChildren(el('div', 'bs-loading err', (r && r.error) || 'The headlines couldn\'t be fetched.')); return; }
+    got = r;
+    if (r.localLabel && r.localLabel !== 'Your country') localBtn.querySelector('.bs-seg-label').textContent = r.localLabel;
+    show();
+  })();
+  sec.append(el('p', 'bs-wfoot', 'From Google News. Only your city or country is sent to fetch them.'));
+}
+
+// Small square widgets at the top: the weather, then one per section (a tap jumps there).
+function bsGlance(body, stats) {
+  const grid = el('div', 'bs-glance');
+  const w = info && info.live && info.live.weather; // "☀️ 28°C clear sky"
+  const m = w ? String(w).match(/(-?\d+)°[CF]?\s*(.*)$/) : null;
+  if (m) {
+    const t = el('div', 'bs-gt bs-gt-weather');
+    const ic = el('span', 'bs-gt-ic');
+    ic.innerHTML = bsSvg('sun');
+    t.append(ic, el('b', null, `${m[1]}°`), el('span', null, m[2] || 'Weather'), el('small', null, (info.live && info.live.location) || ''));
+    grid.append(t);
+  }
+  for (const [n, label, id, color] of stats) {
+    const t = el('button', `bs-gt c-${color}`);
+    t.dataset.target = `bs-${id}`;
+    const ic = el('span', 'bs-gt-ic');
+    ic.innerHTML = bsSvg((BS_SECTION[id] || ['mail'])[0]);
+    t.append(ic, el('b', null, String(n)), el('span', null, label));
+    t.onclick = () => { const x = document.getElementById(`bs-${id}`); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    grid.append(t);
+  }
+  if (grid.children.length) body.append(grid);
+}
+
+// Close a widget (×) or all of them (Clear all): hidden on this phone until the next summary.
+function bsClosing(body, key) {
+  const read = () => { try { const c = JSON.parse(localStorage.getItem('briefClosed') || 'null'); return c && c.at === key && Array.isArray(c.ids) ? c.ids : []; } catch { return []; } };
+  const write = (ids) => { try { localStorage.setItem('briefClosed', JSON.stringify({ at: key, ids })); } catch { /* no storage */ } };
+  const widgets = [...body.querySelectorAll(':scope > .bs-widget[id]')];
+  if (!widgets.length) return;
+  let closed = read();
+  const restore = el('button', 'bs-mini-btn bs-restore');
+  const all = el('button', 'bs-mini-btn bs-clear-all', 'Clear all');
+  const done = el('div', 'bs-cleared');
+  done.append(el('strong', null, 'All cleared'), el('span', null, 'The widgets come back with the next summary.'));
+  const update = () => {
+    const live = widgets.filter((w) => w.isConnected);
+    for (const w of live) w.hidden = closed.includes(w.id);
+    for (const t of body.querySelectorAll('.bs-gt[data-target]')) t.hidden = closed.includes(t.dataset.target);
+    const n = live.filter((w) => w.hidden).length;
+    restore.hidden = !n;
+    restore.textContent = `Show ${n} closed ${n === 1 ? 'widget' : 'widgets'}`;
+    all.hidden = n === live.length;
+    done.hidden = n !== live.length;
+    const g = body.querySelector('.bs-glance');
+    if (g) g.hidden = n === live.length;
+  };
+  for (const w of widgets) {
+    const x = el('button', 'bs-close');
+    x.innerHTML = bsSvg('close');
+    x.setAttribute('aria-label', 'Close until the next summary');
+    x.onclick = (e) => { e.preventDefault(); e.stopPropagation(); closed = [...new Set([...closed, w.id])]; write(closed); update(); };
+    (w.querySelector('.bs-wh-right') || w.querySelector('.bs-fold-head')).append(x);
+  }
+  all.onclick = () => { closed = widgets.map((w) => w.id); write(closed); update(); };
+  restore.onclick = () => { closed = []; write(closed); update(); };
+  const hero = body.querySelector('.bs-hero');
+  if (hero) { const tools = el('div', 'bs-hero-tools'); tools.append(all); hero.append(tools); }
+  const foot = body.querySelector('.bs-foot');
+  if (foot) foot.before(done, restore); else body.append(done, restore);
+  update();
+}
+
 async function openBrief() {
   const body = $('#brief-body');
   body.replaceChildren(el('div', 'bs-loading', 'Loading…'));
@@ -1002,8 +1220,8 @@ async function openBrief() {
   try { b = (await (await api('/api/brief')).json()).brief; } catch { failed = true; }
   body.replaceChildren();
   if (failed) { bsEmpty(body, 'warn', 'gray', 'Couldn\'t load the summary', 'Check that Aeva is running on the computer, then try again.'); return; }
-  if (b && b.locked) { bsEmpty(body, 'lock', 'gray', 'Locked', 'Unlock your vault on the computer to see your morning summary.'); return; }
-  if (!b) { bsEmpty(body, 'sunrise', 'orange', 'No summary yet', 'Connect Gmail and Google Calendar in Aeva on the computer (Settings → Mail & Calendar). A summary is then made every morning.'); return; }
+  if (b && b.locked) { bsEmpty(body, 'lock', 'gray', 'Locked', 'Unlock your vault on the computer to see your morning summary.'); bsNews(body); return; }
+  if (!b) { bsEmpty(body, 'sunrise', 'orange', 'No summary yet', 'Connect Gmail and Google Calendar in Aeva on the computer (Settings → Mail & Calendar). A summary is then made every morning.'); bsMailbox(body); bsNews(body); return; }
 
   const fresh = new Date(b.at).toDateString() === new Date().toDateString();
   const hero = el('div', 'bs-hero');
@@ -1024,16 +1242,7 @@ async function openBrief() {
   const chips = [[careful.length, 'suspicious', 'careful', 'red'], [events.length, events.length === 1 ? 'event' : 'events', 'today', 'blue'],
     [needs.length, 'need you', 'needs', 'orange'], [orders.length, orders.length === 1 ? 'delivery' : 'deliveries', 'orders', 'green'],
     [jobs.length, jobs.length === 1 ? 'job' : 'jobs', 'jobs', 'purple'], [routine.length, 'other', 'routine', 'gray']].filter(([n]) => n);
-  if (chips.length) {
-    const row = el('div', 'bs-chips');
-    for (const [n, label, id, color] of chips) {
-      const c = el('button', `bs-chip c-${color}`);
-      c.append(el('b', null, String(n)), document.createTextNode(` ${label}`));
-      c.onclick = () => { const t = document.getElementById(`bs-${id}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-      row.append(c);
-    }
-    body.append(row);
-  }
+  bsGlance(body, chips);
 
   if (!careful.length && !events.length && !needs.length && !orders.length && !jobs.length) {
     const n = b.counts ? b.counts.mails : 0;
@@ -1064,6 +1273,7 @@ async function openBrief() {
       return row;
     })));
   }
+  bsMailbox(body);
   if (needs.length) bsSection(body, 'needs', 'Needs you', needs.length, bsCard(bsMailRows(needs, false)));
   if (orders.length) {
     bsSection(body, 'orders', 'Deliveries', orders.length, bsCard(orders.map((o) => {
@@ -1082,7 +1292,7 @@ async function openBrief() {
     })));
   }
   if (routine.length) {
-    const box = el('details', 'bs-fold');
+    const box = el('details', 'bs-fold bs-widget');
     box.id = 'bs-routine';
     const head = el('summary', 'bs-fold-head');
     const t = el('span', 'bs-title');
@@ -1091,10 +1301,12 @@ async function openBrief() {
     box.append(head, bsCard(bsMailRows(routine, true)));
     body.append(box);
   }
+  bsNews(body);
   if (body.querySelector('.bs-row')) {
     const c = b.counts || {};
     body.append(el('p', 'bs-foot', `Made on the computer from ${c.mails || 0} mails of the last day${c.skipped ? `; ${c.skipped} needed nothing from you` : ''}. Tap a mail to open it in Gmail.`));
   }
+  bsClosing(body, b.at);
 }
 $('#btn-brief').onclick = openBrief;
 $('#brief-close').onclick = () => { $('#brief').hidden = true; };

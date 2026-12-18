@@ -6,7 +6,7 @@
 // never deletes, and offers no Reply on a suspicious mail; the News widget shows local headlines
 // for the city set in Settings and world headlines, and opens one in Aeva's browser; with the
 // vault locked the inbox isn't read at all.
-const { _electron } = require('playwright');
+const { _electron, chromium, devices } = require('playwright');
 const assert = require('assert');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -25,8 +25,9 @@ const engine = path.join(root, 'engine');
 fs.mkdirSync(engine);
 fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${path.join(REPO, 'test/fixtures/mock-llama-server.js')}" "$@"\n`, { mode: 0o755 });
 const dataDir = path.join(root, 'Aeva System', 'data');
+const PHONE_PORT = 19000 + Math.floor(Math.random() * 900);
 fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({
-  hideIp: false, factCheck: false, webSearch: false, briefTime: '23:59', liveInternet: true,
+  hideIp: false, factCheck: false, webSearch: false, briefTime: '23:59', liveInternet: true, remoteAccess: true, remotePort: PHONE_PORT,
   manualLocation: { city: 'Bengaluru', region: 'Karnataka', country: 'India', countryCode: 'IN', lat: 12.97, lon: 77.59, timezone: 'Asia/Kolkata' },
 }));
 
@@ -200,6 +201,58 @@ const wait = async (win, fn, arg, ms = 8000) => {
     assert.ok(!/contract|delivered today/i.test(said.text), 'no subjects or text in the chat');
     assert.ok(await wait(win, () => !document.querySelector('#sheet-brief').hidden && document.querySelectorAll('#bs-mailbox .bs-mail').length > 0), 'the summary opens at the Inbox');
     ok(`"check mail" reads Gmail here and opens the Inbox widget, not the Mail app: "${said.text.slice(0, 60)}…"`);
+
+    // The phone: the same widgets, from the computer.
+    let pinfo = null;
+    for (let i = 0; i < 40 && !(pinfo && pinfo.code); i++) { pinfo = await win.evaluate(() => pai.remote('info')); if (!pinfo.code) await win.waitForTimeout(250); }
+    const browser = await chromium.launch();
+    const phone = await (await browser.newContext({ ...devices['iPhone 13'] })).newPage();
+    const perr = [];
+    phone.on('pageerror', (e) => perr.push(e.message));
+    try {
+      await phone.goto(`http://127.0.0.1:${PHONE_PORT}/`);
+      await phone.fill('#pair-code', pinfo.code);
+      await phone.click('#pair-btn');
+      await phone.waitForSelector('#input', { state: 'visible', timeout: 15000 });
+      await phone.waitForSelector('#btn-brief', { state: 'visible', timeout: 15000 });
+      await phone.click('#btn-brief');
+      await phone.waitForSelector('#bs-mailbox .bs-mail', { timeout: 15000 });
+      await phone.waitForSelector('#bs-news .bs-news', { timeout: 15000 });
+      const p = await phone.evaluate(() => ({
+        tiles: document.querySelectorAll('.bs-glance .bs-gt').length,
+        widgets: [...document.querySelectorAll('#brief-body > .bs-widget[id]')].map((w) => w.id),
+        closes: document.querySelectorAll('#brief-body .bs-close').length,
+        unread: document.querySelector('#bs-mailbox .bs-title').textContent,
+        news: [...document.querySelectorAll('#bs-news .bs-news')].map((r) => r.textContent).join(' | '),
+        wide: document.documentElement.scrollWidth > window.innerWidth,
+      }));
+      assert.ok(p.tiles >= 3 && ['bs-today', 'bs-mailbox', 'bs-needs', 'bs-orders', 'bs-news'].every((id) => p.widgets.includes(id)) && p.closes >= 5, JSON.stringify(p));
+      assert.ok(!p.wide, 'no sideways scrolling');
+      assert.match(p.news, /Metro line opens in Bengaluru|Leaders meet/);
+      await phone.screenshot({ path: path.join(root, 'phone-top.png') });
+      // Open a mail and mark it read from the phone.
+      const uid = await phone.evaluate(() => document.querySelector('#bs-mailbox .bs-mail.unread').dataset.uid);
+      await phone.click(`#bs-mailbox .bs-mail[data-uid="${uid}"]`);
+      assert.ok(await phone.evaluate((u) => !document.querySelector(`#bs-mailbox .bs-mail[data-uid="${u}"] .bs-mail-more`).hidden, uid));
+      await phone.screenshot({ path: path.join(root, 'phone-mail.png') });
+      await phone.evaluate((u) => [...document.querySelectorAll(`#bs-mailbox .bs-mail[data-uid="${u}"] .bs-actions button`)].find((b) => b.textContent === 'Mark read').click(), uid);
+      for (let i = 0; i < 40 && !messages.find((m) => m.uid === Number(uid)).seen; i++) await phone.waitForTimeout(100);
+      assert.strictEqual(messages.find((m) => m.uid === Number(uid)).seen, true);
+      // Close one, then Clear all.
+      await phone.click('#bs-orders .bs-close');
+      assert.ok(await phone.evaluate(() => document.querySelector('#bs-orders').hidden && document.querySelector('.bs-gt[data-target="bs-orders"]').hidden));
+      await phone.click('.bs-clear-all');
+      assert.ok(await phone.evaluate(() => !document.querySelector('.bs-cleared').hidden && [...document.querySelectorAll('#brief-body > .bs-widget[id]')].every((w) => w.hidden)));
+      await phone.screenshot({ path: path.join(root, 'phone-cleared.png') });
+      await phone.click('.bs-restore');
+      await phone.evaluate(() => document.querySelector('#bs-news').scrollIntoView());
+      await phone.waitForTimeout(300);
+      await phone.screenshot({ path: path.join(root, 'phone-news.png') });
+      assert.deepStrictEqual(perr, []);
+      ok(`phone: tiles, widgets (${p.widgets.length}) with ×, Inbox (${p.unread.replace(/^Inbox/, '')}) read and marked read from the phone, News, Clear all`);
+    } finally {
+      await browser.close();
+    }
 
     // Locked: the inbox isn't read.
     const before = imap.log.length;

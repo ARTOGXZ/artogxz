@@ -72,7 +72,7 @@ function prompt(question, recent = [], ctx = {}) {
     'next="answer": reply directly (chit-chat, writing, maths, advice, explaining basics, questions about the conversation, a screenshot or a file).',
   ];
   if (ctx.canSearch) {
-    lines.push('next="search": the answer would state facts that could be wrong, out of date or too specific to be sure of from memory (names and roles, numbers, prices, dates, versions, specifications, opening hours, rules, health, money, news, results, products, companies, whether something still exists). When in doubt about a fact, search. query: 2 to 8 search words, never the user\'s own name, address or contacts.');
+    lines.push('next="search": the answer would state facts that could be wrong, out of date or too specific to be sure of from memory (names and roles, numbers, prices, dates, versions, specifications, opening hours, rules, health, money, news, results, products, companies, whether something still exists). When in doubt about a fact, search. query: 2 to 8 search words, never the user\'s own name, address or contacts. For a follow-up ("how old is he?", "and the second one?"), take who or what is meant from the earlier conversation and name it in the query.');
   }
   if (ctx.canAct) {
     lines.push('next="action": the user asks Aeva to do something on this computer now that one of these does; fill in "action" and its fields:');
@@ -87,7 +87,7 @@ function prompt(question, recent = [], ctx = {}) {
   }
   // Worked examples: the small model copies a pattern far more reliably than it follows a rule.
   const ex = ['Examples (the fields that matter):', '"Write a short poem about rain." -> {"next":"answer"}'];
-  if (ctx.canSearch) ex.push('"Who is the CEO of Nvidia now?" -> {"next":"search","query":"Nvidia CEO"}');
+  if (ctx.canSearch) ex.push('"Who is the CEO of Nvidia now?" -> {"next":"search","query":"Nvidia CEO"}', 'After "The CEO of Nvidia is Jensen Huang.": "How old is he?" -> {"next":"search","query":"Jensen Huang age"}');
   if (ctx.canAct) {
     ex.push('"Set a timer for 10 minutes." -> {"next":"action","action":{"action":"timer","minutes":10}}');
     ex.push('"Timer for 2 minutes called eggs" -> {"next":"action","action":{"action":"timer","minutes":2,"label":"eggs"}}');
@@ -107,7 +107,13 @@ function prompt(question, recent = [], ctx = {}) {
     lines.push('Pick a skill only when the message clearly is what it is for; small talk, jokes, greetings and commands are "none".');
   }
   lines.push('Write only the fields that matter: "query" only with next="search", "action" only with next="action"' + (skills.length ? ', and always "skill"' : '') + '.');
-  const context = recent.slice(-4).map((m) => `${m.role === 'user' ? 'User' : 'Aeva'}: ${String(m.text || '').replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
+  // The newest answer is what a follow-up is usually about: more of it, its start and its end.
+  const last = recent.slice(-4);
+  const context = last.map((m, i) => {
+    const t = String(m.text || '').replace(/\s+/g, ' ').trim();
+    const short = i < last.length - 1 ? t.slice(0, 300) : t.length > 700 ? `${t.slice(0, 450)} […] ${t.slice(-250)}` : t;
+    return `${m.role === 'user' ? 'User' : 'Aeva'}: ${short}`;
+  }).join('\n');
   // What changes from one question to the next (the time, the page in the browser) goes with the
   // message, not in the instructions: then the instructions read the same every time and the
   // engine reuses its work on them (lib/engine.js PROMPT_CACHE_MB) instead of reading them again.

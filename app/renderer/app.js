@@ -3056,6 +3056,8 @@ let lastPing = 0;
 const ping = () => { const now = Date.now(); if (now - lastPing > 15000) { lastPing = now; pai.activity(); } };
 document.addEventListener('keydown', ping, true);
 document.addEventListener('pointerdown', ping, true);
+// Typing a question while the model is unloaded: it loads meanwhile.
+input.addEventListener('input', () => { if (app.engineAsleep) pai.wakeAhead(); });
 
 $('#btn-send').onclick = () => (current && !input.value.trim() && !pending.length ? pai.stop(current.id) : send());
 $('#btn-collapse').onclick = () => collapse();

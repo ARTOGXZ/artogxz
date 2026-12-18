@@ -1084,6 +1084,7 @@ const autoRunner = new AutomationRunner({
   lookup: (q, first) => web.lookup(q, { tier: state.plan ? state.plan.tierId : 'standard', first }),
   papers: (topic) => Arxiv.search(topic, { fetchFn: guard.fetcher('research', privateTransport), max: 3, ...(process.env.PORTABLE_AI_ARXIV ? { api: process.env.PORTABLE_AI_ARXIV } : {}) }),
   write: modelText,
+  maxTokens: () => (state.plan && !(settings.get().cloudBackground && cloud.configured) ? state.plan.tier.contextTokens : 0),
   gmail: () => accounts.get('gmail') || null,
   send: ({ to, subject, text }) => {
     const g = accounts.get('gmail');
@@ -1933,11 +1934,16 @@ async function startEngine(hw, installed, gen) {
   let lastError = null;
   for (const model of candidates) {
     if (model.id !== plan.model.id) plan = makePlan(catalog, installed, hw.budget, model.id, { cool });
-    // A Full-mode model (Qwen3.5 9B, Gemma 4 12B or bigger) on a computer with 16 GB or less: half the conversation room (8,192 tokens),
+    // A Full-mode model (Gemma 4 12B or bigger) on a computer with 16 GB or less: half the conversation room (8,192 tokens),
     // so the engine holds less memory and macOS keeps room for other apps. Long chats are
     // summarized (lib/compact.js) instead of cut.
-    if ((model.needGB >= 9 || model.tier === 'full') && hw.totalRamGB && hw.totalRamGB <= 16 && plan.tier.contextTokens > 8192) {
-      plan = { ...plan, tier: { ...plan.tier, contextTokens: 8192 }, contextCapped: true };
+    // lightContext (catalog.json): not for a model whose longer conversation costs little memory
+    // (Qwen3.5 9B: 16,384 tokens take about 190 MB more than 8,192).
+    const tight = Boolean(hw.totalRamGB && hw.totalRamGB <= 16);
+    plan = { ...plan, tight };
+    if ((model.needGB >= 9 || model.tier === 'full') && !model.lightContext && tight && plan.tier.contextTokens > 8192) {
+      // The longest answer is halved too: it is kept free, and 3,000 of 8,192 left no room for the chat.
+      plan = { ...plan, tier: { ...plan.tier, contextTokens: 8192, maxAnswerTokens: Math.min(plan.tier.maxAnswerTokens, 1500) }, contextCapped: true };
     }
     const files = modelFiles(model, paths.models);
     for (const engineDir of engineDirs) {
@@ -2059,7 +2065,13 @@ engine.on('loading', (s) => publish({ loadSeconds: s }));
 // Free the memory when unused (Settings → This device): the model is unloaded after a while
 // with no questions or background work, and loaded again by the next one (lib/engine.js sleep).
 engine.on('sleep', () => { publish({ engineAsleep: true }); console.log(`[engine] unloaded after ${settings.get().freeMemoryMinutes} min unused, to free memory`); });
-engine.on('awake', () => { Object.assign(warmed, { decide: '', answer: '' }); publish({ engineAsleep: false }); console.log('[engine] loaded again'); });
+engine.on('awake', () => { Object.assign(warmed, { decide: '', answer: '' }); publish({ engineAsleep: false }); console.log('[engine] loaded again'); warmSoon(300); });
+// The user is about to ask (opened the panel, or types a question): an unloaded model is loaded
+// now, and reads its instructions, instead of after the question is sent.
+function wakeAhead() {
+  if (!engine.sleeping || engine.waking || state.phase !== 'ready' || settings.get().cloudDefault || thermal.level === 'hot' || thermal.level === 'critical') return;
+  engine.wake().catch((err) => console.log(`[engine] could not be loaded again ahead: ${err.message.split('\n')[0]}`));
+}
 const FREE_CHECK_MS = Number(process.env.PORTABLE_AI_FREE_CHECK_MS) || 30000;
 setInterval(() => {
   const mins = Number(settings.get().freeMemoryMinutes);
@@ -2234,6 +2246,7 @@ async function applyMode(next) {
   const b = win.getBounds();
   const area = screen.getDisplayMatching(b).workArea;
   if (next === 'panel') {
+    wakeAhead();
     settings.set({ orb: { x: b.x, y: b.y } });
     anchor = { right: b.x + ORB / 2 > area.x + area.width / 2, bottom: b.y + ORB / 2 > area.y + area.height / 2 };
     const h = Math.min(PANEL_MAX_H, area.height - 16);
@@ -3144,7 +3157,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         result = { sources: [], error: err.message, note: `[Web search for "${query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
       }
       // How long the search itself took, and whether through Tor: to tell what slows an answer.
-      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''} in ${((Date.now() - searchStart) / 1000).toFixed(1)} s${hidingIp() && !direct ? ' via Tor' : ' direct'}${result.error ? ` (${result.error})` : ''}`);
+      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''} in ${((Date.now() - searchStart) / 1000).toFixed(1)} s${hidingIp() && !direct ? ' via Tor' : ' direct'}${result.error ? ` (${result.error})` : result.fellBack ? ` (${result.fellBack})` : ''}`);
       if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
       sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
       reply({ type: 'sources', sources });
@@ -3680,7 +3693,7 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
     } else {
       try {
         const small = !useCloud && plan.tier.contextTokens < 8192;
-        const listing = shareWithCloud ? await vaultFiles.promptBlock(question, { maxFiles: small ? 20 : 60, maxChars: useCloud ? 60000 : small ? 2500 : plan.tier.contextTokens >= 16384 ? 14000 : 6000 }) : '';
+        const listing = shareWithCloud ? await vaultFiles.promptBlock(question, { maxFiles: small ? 20 : 60, maxChars: useCloud ? 60000 : small ? 2500 : plan.tier.contextTokens >= 16384 && !plan.tight ? 14000 : 6000 }) : '';
         memoryBlock = [memoryBlock, VaultFilesLib.RULES, listing].filter(Boolean).join('\n');
       } catch (err) {
         console.error(`[files] ${err.message}`);
@@ -4742,6 +4755,7 @@ vaultCall('archive', async (history) => {
   return memory.archiveChat(history, readable);
 });
 ipcMain.on('activity', () => { lastActivity = Date.now(); });
+ipcMain.on('engine:wake-ahead', () => wakeAhead());
 ipcMain.on('app:quit', () => app.quit());
 
 // ---------- lifecycle ----------

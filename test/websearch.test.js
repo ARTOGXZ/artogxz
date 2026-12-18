@@ -96,6 +96,18 @@ test('lookup: searches, reads the top pages and writes a numbered note', async (
   assert.doesNotMatch(basic.note, /From the page/);
 });
 
+test('DuckDuckGo: a search that hangs is sent once more; one that fails quickly is not', async () => {
+  let calls = 0;
+  const hang = new WebSearch({ againMs: 20, fetchFn: async () => { if (++calls === 1) return new Promise(() => {}); return new Response(DDG_HTML, { headers: { 'content-type': 'text/html' } }); } });
+  assert.strictEqual((await hang.searchDuckDuckGo('x')).length, 2);
+  assert.strictEqual(calls, 2);
+  calls = 0;
+  const down = new WebSearch({ againMs: 20, fetchFn: async () => { calls++; throw new Error('offline'); } });
+  await assert.rejects(down.searchDuckDuckGo('x'), /offline/);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(calls, 1);
+});
+
 test('lookup: falls back to Wikipedia, and explains when nothing works', async () => {
   const wiki = { query: { search: [{ title: 'Llama.cpp', snippet: 'library' }] } };
   const web = new WebSearch({
@@ -107,6 +119,8 @@ test('lookup: falls back to Wikipedia, and explains when nothing works', async (
   });
   const r = await web.lookup('llama.cpp');
   assert.strictEqual(r.source, 'Wikipedia');
+  assert.match(r.fellBack, /DuckDuckGo: refused/); // the log says why
+  assert.match(r.note, /Wikipedia only.*could not confirm it/);
   assert.strictEqual(r.sources[0].url, 'https://en.wikipedia.org/wiki/Llama.cpp');
 
   const offline = new WebSearch({ fetchFn: async () => { throw new Error('getaddrinfo ENOTFOUND'); } });

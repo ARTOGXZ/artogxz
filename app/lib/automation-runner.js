@@ -8,6 +8,7 @@
 //   lookup(query, first)    a web search like the chat's: { sources: [{ n, title, url }], note }
 //   papers(topic)   new arXiv papers: [{ title, summary, url, published }]
 //   write(messages, maxTokens)  the local model's text answer
+//   maxTokens()     how many tokens the model can read and write together (0: no limit that matters)
 //   gmail()         { user, password } or null
 //   send({ to, subject, text })  sends a mail (lib/smtp.js)
 //   perform(action) carries out one routine step: { ok, label, message }
@@ -19,12 +20,13 @@ const A = require('./automations');
 const pad = (n) => String(n).padStart(2, '0');
 const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const KEEP = 30;
+const DIGEST_TOKENS = 1100; // the longest digest
 const RETRIES = 2;
 const RETRY_MS = 10 * 60 * 1000;
 
 class AutomationRunner {
   constructor(deps) {
-    Object.assign(this, { log: () => {}, now: () => new Date(), notify: () => {} }, deps);
+    Object.assign(this, { log: () => {}, maxTokens: () => 0, now: () => new Date(), notify: () => {} }, deps);
     this.queue = Promise.resolve();
     this.running = null;
     this.refused = new Set(); // ids whose start couldn't be saved, already logged
@@ -103,7 +105,15 @@ class AutomationRunner {
       }
     }
     if (!sources.length) throw new Error(problems[0] || 'nothing was found');
-    const md = String(await this.write(A.digestPrompt({ topics: a.topics, notes, papers, today: day(this.now()) }), 1100) || '').trim();
+    const total = this.maxTokens();
+    const ask = (part) => this.write(A.digestPrompt({ topics: a.topics, notes, papers, today: day(this.now()), maxTokens: total ? Math.floor((total - DIGEST_TOKENS - 64) * part) : 0 }), DIGEST_TOKENS);
+    let md;
+    try { md = await ask(1); } catch (err) {
+      // Text that takes more tokens than expected (other scripts, code): once more with less of it.
+      if (!total || !/exceeds the available context/i.test(err.message)) throw err;
+      md = await ask(0.5);
+    }
+    md = String(md || '').trim();
     if (!md) throw new Error('the model wrote nothing');
     const d = { id: `${a.id}-${Date.now().toString(36)}`, autoId: a.id, name: a.name, at: this.now().toISOString(), markdown: md, sources, problems };
     this.keep({ digests: [...this.results().digests, d] });

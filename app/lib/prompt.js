@@ -220,6 +220,16 @@ function keepFrom(costs, budget) {
   return costs.length - 1; // even the newest message barely fits: send just that
 }
 
+// When hardly any of the chat fits, the last exchanges still go along, shortened: without them a
+// follow-up ("and his wife?") reaches the model as if it were the first question. They use a
+// little of the room kept for the answer.
+const RECENT_MIN = 4;     // messages before the question
+const RECENT_CHARS = 600; // of each
+function shorten(parts) {
+  const text = parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+  return [{ type: 'text', text: text.length > RECENT_CHARS ? `${text.slice(0, RECENT_CHARS * 2 / 3)} […] ${text.slice(-RECENT_CHARS / 3)}` : text }];
+}
+
 // history: [{role: 'user'|'assistant', parts: [{type:'text'|'image'|'audio', ...}]}]
 function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMediaTurns = 1, liveNote = '' }) {
   const budget = contextTokens - maxAnswerTokens - Math.ceil((system.length + liveNote.length) / 3.5) - 64;
@@ -238,6 +248,11 @@ function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMe
   const start = keepFrom(all.map((m) => m.cost), budget);
   const picked = all.slice(start).map((m) => ({ role: m.role, content: toApiContent(m.parts) }));
   while (picked.length > 1 && picked[0].role !== 'user') picked.shift();
+  if (picked.length <= RECENT_MIN && picked.length < all.length) {
+    const before = all.slice(0, all.length - picked.length).slice(-(RECENT_MIN + 1 - picked.length));
+    while (before.length && before[0].role !== 'user') before.shift();
+    picked.unshift(...before.map((m) => ({ role: m.role, content: toApiContent(shorten(stripMedia(m.parts))) })));
+  }
   // The live note goes on the latest question only, so earlier turns stay unchanged.
   for (let i = picked.length - 1; i >= 0; i--) {
     if (picked[i].role === 'user') {

@@ -6,6 +6,7 @@
 // it stays loaded.
 const { _electron } = require('playwright');
 const assert = require('assert');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -22,9 +23,8 @@ fs.writeFileSync(path.join(root, 'Aeva System', 'data', 'settings.json'), JSON.s
 
 const ok = (m) => console.log(`ok - ${m}`);
 // The main model's engine (not the note search one): it is started with --jinja.
-const engines = () => fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).filter((d) => {
-  try { const c = fs.readFileSync(`/proc/${d}/cmdline`, 'utf8').split('\0'); return c.some((x) => x.endsWith('mock-llama-server.js')) && c.includes('--jinja') && c.some((x) => x.startsWith(root)); } catch { return false; }
-}).length;
+const engines = () => execFileSync('ps', ['-axww', '-o', 'command='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n')
+  .filter((c) => /mock-llama-server\.js /.test(c) && c.includes(' --jinja') && c.includes(root) && !c.startsWith('/bin/sh')).length;
 
 (async () => {
   const app = await _electron.launch({
@@ -58,6 +58,14 @@ const engines = () => fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).fil
     assert.strictEqual(engines(), 1);
     assert.strictEqual(await win.evaluate(() => Boolean(app.engineAsleep)), false);
     ok('the next question loads it again first ("Loading … again") and is answered');
+
+    // Unloaded again; typing a question (not sent yet) loads it.
+    for (let i = 0, off = false; i < 60 && !off; i++) { off = await win.evaluate(() => Boolean(app.engineAsleep)); if (!off) await win.waitForTimeout(250); }
+    assert.strictEqual(engines(), 0, 'unloaded again');
+    await win.evaluate(() => { const i = document.querySelector('#input'); i.value = 'h'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+    for (let i = 0, on = false; i < 40 && !on; i++) { on = await win.evaluate(() => !app.engineAsleep); if (!on) await win.waitForTimeout(100); }
+    assert.strictEqual(engines(), 1, 'typing loaded it');
+    ok('typing a question loads it before the question is sent');
 
     await win.evaluate(() => saveSetting({ freeMemoryMinutes: 0 }));
     await win.waitForTimeout(4000);

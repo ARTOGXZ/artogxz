@@ -101,6 +101,36 @@ test('automations: what the model is asked for a digest and a mail', () => {
   assert.strictEqual(A.plain('## AR\n- **Splats**: fast [2]'), 'AR\n• Splats: fast [2]');
 });
 
+test('automations: a digest prompt is cut to what the model can read, and every source stays', () => {
+  const topics = ['one', 'two', 'three'];
+  const notes = {};
+  const papers = {};
+  topics.forEach((t, i) => {
+    notes[t] = `[Web search results]\n\n${[1, 2, 3, 4, 5, 6].map((k) => `[${i * 9 + k}] Title ${i * 9 + k} (https://x.y/${k})\nSummary: s\nFrom the page:\n${'long text '.repeat(400)}`).join('\n\n')}`;
+    papers[t] = [7, 8, 9].map((k) => ({ n: i * 9 + k, title: `Paper ${i * 9 + k}`, published: '2026-12-05', summary: 'found '.repeat(200) }));
+  });
+  const p = A.digestPrompt({ topics, notes, papers, today: '2026-12-18', maxTokens: 7000 });
+  const text = p[0].content + p[1].content;
+  assert.ok(text.length <= 7000 * 2.8, `${text.length} characters`);
+  assert.ok(text.length > 7000 * 2.8 * 0.8, 'and uses the room there is');
+  for (let n = 1; n <= 27; n++) assert.match(text, new RegExp(`\\[${n}\\] (Title|Paper) ${n} `));
+});
+
+test('automations: a digest still too long for the model is asked once more with less', async () => {
+  const { AutomationRunner } = require('../app/lib/automation-runner');
+  const sizes = [];
+  let saved = {};
+  const r = new AutomationRunner({
+    automations: {}, store: { read: () => saved, write: (x) => { saved = x; } }, maxTokens: () => 4096, gmail: () => null, papers: async () => [],
+    lookup: async () => ({ note: `head\n\n[1] T (u)\n${'x'.repeat(40000)}`, sources: [{ n: 1, title: 'T', url: 'u' }] }),
+    write: async (m) => { sizes.push(m[1].content.length); if (sizes.length === 1) throw new Error('request (8508 tokens) exceeds the available context size (8192 tokens), try increasing it'); return '## a\n- b [1]'; },
+  });
+  const out = await r.digest({ id: 'a', name: 'D', topics: ['a'] });
+  assert.strictEqual(out.ok, true);
+  assert.strictEqual(sizes.length, 2);
+  assert.ok(sizes[1] < sizes[0] * 0.6, sizes.join(' then '));
+});
+
 test('automations: a checked mail that fails to send stays waiting, with the user\'s edits', async () => {
   const { AutomationRunner } = require('../app/lib/automation-runner');
   let saved = { digests: [], pending: [{ id: 'p1', autoId: 'abcdefabcdef', to: ['sam@example.com'], subject: 'Hi', body: 'draft', at: '2026-12-07T08:00:00Z' }] };

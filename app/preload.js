@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('pai', {
   voiceLog: (line) => ipcRenderer.send('voice:log', String(line || '').slice(0, 300)),
   openLogs: () => ipcRenderer.invoke('logs:open'),
   activity: () => ipcRenderer.send('activity'),
+  wakeAhead: () => ipcRenderer.send('engine:wake-ahead'),
   speak: (text, voice, speed) => ipcRenderer.invoke('voice:speak', { text, voice, speed }),
   vault: (name, ...args) => (VAULT_CALLS.has(name) ? ipcRenderer.invoke(`vault:${name}`, ...args) : Promise.resolve({ error: 'unknown call' })),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch { return ''; } },

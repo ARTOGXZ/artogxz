@@ -27,6 +27,7 @@ class AutomationRunner {
     Object.assign(this, { log: () => {}, now: () => new Date(), notify: () => {} }, deps);
     this.queue = Promise.resolve();
     this.running = null;
+    this.refused = new Set(); // ids whose start couldn't be saved, already logged
     this.retries = new Map(); // id -> { n, at }: a scheduled run that failed, tried again later
   }
 
@@ -190,7 +191,12 @@ class AutomationRunner {
     for (const a of this.automations.due(this.now())) {
       if (this.running === a.id) continue;
       // Marked at once so the next check doesn't start it again while it runs.
-      try { this.automations.update(a.id, { lastRun: this.now().toISOString(), lastResult: 'running' }); } catch { continue; }
+      try { this.automations.update(a.id, { lastRun: this.now().toISOString(), lastResult: 'running' }); } catch (err) {
+        if (!this.refused.has(a.id)) this.log(`[automations] ${a.kind} could not start: ${err.message}`); // once, not every 30 s
+        this.refused.add(a.id);
+        continue;
+      }
+      this.refused.delete(a.id);
       this.run(a.id, 'scheduled');
     }
   }

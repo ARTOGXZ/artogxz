@@ -165,3 +165,16 @@ test('automations: the same digest (topics and time) can\'t be set up twice', ()
   assert.ok(s.save({ kind: 'digest', topics: '3D design, AR/VR, spatial design', time: '18:00' }), 'another time is fine');
   assert.ok(s.update(a.id, { mailMe: true }), 'changing the same one is fine');
 });
+
+test('automations: two digests alike from before that check still run, and can be turned off', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-twins-'));
+  const one = { kind: 'digest', name: 'D', on: true, time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], topics: ['A', 'B'], lastRun: '2026-12-08T03:48:01.232Z' };
+  fs.writeFileSync(path.join(dir, 'automations.json'), JSON.stringify([{ ...one, id: 'aaaaaaaaaaa1' }, { ...one, id: 'aaaaaaaaaaa2' }]));
+  const s = new A.Automations({ dataDir: dir });
+  const now = new Date(2026, 11, 18, 9, 0);
+  assert.strictEqual(s.due(now).length, 2);
+  for (const id of ['aaaaaaaaaaa1', 'aaaaaaaaaaa2']) assert.ok(s.update(id, { lastRun: now.toISOString() }), 'its last run is saved');
+  assert.strictEqual(s.due(now).length, 0);
+  assert.strictEqual(s.update('aaaaaaaaaaa1', { on: false }).on, false);
+  assert.throws(() => s.save({ ...one, id: undefined }), /already have this digest/, 'a new one alike is still refused');
+});

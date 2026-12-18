@@ -228,7 +228,7 @@ async function ask(win, text) {
   assert.strictEqual(fs.readFileSync(path.join(downloads, 'report.txt'), 'utf8'), 'hello world');
   const rows = await win.$$eval('#bw-downloads .dl-row', (r) => r.map((x) => x.innerText.replace(/\s+/g, ' ').trim()));
   console.log('   downloads list:', rows.join(' | '));
-  assert.match(rows[0], /^\S+ report \(2\)\.txt 1 KB Open Show in folder$/);
+  assert.match(rows[0], /^\S+ report \(2\)\.txt 1 KB Open Show in (folder|Finder)$/);
   const pngD = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').capturePage()).toPNG().toString('base64'));
   fs.writeFileSync(path.join(root, 'downloads.png'), Buffer.from(pngD, 'base64'));
   ok('downloads go to the Downloads folder without a Save box, are listed with Open and Show, and never replace a file');

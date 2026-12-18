@@ -34,13 +34,19 @@ test('what is sent always fits, and the newest question is always included', () 
 });
 
 test('the engine keeps only a small prompt cache in RAM (the 8 GB default made new chats slow after a long one)', () => {
-  const { serverArgs, PROMPT_CACHE_MB } = require('../app/lib/engine');
+  const { serverArgs, PROMPT_CACHE_MB, promptCacheMB } = require('../app/lib/engine');
   const args = serverArgs({ modelPath: 'm.gguf', mmprojPath: 'p.gguf', contextTokens: 16384, port: 1234 });
   const val = (name) => args[args.indexOf(name) + 1];
   // Small enough for a 16 GB Mac, big enough for the decision and the chat to both be resumed.
   assert.strictEqual(val('--cache-ram'), String(PROMPT_CACHE_MB));
   assert.ok(PROMPT_CACHE_MB > 0 && PROMPT_CACHE_MB <= 1024);
   assert.strictEqual(val('--ctx-checkpoints'), '4');
+  // Qwen3.5: the decision's and the answer's prompt (about 520 MB with their snapshots) both fit
+  // on a 16 GB computer, which may report a little less; a snapshot is kept every few hundred tokens.
+  assert.deepStrictEqual([promptCacheMB(16), promptCacheMB(15.6), promptCacheMB(8)], [1024, 1024, PROMPT_CACHE_MB]);
+  const big = serverArgs({ modelPath: 'm', contextTokens: 8192, port: 1, cacheMB: 1024 });
+  assert.strictEqual(big[big.indexOf('--cache-ram') + 1], '1024');
+  assert.strictEqual(val('--checkpoint-min-step'), '512');
   assert.strictEqual(val('-np'), '1');
   assert.strictEqual(val('--mmproj'), 'p.gguf');
   assert.ok(!serverArgs({ modelPath: 'm', contextTokens: 2048, port: 1 }).includes('--mmproj'));

@@ -53,7 +53,11 @@ function validate(x, { existing = [] } = {}) {
     if (!a.name) a.name = `Digest: ${topics.slice(0, 3).join(', ')}`;
     // The same digest twice (same topics, same time) would only make two of everything.
     const key = (ts) => ts.map((s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).sort().join('|');
-    const twin = existing.find((e) => e.kind === 'digest' && e.id !== a.id && e.time === a.time && Array.isArray(e.topics) && key(e.topics) === key(topics));
+    // Not checked when a saved one changes something else (its last run, on or off): with two alike
+    // from before this check, every such save was refused, so neither digest ever ran again.
+    const before = existing.find((e) => e.id === a.id);
+    const same = before && before.kind === 'digest' && before.time === a.time && Array.isArray(before.topics) && key(before.topics) === key(topics);
+    const twin = !same && existing.find((e) => e.kind === 'digest' && e.id !== a.id && e.time === a.time && Array.isArray(e.topics) && key(e.topics) === key(topics));
     if (twin) throw new Error(`You already have this digest (${schedule(twin)}). Say "give me my digest" to get it now.`);
   } else if (kind === 'mail') {
     const to = (Array.isArray(x.to) ? x.to : String(x.to || '').split(/[,;\s]+/)).map((t) => String(t).trim().toLowerCase()).filter(Boolean);

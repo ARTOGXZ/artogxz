@@ -2403,7 +2403,8 @@ function renderDevice() {
   g1.append(cell('Room for the model', `about ${b.budgetGB} GB`));
   // What the engine actually did when it loaded the model (from its log).
   const pl = p && p.placement;
-  if (pl && app.phase === 'ready') {
+  // This engine's log doesn't say it on a Mac: then nothing is shown, not "Processor".
+  if (pl && app.phase === 'ready' && (pl.layers || pl.devices.length)) {
     const gpuUsed = pl.devices.filter((d) => !/^CPU/i.test(d.id));
     let where;
     if (pl.layers && pl.layers.onGpu > 0 && gpuUsed.length) where = `${gpuUsed.map((d) => d.name).join(' + ')} · ${pl.layers.onGpu} of ${pl.layers.total} layers`;

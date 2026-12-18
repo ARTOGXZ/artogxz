@@ -41,7 +41,8 @@ const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
 const { ThermalGuard, LEVELS } = require('./lib/thermal');
 const { loadCatalog, installedModels, plan: makePlan, modelFiles, smallerWhy } = require('./lib/catalog');
-const { Engine, COMPACT_REFUSED, LOOKUP_REFUSED } = require('./lib/engine');
+const { Engine, COMPACT_REFUSED, LOOKUP_REFUSED, promptCacheMB } = require('./lib/engine');
+const { HoldUp } = require('./lib/holdup');
 const MemUse = require('./lib/memuse');
 const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
@@ -1950,6 +1951,7 @@ async function startEngine(hw, installed, gen) {
         // Keep it cool: a third of the processor threads (at least 2).
         cool, threads: cool ? Math.max(2, Math.floor((hw.cpuThreads || 6) / 3)) : 0,
         devices: preferredDevices(hw),
+        cacheMB: promptCacheMB(hw.totalRamGB),
       };
       try {
         let r;
@@ -1969,7 +1971,7 @@ async function startEngine(hw, installed, gen) {
         plan.placement = r.placement || null;
         if (r.placement) {
           const pl = r.placement;
-          console.log(`[engine] model on: ${pl.devices.length ? pl.devices.map((d) => `${d.id} (${d.name})`).join(', ') : 'processor only'}${pl.layers ? `; ${pl.layers.onGpu}/${pl.layers.total} layers on the graphics card` : ''}`);
+          console.log(`[engine] model on: ${pl.devices.length ? pl.devices.map((d) => `${d.id} (${d.name})`).join(', ') : pl.layers && !pl.layers.onGpu ? 'processor only' : 'the engine did not say'}${pl.layers ? `; ${pl.layers.onGpu}/${pl.layers.total} layers on the graphics card` : ''}`);
         }
         plan.draft = draft
           ? { id: draft.id, name: draft.name, active: Boolean(r.speculative), why: r.helperFailed ? `it could not be loaded (${r.helperFailed})` : r.speculative ? '' : 'the engine did not use it (the two models may not match)' }
@@ -2013,6 +2015,8 @@ async function boot() {
     applyTor();
     publish({ tor: torState() });
     engineReadyAt = Date.now();
+    Object.assign(warmed, { decide: '', answer: '' }); // a new engine has read nothing yet
+    warmSoon(12000); // after the voice and note search models, which load next
     console.log(`[engine] ready: ${plan.model.name}, ${plan.tier.label} mode, hears audio: ${inputs.includes('audio') ? 'yes' : 'no'}`);
     applyWake();
     // The voice loads after the main model, so the two don't compete for the drive.
@@ -2043,20 +2047,19 @@ function memoryLine() {
   return `Aeva's windows and helpers ${appMB} MB, the AI engine not counted; computer: ${freeGB} GB free of ${totalGB} GB`;
 }
 {
-  let last = Date.now();
-  setInterval(() => {
-    const now = Date.now();
-    const stalled = now - last - 500;
-    last = now;
-    if (stalled > 1000) console.log(`[perf] the app was held up for ${(stalled / 1000).toFixed(1)} s; ${memoryLine()}`);
-  }, 500).unref();
+  const holdUp = new HoldUp({ report: (ms) => console.log(`[perf] the app was held up for ${(ms / 1000).toFixed(1)} s; ${memoryLine()}`) });
+  setInterval(() => holdUp.tick(), 500).unref();
+  app.whenReady().then(() => {
+    powerMonitor.on('suspend', () => holdUp.suspend());
+    powerMonitor.on('resume', () => holdUp.resume());
+  });
 }
 
 engine.on('loading', (s) => publish({ loadSeconds: s }));
 // Free the memory when unused (Settings → This device): the model is unloaded after a while
 // with no questions or background work, and loaded again by the next one (lib/engine.js sleep).
 engine.on('sleep', () => { publish({ engineAsleep: true }); console.log(`[engine] unloaded after ${settings.get().freeMemoryMinutes} min unused, to free memory`); });
-engine.on('awake', () => { publish({ engineAsleep: false }); console.log('[engine] loaded again'); });
+engine.on('awake', () => { Object.assign(warmed, { decide: '', answer: '' }); publish({ engineAsleep: false }); console.log('[engine] loaded again'); });
 const FREE_CHECK_MS = Number(process.env.PORTABLE_AI_FREE_CHECK_MS) || 30000;
 setInterval(() => {
   const mins = Number(settings.get().freeMemoryMinutes);
@@ -2857,54 +2860,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     // The weather is refreshed in the background (every 10 minutes); answers never wait for it.
     live.refresh().then((s) => publish({ live: s })).catch(() => {});
-    const useMemory = Boolean(settings.get().memoryEnabled) && !(local && incognito);
-    let memoryBlock = '';
-    let notes = '';
-    if (useMemory && !vault.exists()) {
-      memoryBlock = 'Memory: the user has not set up their private vault yet, so you cannot remember or save anything. If they ask you to remember or save something, tell them to set up the vault with the lock button at the top of the chat.';
-    } else if (useMemory) {
-      try {
-        memoryBlock = await memory.promptBlock(plan.tierId);
-        const lastUser = [...history].reverse().find((m) => m.role === 'user');
-        const question = lastUser ? lastUser.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
-        notes = await memory.relevantBlock(question, plan.tierId);
-        // Earlier chats (memory across chats): the exchanges most related to this question.
-        const past = await memory.pastChatsBlock(question, plan.tierId);
-        if (past) { notes = [notes, past].filter(Boolean).join('\n\n'); console.log(`[memory] ${past.split('\n### ').length - 1} earlier exchange(s) added`); }
-      } catch (err) {
-        console.error(`[memory] ${err.message}`);
-      }
-    }
-    // Habits Aeva noticed (lib/habits.js): with the vault open, not in Incognito.
-    if (local && !incognito) {
-      try {
-        const hb = await habits.patternsBlock();
-        if (hb) memoryBlock = [memoryBlock, hb].filter(Boolean).join('\n');
-        const taught = await corrections.block();
-        if (taught) memoryBlock = [memoryBlock, taught].filter(Boolean).join('\n');
-      } catch (err) {
-        console.error(`[habits] ${err.message}`);
-      }
-    }
-    // Online AI without "share my memories": nothing from the vault or what the user is doing.
-    if (!shareWithCloud) { memoryBlock = CLOUD_NO_MEMORY; notes = ''; }
-    // Files and folders in the vault (lib/vaultfiles.js): how to make and change them, and (when
-    // the vault may be shared with this AI) what is there, with the text of files the question names.
-    if (!(local && incognito) && vault.exists()) {
-      if (!vault.unlocked) {
-        memoryBlock = [memoryBlock, 'Files in the vault: the vault is locked, so you can\'t save or change files there now. If the user asks you to save or change a file, tell them to unlock the vault (the lock button at the top) and ask again.'].filter(Boolean).join('\n');
-      } else {
-        try {
-          const lastU = [...history].reverse().find((m) => m.role === 'user');
-          const q = lastU ? lastU.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
-          const small = !useCloud && plan.tier.contextTokens < 8192;
-          const listing = shareWithCloud ? await vaultFiles.promptBlock(q, { maxFiles: small ? 20 : 60, maxChars: useCloud ? 60000 : small ? 2500 : plan.tier.contextTokens >= 16384 ? 14000 : 6000 }) : '';
-          memoryBlock = [memoryBlock, VaultFilesLib.RULES, listing].filter(Boolean).join('\n');
-        } catch (err) {
-          console.error(`[files] ${err.message}`);
-        }
-      }
-    }
+    const lastUserText = (() => { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; })();
+    const { memoryBlock, notes, useMemory } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud });
     const canSearch = Boolean(settings.get().webSearch);
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
@@ -2934,7 +2891,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // The calendar's contents only with the vault unlocked (or no vault): anyone can chat while it is locked.
     const canCalendar = canAct && gcal.connected && !privateLocked();
     const aware = local && awareOn() && shareWithCloud;
-    const system = systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware, online: useCloud ? cloud.label(cloudProvider) : '' });
+    const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar, aware, memoryBlock, online: useCloud ? cloud.label(cloudProvider) : '' });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -3587,6 +3544,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (!active.size) browser.setWorking(false);
     lastAnswerEnd = Date.now();
     thermal.setBusy(active.size > 0);
+    warmSoon(4000); // only reads again if the instructions changed (a new memory, a habit)
   }
 }
 async function condenseDocuments(history, { plan, reply, signal }) {
@@ -3670,18 +3628,120 @@ async function decideFollowUp(lastAnswer, words, signal, kind = 'follow') {
   try { return JSON.parse(text.trim()).to_aeva !== false; } catch { return true; }
 }
 
-// The decision before an answer (lib/decide.js): { next, query, action }.
-async function decideFirst(question, history, { canAct, canSearch, skills: offer = [] }, signal) {
-  const recent = history.slice(0, -1).slice(-4).map((m) => ({ role: m.role, text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') }));
+// What the decision is told besides the question.
+function decideContext({ canAct, canSearch, skills: offer = [] }) {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   let shown = null;
   try { if (browser.isOpen) { const s = browser.state(); if (/^https?:/.test(s.url || '')) shown = { url: s.url, title: s.title }; } } catch { /* no page */ }
-  const ctx = {
+  return {
     today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, platform: process.platform,
     canAct, canSearch, linksInAeva: settings.get().linksInAeva !== false, browser: shown,
     shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer,
   };
+}
+// What Aeva remembers, for the instructions (memoryBlock: the same for every question unless it
+// names a file in the vault) and for this question only (notes). question '': no notes.
+async function memoryFor(question, { plan, local = true, useCloud = false, shareWithCloud = true }) {
+  const useMemory = Boolean(settings.get().memoryEnabled) && !(local && incognito);
+  let memoryBlock = '';
+  let notes = '';
+  if (useMemory && !vault.exists()) {
+    memoryBlock = 'Memory: the user has not set up their private vault yet, so you cannot remember or save anything. If they ask you to remember or save something, tell them to set up the vault with the lock button at the top of the chat.';
+  } else if (useMemory) {
+    try {
+      memoryBlock = await memory.promptBlock(plan.tierId);
+      if (question) notes = await memory.relevantBlock(question, plan.tierId);
+      // Earlier chats (memory across chats): the exchanges most related to this question.
+      const past = question ? await memory.pastChatsBlock(question, plan.tierId) : '';
+      if (past) { notes = [notes, past].filter(Boolean).join('\n\n'); console.log(`[memory] ${past.split('\n### ').length - 1} earlier exchange(s) added`); }
+    } catch (err) {
+      console.error(`[memory] ${err.message}`);
+    }
+  }
+  // Habits Aeva noticed (lib/habits.js): with the vault open, not in Incognito.
+  if (local && !incognito) {
+    try {
+      const hb = await habits.patternsBlock();
+      if (hb) memoryBlock = [memoryBlock, hb].filter(Boolean).join('\n');
+      const taught = await corrections.block();
+      if (taught) memoryBlock = [memoryBlock, taught].filter(Boolean).join('\n');
+    } catch (err) {
+      console.error(`[habits] ${err.message}`);
+    }
+  }
+  // Online AI without "share my memories": nothing from the vault or what the user is doing.
+  if (!shareWithCloud) { memoryBlock = CLOUD_NO_MEMORY; notes = ''; }
+  // Files and folders in the vault (lib/vaultfiles.js): how to make and change them, and (when
+  // the vault may be shared with this AI) what is there, with the text of files the question names.
+  if (!(local && incognito) && vault.exists()) {
+    if (!vault.unlocked) {
+      memoryBlock = [memoryBlock, 'Files in the vault: the vault is locked, so you can\'t save or change files there now. If the user asks you to save or change a file, tell them to unlock the vault (the lock button at the top) and ask again.'].filter(Boolean).join('\n');
+    } else {
+      try {
+        const small = !useCloud && plan.tier.contextTokens < 8192;
+        const listing = shareWithCloud ? await vaultFiles.promptBlock(question, { maxFiles: small ? 20 : 60, maxChars: useCloud ? 60000 : small ? 2500 : plan.tier.contextTokens >= 16384 ? 14000 : 6000 }) : '';
+        memoryBlock = [memoryBlock, VaultFilesLib.RULES, listing].filter(Boolean).join('\n');
+      } catch (err) {
+        console.error(`[files] ${err.message}`);
+      }
+    }
+  }
+  return { memoryBlock, notes, useMemory };
+}
+// The instructions of an answer. Built here for the questions and for warmPrompts, so both are
+// the same text and the engine can reuse what it has read.
+function instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar, aware, memoryBlock, online = '' }) {
+  return systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware, online });
+}
+
+// Reads the instructions before the first question needs them: the decision's and the answer's
+// take Qwen3.5 9B about 18 s on an M4, and the first question waited for that. Done in the
+// background (a question stops it and goes first) when the model has loaded, the vault is unlocked
+// and after an answer that changed what Aeva remembers; nothing is read twice, nothing is written
+// to the log but the times. With the vault locked only the decision's: the answer's would change
+// at the unlock.
+const warmed = { decide: '', answer: '' };
+let warming = false;
+let warmTimer = null;
+const promptKey = (messages) => require('crypto').createHash('sha256').update(messages[0].content).digest('hex');
+function warmSoon(ms = 1500) {
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => { warmPrompts().catch((err) => console.log(`[engine] could not read the instructions ahead: ${err.message.split('\n')[0]}`)); }, ms);
+}
+async function warmPrompts() {
+  const s = settings.get();
+  if (warming) { warmSoon(3000); return; } // what changed meanwhile (the vault was unlocked) is read next
+  if (state.phase !== 'ready' || engine.sleeping || incognito || s.cloudDefault || s.coolMode || thermal.level === 'hot' || thermal.level === 'critical') return;
+  if (active.size) { warmSoon(5000); return; }
+  warming = true;
+  const gen = bootGen;
+  try {
+    const { plan, hw, inputs } = state;
+    const canSearch = Boolean(s.webSearch);
+    const canAct = Boolean(s.computerActions);
+    const read = async (kind, messages) => {
+      const key = promptKey(messages);
+      if (warmed[kind] === key || gen !== bootGen) return;
+      const t0 = Date.now();
+      await priority.run({ purpose: 'background', messages, maxTokens: 1, thinking: false, temperature: 0 });
+      warmed[kind] = key;
+      console.log(`[engine] read the ${kind === 'decide' ? 'decision' : 'answer'} instructions ahead in ${Date.now() - t0} ms`);
+    };
+    const checkFacts = canSearch && s.factCheck !== false;
+    const offer = s.skillsAuto !== false ? skills.list().filter((x) => x.on) : [];
+    if (checkFacts || canAct || offer.length) await read('decide', Decide.prompt('Hello', [], decideContext({ canAct, canSearch: checkFacts, skills: offer })));
+    if (vault.exists() && !vault.unlocked) return;
+    const { memoryBlock } = await memoryFor('', { plan });
+    const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar: canAct && gcal.connected && !privateLocked(), aware: awareOn(), memoryBlock });
+    await read('answer', buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }], contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens }));
+  } finally { warming = false; }
+}
+
+// The decision before an answer (lib/decide.js): { next, query, action }.
+async function decideFirst(question, history, { canAct, canSearch, skills: offer = [] }, signal) {
+  const recent = history.slice(0, -1).slice(-4).map((m) => ({ role: m.role, text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') }));
+  const ctx = decideContext({ canAct, canSearch, skills: offer });
   let text = '';
   const t0 = Date.now();
   let readTokens = null;
@@ -4583,6 +4643,7 @@ vaultCall('create', async (password) => {
 vaultCall('unlock', async (password) => {
   await vault.unlock(String(password || ''));
   publish({ vault: vaultState(), brief: briefStatus() });
+  warmSoon(); // the answer's instructions, now with what Aeva remembers
   memory.indexNotes().catch(() => {}); // notes added or changed since: find them by meaning too
   applyTailnet(); // Tailscale from the drive needs the vault's key
   privacyChanged();
@@ -4591,6 +4652,7 @@ vaultCall('unlock', async (password) => {
 vaultCall('recover', async (code, password) => {
   await vault.recover(String(code || ''), String(password || ''));
   publish({ vault: vaultState(), brief: briefStatus() });
+  warmSoon();
   applyTailnet();
   privacyChanged();
   return { ok: true };

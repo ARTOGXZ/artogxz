@@ -24,6 +24,15 @@ function freePort() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PROMPT_CACHE_MB = 512;
+// Qwen3.5 can't go back a few words in what it has read, only to a saved snapshot (50 MB each, up
+// to 4 per prompt): its decision prompt takes about 215 MB and its answer prompt about 300 MB, so
+// at 512 MB each pushed the other out and every question was read in full again (measured on an
+// M4: 18 s before the first word, 1.2 s when both fit). Room for both with 16 GB or more.
+const promptCacheMB = (totalRamGB) => (totalRamGB >= 15 ? 1024 : PROMPT_CACHE_MB);
+// A snapshot at least this many tokens after the last (the engine's default is 8192, more than a
+// whole prompt here): when only the end of the instructions changed (a new memory), reading
+// resumes from the snapshot before it (measured: 645 tokens instead of 3,126).
+const CHECKPOINT_STEP = 512;
 
 // llama-server's command line. Two of its memory defaults are turned down:
 // --cache-ram: earlier prompts the engine keeps in RAM to resume instead of reading them again.
@@ -65,14 +74,14 @@ const COMPACT_REFUSED = /flash.?attn|flash.?attention|cache.?type|invalid argume
 //   (POST /slots/0?action=erase, Engine.eraseSlot): the screen guide erases it after each look,
 //   so nothing from the screen stays there or goes into the prompt cache. Aeva never asks the
 //   engine to save anything there.
-function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [], slotDir = null }) {
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [], slotDir = null, cacheMB = PROMPT_CACHE_MB }) {
   // --cors-origins localhost: llama-server answers any web page by default (CORS "*"), so a
   //   site open in any browser on this computer could use the model or read the prompt it is
   //   working on (GET /slots). With "localhost" it refuses requests from other origins. The
   //   API key (LLAMA_API_KEY, set in start()) also keeps out other programs on this computer.
   const args = ['-m', modelPath, '--host', '127.0.0.1', '--port', String(port),
     '-c', String(contextTokens), '-np', '1', '--no-webui', '--alias', 'local',
-    '--cache-ram', String(PROMPT_CACHE_MB), '--ctx-checkpoints', '4', '--cors-origins', 'localhost'];
+    '--cache-ram', String(embedding ? PROMPT_CACHE_MB : cacheMB), '--ctx-checkpoints', '4', '--checkpoint-min-step', String(CHECKPOINT_STEP), '--cors-origins', 'localhost'];
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
@@ -140,11 +149,11 @@ class Engine extends EventEmitter {
     }
   }
 
-  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [] }) {
+  async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [], cacheMB = PROMPT_CACHE_MB }) {
     const port = await freePort();
     const slotDir = path.join(this.logDir, '..', 'runtime-slots');
     try { fs.mkdirSync(slotDir, { recursive: true }); } catch { /* the engine runs without erasing */ }
-    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup, devices, slotDir });
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup, devices, slotDir, cacheMB });
     const seen = []; // log lines until loaded, for readPlacement
     // A new random key each start. It goes in the environment (llama.cpp reads LLAMA_API_KEY),
     // not on the command line, so it isn't in engine.log or the process list.
@@ -385,4 +394,4 @@ async function* parseSse(body) {
   }
 }
 
-module.exports = { Engine, parseSse, freePort, serverArgs, readPlacement, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED, PROMPT_CACHE_MB };
+module.exports = { Engine, parseSse, freePort, serverArgs, readPlacement, COOL, COMPACT, COMPACT_REFUSED, LOOKUP, LOOKUP_REFUSED, PROMPT_CACHE_MB, promptCacheMB, CHECKPOINT_STEP };

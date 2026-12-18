@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld('pai', {
   learnedRemove: (id) => ipcRenderer.invoke('learned:remove', id),
   captureScreen: () => ipcRenderer.invoke('screen:capture'),
   showPoints: (req) => ipcRenderer.invoke('points:show', req),
+  guide: (cmd) => ipcRenderer.invoke('guide:control', cmd),
+  onGuide: on('guide'),
   hidePoints: () => ipcRenderer.send('points:hide'),
   refreshLive: () => ipcRenderer.invoke('live:refresh'),
   searchPlace: (query) => ipcRenderer.invoke('live:search', query),

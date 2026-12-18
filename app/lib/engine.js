@@ -61,7 +61,11 @@ const LOOKUP_REFUSED = /spec|ngram|unknown argument|invalid argument|error while
 const COMPACT = ['-fa', 'on', '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0'];
 const COMPACT_REFUSED = /flash.?attn|flash.?attention|cache.?type|invalid argument|unknown argument|quantiz|error while handling argument/i;
 // devices: engine device ids to put the model on (e.g. ['Vulkan1']); empty lets the engine choose.
-function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [] }) {
+// slotDir: an empty folder the engine needs before it allows erasing its working memory
+//   (POST /slots/0?action=erase, Engine.eraseSlot): the screen guide erases it after each look,
+//   so nothing from the screen stays there or goes into the prompt cache. Aeva never asks the
+//   engine to save anything there.
+function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [], slotDir = null }) {
   // --cors-origins localhost: llama-server answers any web page by default (CORS "*"), so a
   //   site open in any browser on this computer could use the model or read the prompt it is
   //   working on (GET /slots). With "localhost" it refuses requests from other origins. The
@@ -72,6 +76,7 @@ function serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding = fa
   if (embedding) args.push('--embedding', '-b', String(contextTokens), '-ub', String(contextTokens));
   else args.push('--jinja');
   if (mmprojPath) args.push('--mmproj', mmprojPath);
+  if (slotDir && !embedding) args.push('--slot-save-path', slotDir);
   if (devices && devices.length && !embedding) args.push('--device', devices.join(','));
   if (compact && !embedding) args.push(...COMPACT);
   const spec = [];
@@ -137,7 +142,9 @@ class Engine extends EventEmitter {
 
   async startNow({ engineDir, modelPath, mmprojPath, contextTokens, timeoutMs = 15 * 60 * 1000, embedding = false, cool = false, threads = 0, draftPath = null, compact = false, lookup = false, devices = [] }) {
     const port = await freePort();
-    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup, devices });
+    const slotDir = path.join(this.logDir, '..', 'runtime-slots');
+    try { fs.mkdirSync(slotDir, { recursive: true }); } catch { /* the engine runs without erasing */ }
+    const args = serverArgs({ modelPath, mmprojPath, contextTokens, port, embedding, cool, threads, draftPath, compact, lookup, devices, slotDir });
     const seen = []; // log lines until loaded, for readPlacement
     // A new random key each start. It goes in the environment (llama.cpp reads LLAMA_API_KEY),
     // not on the command line, so it isn't in engine.log or the process list.
@@ -193,6 +200,18 @@ class Engine extends EventEmitter {
     this.speculative = draftPath ? await this.readSpeculative() : false;
     this.placement = readPlacement(seen);
     return { port, inputs: this.inputs, speculative: this.speculative, placement: this.placement };
+  }
+
+  // Erases what the engine holds of the last prompt (its working memory for slot 0), so it isn't
+  // kept or put in the prompt cache. Used after each look of the screen guide (lib/guide.js).
+  async eraseSlot() {
+    if (!this.port) return false;
+    try {
+      const res = await fetch(`http://127.0.0.1:${this.port}/slots/0?action=erase`, { method: 'POST', headers: this.headers(), signal: AbortSignal.timeout(5000) });
+      return res.ok;
+    } catch {
+      return false;
+    }
   }
 
   // Whether the helper model is really in use (llama-server's /slots says so per slot). With the
@@ -310,7 +329,7 @@ class Engine extends EventEmitter {
     }
   }
 
-  async *chatNow({ messages, maxTokens, thinking, signal, responseFormat = null, temperature = null }) {
+  async *chatNow({ messages, maxTokens, thinking, signal, responseFormat = null, temperature = null, cachePrompt = true }) {
     const res = await fetch(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
       method: 'POST',
       headers: this.headers({ 'Content-Type': 'application/json' }),
@@ -319,7 +338,7 @@ class Engine extends EventEmitter {
         messages,
         stream: true,
         max_tokens: maxTokens,
-        cache_prompt: true,
+        cache_prompt: cachePrompt,
         chat_template_kwargs: { enable_thinking: Boolean(thinking) },
         ...(responseFormat ? { response_format: responseFormat } : {}),
         ...(temperature != null ? { temperature } : {}),

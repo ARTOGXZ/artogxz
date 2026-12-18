@@ -2903,6 +2903,46 @@ if (pai.onHeadsUp) pai.onHeadsUp((n) => {
   setTimeout(() => { if (current || speaker.pending > 0) speaker.enqueue(n.said); else speaker.speakText(n.said); }, 600);
 });
 
+// The screen guide (main.js, lib/guide.js): each step as a card with Next and Stop, said aloud.
+let guideCard = null;
+function guideCardShow(title, text, { busy = false, final = false } = {}) {
+  if (!guideCard || !guideCard.isConnected) {
+    guideCard = el('div', 'toast guide-card');
+    guideCard.setAttribute('role', 'status');
+    $('#toasts').append(guideCard);
+  }
+  guideCard.replaceChildren();
+  const head = el('div', 'guide-head');
+  head.append(el('strong', null, title));
+  if (busy) head.append(el('span', 'guide-busy', 'Looking…'));
+  guideCard.append(head, el('div', 'guide-text', text));
+  const row = el('div', 'offer-actions');
+  if (!final) {
+    const next = el('button', 'btn', 'Next');
+    next.onclick = () => pai.guide('next');
+    const stop = el('button', 'btn ghost', 'Stop');
+    stop.onclick = () => pai.guide('stop');
+    row.append(next, stop);
+  } else {
+    const ok = el('button', 'btn ghost', 'Close');
+    ok.onclick = () => { guideCard.remove(); guideCard = null; };
+    row.append(ok);
+    setTimeout(() => { if (guideCard) { guideCard.remove(); guideCard = null; } }, 20000);
+  }
+  guideCard.append(row);
+}
+if (pai.onGuide) pai.onGuide((g) => {
+  if (g.type === 'thinking') { if (g.n > 1) guideCardShow(`Step ${g.n}`, 'Looking at the screen…', { busy: true }); return; }
+  if (g.type === 'paused') { guideCardShow(`Step ${g.n}`, 'Paused. Say "next" or press Next when you\'re ready.'); return; }
+  if (g.type === 'ended') { if (guideCard) { guideCard.remove(); guideCard = null; } return; }
+  if (g.type !== 'step') return;
+  guideCardShow(g.done ? 'Guide finished' : `Step ${g.n}`, g.say, { final: g.done });
+  // Said aloud: the user is looking at the other app, not at Aeva.
+  if (settings.speakAnswers !== false || settings.speakVoiceReplies !== false) {
+    if (current || speaker.pending > 0) speaker.enqueue(g.say); else speaker.speakText(g.say);
+  }
+});
+
 // Typing or clicking here means the user is signed in (main.js: the lock state, lib/lockstate.js).
 let activeSent = 0;
 for (const ev of ['keydown', 'pointerdown']) {

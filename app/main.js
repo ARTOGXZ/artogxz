@@ -35,6 +35,7 @@ const SETTINGS_LOCKED = { error: 'Settings are locked. Unlock them with your Aev
 const { AevaBrowser, ACTIONS: BROWSER_ACTIONS, normalizeUrl: normalizeBrowserUrl } = require('./lib/browser');
 const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
+const GuideLib = require('./lib/guide');
 const { Devices } = require('./lib/devices');
 const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
@@ -2592,6 +2593,61 @@ ipcMain.on('win:dragEnd', () => {
 
 ipcMain.handle('screen:capture', () => captureScreen());
 ipcMain.handle('points:show', (_e, req) => showPoints(req || {}));
+
+// ---------- screen guide (lib/guide.js) ----------
+// A screenshot for the guide, taken without hiding Aeva or bringing her to the front, so the user
+// stays in the app they are being guided through. Only the pointer is taken off first. The
+// picture is kept in memory for one look and never written anywhere.
+async function captureScreenQuiet() {
+  if (process.env.PORTABLE_AI_TEST_GUIDE_SHOT) {
+    return { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', display: { id: screen.getPrimaryDisplay().id, bounds: screen.getPrimaryDisplay().bounds }, imageSize: { width: 1, height: 1 } };
+  }
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => {});
+    if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw new Error('macOS needs permission: System Settings → Privacy & Security → Screen Recording → allow Electron, then try again');
+  }
+  const display = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  const scale = display.scaleFactor || 1;
+  const k = Math.min(1, 1600 / (Math.max(display.size.width, display.size.height) * scale));
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: Math.round(display.size.width * scale * k), height: Math.round(display.size.height * scale * k) } });
+  const src = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
+  if (!src || src.thumbnail.isEmpty()) throw new Error('the screen could not be captured');
+  return { url: `data:image/jpeg;base64,${src.thumbnail.toJPEG(80).toString('base64')}`, display: { id: display.id, bounds: display.bounds }, imageSize: src.thumbnail.getSize() };
+}
+async function guideAsk({ goal, done, image, step }) {
+  const { system, text } = GuideLib.prompt({ goal, done, step });
+  let out = '';
+  try {
+    for await (const d of engine.chat({
+      purpose: 'guide', thinking: false, temperature: 0, maxTokens: 160, cachePrompt: false,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: [{ type: 'image_url', image_url: { url: image } }, { type: 'text', text }] }],
+      responseFormat: { type: 'json_schema', json_schema: { name: 'guide', schema: GuideLib.SCHEMA } },
+    })) out += d.content || '';
+  } finally {
+    // Nothing of the screenshot stays in the engine: its working memory is erased after each look.
+    await engine.eraseSlot();
+  }
+  return GuideLib.parseStep(out);
+}
+const guide = new GuideLib.Guide({
+  capture: captureScreenQuiet,
+  ask: guideAsk,
+  show: ({ display, point }) => showPoints({ display, points: [point], seconds: 600 }),
+  hide: () => hidePoints(),
+  idleSeconds: () => (process.env.PORTABLE_AI_TEST_GUIDE_IDLE ? Number(fs.existsSync(process.env.PORTABLE_AI_TEST_GUIDE_IDLE) ? fs.readFileSync(process.env.PORTABLE_AI_TEST_GUIDE_IDLE, 'utf8') : 999) : powerMonitor.getSystemIdleTime()),
+  log: (m) => console.log(m),
+  ...(process.env.PORTABLE_AI_TEST_GUIDE_IDLE ? { quietMs: 600, pollMs: 100, settleMs: 100 } : {}),
+});
+const guideSend = (type, data) => { if (win && !win.isDestroyed()) win.webContents.send('guide', { type, ...data }); };
+guide.on('step', (s) => guideSend('step', s));
+guide.on('thinking', (s) => guideSend('thinking', s));
+guide.on('paused', (s) => guideSend('paused', s));
+guide.on('ended', (s) => guideSend('ended', s));
+ipcMain.handle('guide:control', (_e, cmd) => {
+  if (cmd === 'next') return guide.next();
+  if (cmd === 'stop') return guide.stop('stopped by the user');
+  return guide.state();
+});
 ipcMain.on('points:hide', () => hidePoints());
 
 ipcMain.handle('live:refresh', async () => {
@@ -3132,6 +3188,21 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     // A routine's phrase ("good morning"), said or typed: its steps run, and the answer says how
     // each went. No model needed.
+    // The screen guide (lib/guide.js): "guide me through …" starts it; while it runs, "next" and
+    // "stop" control it. No answer from the model here: the guide talks for itself.
+    if (local && !template) {
+      const quick = (t) => { reply({ type: 'delta', content: t }); reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt }); };
+      if (guide.active && GuideLib.STOP.test(questionText)) { guide.stop('stopped by the user'); quick('Guide stopped.'); return; }
+      if (guide.active && GuideLib.NEXT.test(questionText)) { guide.next(); quick('Looking at the next step…'); return; }
+      const goal = GuideLib.goalOf(questionText);
+      if (goal) {
+        if (!inputs.includes('image')) { quick('To guide you I need to see the screen, and the model running now can\'t see images. Choose Standard or Full mode in Settings → This device.'); return; }
+        guide.start(goal);
+        setMode('orb').catch(() => {}); // out of the way of the screen
+        quick(`I'll guide you through ${goal}, one step at a time: I point to each thing on the screen and say what to do. Do it, and I'll look again. Say "next" if I'm waiting, or "stop" to end. I only point; I won't click anything. The screenshots stay on this computer and are deleted after each look.`);
+        return;
+      }
+    }
     // "Undo that": the newest thing that can be undone, undone (lib/activity.js). No model needed.
     if (local && !template && Activity.isUndoPhrase(questionText)) {
       const e = activity.lastUndoable();

@@ -60,6 +60,12 @@ Take a screenshot (screen button or Ctrl+Shift+S) and ask, for example: *"Where 
 
 The model is asked for `<point x="…" y="…">label</point>` on a 0–1000 scale. The parser (`app/renderer/points.js`) also accepts pixel coordinates, fractions and the `{"point": [y, x]}` style, because small models don't always follow the format. How precisely Gemma 4 points on real screens hasn't been measured yet.
 
+### Step-by-step guide on the screen ("guide me through …")
+
+Say or type "guide me through exporting a PDF in Pages", "walk me through …" or "show me step by step how to …". Aeva moves out of the way (the orb), looks at the screen, points to the next thing to click or type with a labelled dot, and says the step (also in a card with Next and Stop when the panel is open). Once you have used the mouse or keyboard and paused for a moment, she looks again and gives the next step, until the goal is reached (at most 20 steps). Say "next" if she is waiting, "stop" to end; with no input for 3 minutes she pauses. She only points: she never clicks or types for you (app/lib/guide.js).
+
+It needs a model that sees images (Standard or Full mode) and, on a Mac, Screen Recording permission. Each screenshot goes only to the model on this computer, never online, even with Online AI on; it is held in memory for that one look and then dropped, never written to a file, and the engine's working memory is erased after each look (`/slots/0?action=erase`, which is why the engine starts with an empty `--slot-save-path` folder that Aeva never saves to). The log records only the number of steps. How long each look takes on your Mac isn't measured yet: reading a screenshot is the slow part on the 12B.
+
 ### Private vault (password protected)
 
 The **AI Vault** folder on the drive is encrypted. Open it with the lock button in the chat window.

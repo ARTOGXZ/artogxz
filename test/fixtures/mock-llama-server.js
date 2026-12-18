@@ -7,6 +7,8 @@
 const http = require('http');
 
 const args = process.argv.slice(2);
+let erased = 0;
+const guideCalls = [];
 if (args.includes('--list-devices')) {
   console.log('Available devices:');
   const devices = process.env.MOCK_DEVICES || '';
@@ -66,7 +68,7 @@ function toneWav(seconds = 0.2, rate = 24000) {
 const apiKey = process.env.LLAMA_API_KEY || '';
 http.createServer((req, res) => {
   const loaded = Date.now() - started > loadMs;
-  if (apiKey && req.url !== '/health' && req.headers.authorization !== `Bearer ${apiKey}`) {
+  if (apiKey && req.url !== '/health' && !req.url.startsWith('/mock/') && req.headers.authorization !== `Bearer ${apiKey}`) {
     console.error(`refused ${req.method} ${req.url}: no API key`);
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } }));
@@ -88,6 +90,20 @@ http.createServer((req, res) => {
       // MOCK_TTS_REAL: as long as speaking the words would take (0.3 s a word, at most 5 s).
       res.end(process.env.MOCK_TTS_REAL ? toneWav(Math.min(5, Math.max(0.3, String(r.input || '').split(/\s+/).length * 0.3))) : toneWav());
     });
+    return;
+  }
+  // Erasing the working memory (Engine.eraseSlot): only allowed with --slot-save-path, as in llama-server.
+  if (/^\/slots\/0\?action=erase$/.test(req.url) && req.method === 'POST') {
+    if (!args.includes('--slot-save-path')) { res.writeHead(501); res.end('{"error":"start with --slot-save-path"}'); return; }
+    erased++;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ id_slot: 0, n_erased: 1 }));
+    return;
+  }
+  // For tests: how often it was erased, and the guide's requests.
+  if (req.url === '/mock/guide' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ erased, calls: guideCalls }));
     return;
   }
   // Slots: speculative is true when started with a helper model (--spec-draft-model).
@@ -249,6 +265,15 @@ http.createServer((req, res) => {
         if (/You decide whether answering the user needs a check on the web/.test(r.messages[0].content)) {
           const q = (said.match(/The user now asks: (.*)$/s) || [])[1] || '';
           text = /capital|price|ceo/i.test(q) ? JSON.stringify({ search: true, query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' ') }) : '{"search":false,"query":""}';
+        }
+        // The screen guide (lib/guide.js): two steps, then done. It must get the screenshot.
+        if (/You guide the user through a task on their computer/.test(r.messages[0].content)) {
+          const last = r.messages[r.messages.length - 1];
+          const hasImage = Array.isArray(last.content) && last.content.some((p) => p.type === 'image_url' && /^data:image\//.test(p.image_url.url));
+          const n = Number((said.match(/This is step (\d+)/) || [])[1] || 1);
+          const steps = [{ done: false, say: 'Click File.', x: 40, y: 20, label: 'File' }, { done: false, say: 'Click Export.', x: 60, y: 140, label: 'Export' }];
+          text = JSON.stringify(!hasImage ? { done: true, say: 'NO SCREENSHOT' } : n <= steps.length ? steps[n - 1] : { done: true, say: 'The PDF is exported.' });
+          guideCalls.push({ n, cache: r.cache_prompt !== false });
         }
         // The decision before an answer (lib/decide.js): answer, search or a command.
         if (/You decide what an assistant called Aeva does first/.test(r.messages[0].content)) {

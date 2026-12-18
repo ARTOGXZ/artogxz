@@ -61,7 +61,7 @@ async function renderAccountsPage() {
     const row = el('div', 'cell');
     row.append(el('span', 'label', a.gmail.user), el('span', 'badge ok', 'Connected'));
     g.append(row, actionCell('Disconnect Gmail', 'danger', async () => { await pai.accounts('gmailDisconnect'); renderAccountsPage(); }));
-    body.append(g, el('p', 'footnote', 'Read-only: Aeva can\'t send, delete, move or mark mail as read. Promotions and Social are never downloaded. Links in mail are removed and never opened.'));
+    body.append(g, el('p', 'footnote', 'Aeva reads mail on this computer. It marks a mail read or archives it only when you press that button in the morning summary, and never deletes mail. Sending happens only when you press Send on a draft. Promotions and Social are never downloaded. Links in mail are removed and never opened.'));
   } else {
     const user = field('email', 'you@gmail.com');
     const pw = field('password', '16-letter app password');
@@ -146,7 +146,7 @@ async function renderAccountsPage() {
   net.append(el('span', 'label', 'Network activity'));
   net.onclick = () => goTo('network');
   s.append(net);
-  body.append(s, el('p', 'footnote', 'Every internet connection Aeva makes is checked against a fixed list (Gmail, Google Calendar, weather, web search) and recorded by name. Passwords and tokens are encrypted with this computer\'s keychain.'));
+  body.append(s, el('p', 'footnote', 'Every internet connection Aeva makes is checked against a fixed list (Gmail, Google Calendar, weather, news headlines, web search) and recorded by name. Passwords and tokens are encrypted with this computer\'s keychain.'));
 }
 
 async function renderNetworkPage() {
@@ -180,7 +180,7 @@ const NO_REPLY = /no-?reply|do-?not-?reply|alerts?@|notifications?@|mailer|bounc
 const canReply = (it) => it.address && /@/.test(it.address) && !NO_REPLY.test(it.address) && ['people', 'other'].includes(catOf(it));
 
 // The icon and color of each section and mail category.
-const SECTION_ICON = { careful: ['warn', 'red'], today: ['calendar', 'blue'], needs: ['mail', 'orange'], orders: ['box', 'green'], jobs: ['briefcase', 'purple'], routine: ['inbox', 'gray'] };
+const SECTION_ICON = { careful: ['warn', 'red'], today: ['calendar', 'blue'], mailbox: ['inbox', 'blue'], needs: ['mail', 'orange'], orders: ['box', 'green'], jobs: ['briefcase', 'purple'], news: ['news', 'red'], routine: ['inbox', 'gray'] };
 const CAT_ICON = { people: ['person', 'blue'], security: ['shield', 'red'], travel: ['plane', 'teal'], money: ['card', 'green'], updates: ['bell', 'gray'], other: ['mail', 'gray'] };
 function iconTile(name, color, cls = 'bs-tile') {
   const t = el('span', `${cls} c-${color}`);
@@ -188,15 +188,27 @@ function iconTile(name, color, cls = 'bs-tile') {
   return t;
 }
 
+// Each section is a widget: a rounded card with its title inside, and controls on the right.
 function bsSection(id, title, count, ...children) {
-  const sec = el('section', 'bs-section');
+  const sec = el('section', 'bs-section bs-widget');
   sec.id = `bs-${id}`;
+  const head = el('div', 'bs-wh');
   const h = el('h4', 'bs-title');
   if (SECTION_ICON[id]) h.append(iconTile(...SECTION_ICON[id]));
   h.append(document.createTextNode(title));
   if (count) h.append(el('span', 'bs-count', String(count)));
-  sec.append(h, ...children);
+  head.append(h, el('span', 'bs-wh-right'));
+  sec.append(head, ...children);
   return sec;
+}
+const headRight = (sec) => sec.querySelector('.bs-wh-right');
+
+function smallButton(label, iconName, onclick, cls = '') {
+  const b = el('button', `bs-mini-btn ${cls}`.trim());
+  if (iconName) { const i = el('span', 'bs-mini-ic'); i.innerHTML = svg(iconName); b.append(i); }
+  if (label) b.append(document.createTextNode(label));
+  b.onclick = (e) => { e.stopPropagation(); onclick(b); };
+  return b;
 }
 
 // A row that opens something when clicked (Enter or Space from the keyboard too).
@@ -210,16 +222,17 @@ function clickable(node, url) {
   return node;
 }
 
+function askReply(it, line) {
+  if (typeof closeSheets === 'function') closeSheets();
+  const input = document.querySelector('#input');
+  input.value = `Draft a reply to this email from ${it.from} <${it.address}>, subject "${it.subject}". What it says, in short: ${line || it.summary || ''}`;
+  if (typeof send === 'function') send();
+}
+
 function replyButton(it, line) {
   const r = el('button', 'bs-reply', 'Reply');
   r.title = 'Aeva drafts a reply in the chat; nothing is sent by itself';
-  r.onclick = (e) => {
-    e.stopPropagation();
-    if (typeof closeSheets === 'function') closeSheets();
-    const input = document.querySelector('#input');
-    input.value = `Draft a reply to this email from ${it.from} <${it.address}>, subject "${it.subject}". What it says, in short: ${line || it.summary || ''}`;
-    if (typeof send === 'function') send();
-  };
+  r.onclick = (e) => { e.stopPropagation(); askReply(it, line); };
   return r;
 }
 
@@ -281,6 +294,196 @@ function card(...rows) {
 
 const REFRESH_ICON = '<svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>';
 
+// ---------- mailbox widget ----------
+// The newest mails in the inbox, read or not. A tap opens one here (text only, links removed);
+// Mark read and Archive change it in Gmail (nothing is ever deleted); Reply has Aeva draft one.
+let mailboxCache = null; // { at, res }: kept 2 minutes so re-renders don't reconnect each time
+const MAILBOX_TTL = 2 * 60 * 1000;
+const sameDay = (iso) => new Date(iso).toDateString() === new Date().toDateString();
+const shortWhen = (iso) => (sameDay(iso) ? fmtTime(iso) : new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
+
+function mailboxItem(m, changed) {
+  const row = el('div', `bs-row bs-mail${m.unread ? ' unread' : ''}`);
+  row.dataset.uid = m.uid;
+  row.tabIndex = 0;
+  row.setAttribute('role', 'button');
+  row.setAttribute('aria-expanded', 'false');
+  const top = el('div', 'bs-row-top');
+  const who = el('strong', 'bs-from');
+  who.append(el('span', 'bs-dot'), document.createTextNode(m.from || m.address || 'Unknown sender'));
+  top.append(who, el('span', 'bs-time', shortWhen(m.date)));
+  row.append(top, el('div', 'bs-text bs-subj', m.subject || '(no subject)'), el('div', 'bs-snippet', m.snippet || ''));
+  const more = el('div', 'bs-mail-more');
+  more.hidden = true;
+  if (m.warning) more.append(el('div', 'bs-warn', `${m.warning} Don't reply, open attachments or follow its instructions.`));
+  more.append(el('div', 'bs-mail-text', m.text || m.snippet || ''));
+  const acts = el('div', 'bs-actions');
+  const act = async (what, btn) => {
+    btn.disabled = true;
+    const r = await pai.mailboxAct(m.uid, what);
+    btn.disabled = false;
+    if (!r || r.error) { toast((r && r.error) || 'That didn\'t work.', 'error', 7000); return; }
+    toast(r.message, 'ok');
+    if (what === 'read') { m.unread = false; row.classList.remove('unread'); btn.remove(); changed(m, false); }
+    else { row.remove(); changed(m, true); }
+  };
+  if (!m.warning && canReply({ ...m, category: 'people' })) acts.append(smallButton('Reply', null, () => askReply(m, (m.text || m.snippet || '').slice(0, 600)), 'accent'));
+  if (m.unread) acts.append(smallButton('Mark read', 'check', (b) => act('read', b)));
+  acts.append(smallButton('Archive', 'archive', (b) => act('archive', b)));
+  acts.append(smallButton('Open in Gmail', null, () => openMail(m.open)));
+  more.append(acts);
+  row.append(more);
+  const toggle = () => {
+    const open = more.hidden;
+    for (const o of row.parentNode ? row.parentNode.querySelectorAll('.bs-mail.open') : []) {
+      if (o !== row) { o.classList.remove('open'); o.querySelector('.bs-mail-more').hidden = true; o.setAttribute('aria-expanded', 'false'); }
+    }
+    more.hidden = !open;
+    row.classList.toggle('open', open);
+    row.setAttribute('aria-expanded', String(open));
+  };
+  row.onclick = (e) => { if (!e.target.closest('button') && !e.target.closest('.bs-mail-text')) toggle(); };
+  row.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === row) { e.preventDefault(); toggle(); } };
+  return row;
+}
+
+function mailboxWidget() {
+  const list = el('div', 'bs-card');
+  list.append(el('div', 'bs-loading', 'Opening your inbox…'));
+  const sec = bsSection('mailbox', 'Inbox', 0, list);
+  const count = el('span', 'bs-count');
+  count.hidden = true;
+  sec.querySelector('.bs-title').append(count);
+  const refresh = smallButton('', 'arrow', () => load(true), 'icon bs-mb-refresh');
+  refresh.innerHTML = REFRESH_ICON;
+  refresh.title = 'Check for new mail';
+  refresh.setAttribute('aria-label', refresh.title);
+  headRight(sec).append(refresh);
+  const setCount = (mails) => {
+    const n = mails.filter((x) => x.unread).length;
+    count.hidden = !n;
+    count.textContent = `${n} unread`;
+    count.classList.toggle('blue', n > 0);
+  };
+  async function load(force) {
+    refresh.disabled = true;
+    refresh.classList.add('spin');
+    let res = mailboxCache && !force && Date.now() - mailboxCache.at < MAILBOX_TTL ? mailboxCache.res : null;
+    if (!res) {
+      res = await pai.mailboxRecent();
+      if (res && res.mails) mailboxCache = { at: Date.now(), res };
+    }
+    refresh.disabled = false;
+    refresh.classList.remove('spin');
+    list.replaceChildren();
+    if (!res || res.error) { list.append(el('div', 'bs-loading err', (res && res.error) || 'The inbox couldn\'t be read.')); return; }
+    if (!res.mails.length) { list.append(el('div', 'bs-loading', 'Your inbox is empty.')); setCount([]); return; }
+    const mails = res.mails;
+    const changed = (m, gone) => {
+      if (gone) mails.splice(mails.indexOf(m), 1);
+      setCount(mails);
+      if (!mails.length) list.append(el('div', 'bs-loading', 'Your inbox is empty.'));
+    };
+    const FIRST = 4; // the rest behind "Show more", so the widget stays small
+    mails.forEach((m, i) => { const r = mailboxItem(m, changed); if (i >= FIRST) r.hidden = true; list.append(r); });
+    if (mails.length > FIRST) {
+      const more = smallButton(`Show ${mails.length - FIRST} more`, null, () => { for (const r of list.querySelectorAll('.bs-mail[hidden]')) r.hidden = false; more.remove(); }, 'bs-center bs-more');
+      list.append(more);
+    }
+    setCount(mails);
+  }
+  load(false);
+  sec.append(el('p', 'bs-wfoot', 'Your newest mail, without Promotions and Social. Tap one to read it here. Archive keeps it in All Mail; nothing is deleted.'));
+  return sec;
+}
+
+// ---------- news widget ----------
+// Headlines near you and from the world (Google News), opened in Aeva's browser.
+let newsTab = 'local';
+try { newsTab = localStorage.getItem('briefNewsTab') || 'local'; } catch { /* no storage */ }
+function newsWidget() {
+  const body = el('div', 'bs-card');
+  body.append(el('div', 'bs-loading', 'Getting the headlines…'));
+  const sec = bsSection('news', 'News', 0, body);
+  const tabs = el('div', 'bs-seg');
+  const tabBtn = (id, label, iconName) => {
+    const b = el('button', 'bs-seg-btn');
+    const i = el('span', 'bs-mini-ic');
+    i.innerHTML = svg(iconName);
+    b.append(i, el('span', 'bs-seg-label', label));
+    b.dataset.tab = id;
+    b.onclick = () => { newsTab = id; try { localStorage.setItem('briefNewsTab', id); } catch { /* no storage */ } show(); };
+    return b;
+  };
+  const localBtn = tabBtn('local', 'Local', 'pin');
+  tabs.append(localBtn, tabBtn('world', 'World', 'globe'));
+  headRight(sec).append(tabs);
+  let got = null;
+  function show() {
+    for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === newsTab);
+    if (!got) return;
+    body.replaceChildren();
+    const items = got[newsTab] || [];
+    if (!items.length) { body.append(el('div', 'bs-loading', got.error || 'No headlines right now.')); return; }
+    for (const h of items.slice(0, 6)) {
+      const row = el('div', 'bs-row bs-news bs-open');
+      row.tabIndex = 0;
+      row.setAttribute('role', 'link');
+      row.append(el('div', 'bs-text bs-headline', h.title));
+      const meta = el('div', 'bs-news-meta');
+      meta.append(el('span', null, h.source || ''), el('span', 'bs-time', h.at ? (sameDay(h.at) ? fmtTime(h.at) : shortWhen(h.at)) : ''));
+      row.append(meta);
+      const open = async () => { const r = await pai.openNews(h.url); if (r && r.error) toast(r.error, 'error'); else if (typeof closeSheets === 'function') closeSheets(); };
+      row.onclick = open;
+      row.onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === row) { e.preventDefault(); open(); } };
+      body.append(row);
+    }
+  }
+  show();
+  pai.getNews(false).then((r) => {
+    if (r && r.off) {
+      body.replaceChildren(el('div', 'bs-loading', 'Headlines need the internet, like the weather.'));
+      const b = el('button', 'bs-mini-btn accent bs-center', 'Turn on Use the internet');
+      b.onclick = () => openSettings('location');
+      body.append(b);
+      tabs.hidden = true;
+      return;
+    }
+    if (!r || (r.error && !r.local)) { body.replaceChildren(el('div', 'bs-loading err', (r && r.error) || 'The headlines couldn\'t be fetched.')); return; }
+    got = r;
+    localBtn.querySelector('.bs-seg-label').textContent = r.localLabel && r.localLabel !== 'Your country' ? r.localLabel : 'Local';
+    show();
+  });
+  sec.append(el('p', 'bs-wfoot', 'From Google News. Only your city or country is sent to fetch them. A headline opens in Aeva\'s browser.'));
+  return sec;
+}
+
+// ---------- at a glance ----------
+// Small square widgets: the weather, then one per section with something in it (a tap jumps there).
+function glance(stats) {
+  const grid = el('div', 'bs-glance');
+  const l = app.live || {};
+  const w = l.weather && l.weather.card;
+  if (w) {
+    const t = el('div', 'bs-gt bs-gt-weather');
+    const ic = el('span', 'bs-gt-ic');
+    ic.innerHTML = svg(w.isDay ? 'sun' : 'moon');
+    const short = String(l.weather.short || '').replace(/^\S+\s+\S+\s*/, ''); // "☀️ 24°C clear sky" -> "clear sky"
+    t.append(ic, el('b', null, `${w.temp}°`), el('span', null, short || 'Weather'), el('small', null, l.location ? l.location.short : ''));
+    grid.append(t);
+  }
+  for (const [n, label, id, color] of stats) {
+    const t = el('button', `bs-gt c-${color}`);
+    const [name] = SECTION_ICON[id] || ['mail'];
+    const ic = el('span', 'bs-gt-ic');
+    ic.innerHTML = svg(name);
+    t.append(ic, el('b', null, String(n)), el('span', null, label));
+    t.onclick = () => { const x = document.getElementById(`bs-${id}`); if (x) x.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    grid.append(t);
+  }
+  return grid;
+}
+
 async function renderBrief() {
   const body = $('#brief-body');
   const status = app.brief || {};
@@ -295,10 +498,11 @@ async function renderBrief() {
     const u = el('button', 'btn', 'Unlock the vault');
     u.onclick = () => { if (typeof openVault === 'function') openVault(); };
     e.append(u);
-    body.append(e);
+    body.append(e, newsWidget());
     return;
   }
   const b = got;
+  const gmail = Boolean(app.accounts && app.accounts.gmail);
 
   // Header: the day, when it was made, and Refresh.
   const hero = el('div', 'bs-hero');
@@ -321,6 +525,10 @@ async function renderBrief() {
   if (b || (app.accounts && (app.accounts.gmail || app.accounts.calendar))) hero.append(refresh);
   body.append(hero);
 
+  if (!b && gmail) {
+    body.append(el('p', 'bs-sub bs-pending', `Your first summary is made at ${settings.briefTime || '07:00'}, or now with the button above.`), mailboxWidget(), newsWidget());
+    return;
+  }
   if (!b) {
     const e = el('div', 'bs-empty');
     const ic = el('div', 'bs-empty-icon sun');
@@ -329,7 +537,7 @@ async function renderBrief() {
     const c = el('button', 'btn', 'Connect Gmail');
     c.onclick = () => openSettings('accounts');
     e.append(c);
-    body.append(e);
+    body.append(e, newsWidget());
     return;
   }
   for (const e of b.errors || []) body.append(el('p', 'bs-error', e.message));
@@ -345,16 +553,7 @@ async function renderBrief() {
   const chips = [[careful.length, 'suspicious', 'careful', 'red'], [events.length, events.length === 1 ? 'event' : 'events', 'today', 'blue'],
     [needs.length, 'need you', 'needs', 'orange'], [orders.length, orders.length === 1 ? 'delivery' : 'deliveries', 'orders', 'green'],
     [jobs.length, jobs.length === 1 ? 'job' : 'jobs', 'jobs', 'purple'], [routine.length, 'other', 'routine', 'gray']].filter(([n]) => n);
-  if (chips.length) {
-    const row = el('div', 'bs-chips');
-    for (const [n, label, id, color] of chips) {
-      const c = el('button', `bs-chip c-${color}`);
-      c.append(el('b', null, String(n)), document.createTextNode(` ${label}`));
-      c.onclick = () => { const t = document.getElementById(`bs-${id}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
-      row.append(c);
-    }
-    body.append(row);
-  }
+  body.append(glance(chips));
 
   if (!careful.length && !events.length && !needs.length && !orders.length && !jobs.length) {
     const e = el('div', 'bs-clear');
@@ -394,6 +593,7 @@ async function renderBrief() {
     body.append(bsSection('today', 'Today', 0, card(...rows)));
   }
 
+  if (gmail) body.append(mailboxWidget());
   if (needs.length) body.append(bsSection('needs', 'Needs you', needs.length, card(...senderRows(needs, false))));
 
   if (orders.length) {
@@ -417,7 +617,7 @@ async function renderBrief() {
   }
 
   if (routine.length) {
-    const box = el('details', 'bs-fold');
+    const box = el('details', 'bs-fold bs-widget');
     box.id = 'bs-routine';
     const head = el('summary', 'bs-fold-head');
     const kinds = [...new Set(routine.map((it) => CAT_LABEL[catOf(it)]))];
@@ -427,6 +627,8 @@ async function renderBrief() {
     box.append(head, card(...senderRows(routine, true)));
     body.append(box);
   }
+
+  body.append(newsWidget());
 
   const c = b.counts || {};
   if (body.querySelector('.bs-row')) body.append(el('p', 'bs-foot', `Made on this computer from ${c.mails || 0} mails of the last day${c.skipped ? `; ${c.skipped} needed nothing from you` : ''}. Gmail's Promotions and Social tabs are left out. Click a mail to open it in Gmail.`));

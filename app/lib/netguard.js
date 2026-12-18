@@ -8,6 +8,7 @@
 //            search result can't be used to reach the router or other home devices)
 //   google   Google Calendar (sign-in tokens and the Calendar API)
 //   mail     Gmail over IMAP (a TLS socket, checked with allowSocket)
+//   news     headlines for the morning summary (Google News' public RSS feeds)
 // Anything else is refused and logged. The windows themselves may not reach the
 // internet at all (see blockRenderers): only this process talks to the network, so
 // a mail or web page that slipped something into a window still can't send data out.
@@ -23,6 +24,7 @@ const HOSTS = {
   search: ['html.duckduckgo.com', 'en.wikipedia.org'],
   google: ['oauth2.googleapis.com', 'www.googleapis.com'],
   mail: ['imap.gmail.com', 'smtp.gmail.com'],
+  news: ['news.google.com'], // headlines for the morning summary (lib/news.js)
   research: ['export.arxiv.org'], // new papers for digest automations (lib/arxiv.js)
   // Online AI (lib/cloud.js): Anthropic's API, and the OpenAI-compatible services offered by name;
   // the address of another service is added when the user sets it up (main.js).

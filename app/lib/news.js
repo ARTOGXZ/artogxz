@@ -15,15 +15,15 @@ function edition(countryCode) {
   return { hl: `en-${cc}`, gl: cc, ceid: `${cc}:en` };
 }
 
-function feedUrls({ city = '', countryCode = '' } = {}) {
+function feedUrls({ city = '', countryCode = '' } = {}, host = HOST) {
   const e = edition(countryCode);
   const q = (o) => new URLSearchParams(o).toString();
   return {
     // Local: news about the city when one is known, else the country's top stories.
     local: city
-      ? `${HOST}/rss/search?${q({ q: `${city} when:1d`, ...e })}`
-      : `${HOST}/rss?${q(e)}`,
-    world: `${HOST}/rss/headlines/section/topic/WORLD?${q(e)}`,
+      ? `${host}/rss/search?${q({ q: `${city} when:1d`, ...e })}`
+      : `${host}/rss?${q(e)}`,
+    world: `${host}/rss/headlines/section/topic/WORLD?${q(e)}`,
   };
 }
 
@@ -56,8 +56,8 @@ function parseRss(xml, max = 8) {
 }
 
 class News {
-  constructor({ fetchFn, now = () => Date.now(), log = () => {} }) {
-    Object.assign(this, { fetchFn, now, log });
+  constructor({ fetchFn, now = () => Date.now(), log = () => {}, host = HOST }) {
+    Object.assign(this, { fetchFn, now, log, host });
     this.cache = null; // { key, at, local, world }
   }
 
@@ -65,7 +65,7 @@ class News {
   async get(place = {}, { force = false } = {}) {
     const key = `${place.city || ''}|${place.countryCode || ''}`;
     if (!force && this.cache && this.cache.key === key && this.now() - this.cache.at < TTL) return this.cache;
-    const urls = feedUrls(place);
+    const urls = feedUrls(place, this.host);
     const read = async (url) => {
       const res = await this.fetchFn(url);
       if (!res.ok) throw new Error(`the news service answered ${res.status}`);

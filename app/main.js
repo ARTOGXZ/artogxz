@@ -73,6 +73,8 @@ const { StepRunner, MAX_STEPS, hasOutsideContent, deviceAsksFirst } = require('.
 const { HeardFilter, NOTE: HEARD_NOTE } = require('./lib/heard');
 const { readLongDocument } = require('./lib/workflows');
 const { Transcriber } = require('./lib/stt');
+const { News } = require('./lib/news');
+const { Mailbox } = require('./lib/mailbox');
 const { NetGuard, blockRenderers, electronTransport, streamingTransport } = require('./lib/netguard');
 const { SecretFile, electronCipher } = require('./lib/secrets');
 const { MorningBrief, isDue } = require('./lib/brief');
@@ -530,6 +532,7 @@ const guard = new NetGuard({
     google: [process.env.PORTABLE_AI_GOOGLE_TOKEN_URL, process.env.PORTABLE_AI_GOOGLE_API].filter(Boolean).flatMap(testHost),
     mail: [process.env.PORTABLE_AI_IMAP_HOST, process.env.PORTABLE_AI_SMTP_HOST].filter(Boolean),
     research: process.env.PORTABLE_AI_ARXIV ? testHost(process.env.PORTABLE_AI_ARXIV) : [],
+    news: process.env.PORTABLE_AI_NEWS ? testHost(process.env.PORTABLE_AI_NEWS) : [],
     cloud: process.env.PORTABLE_AI_TEST_CLAUDE_URL ? testHost(process.env.PORTABLE_AI_TEST_CLAUDE_URL) : [],
   },
 });
@@ -1287,6 +1290,47 @@ ipcMain.handle('brief:open', (_e, url) => {
   if (!/^https:\/\/mail\.google\.com\/mail\/\?authuser=[^#\s]+#(search\/rfc822msgid%3A[^\s]+|inbox)$/.test(u)) return { error: 'Not a Gmail address.' };
   shell.openExternal(u);
   return { ok: true };
+});
+// Headlines for the morning summary (lib/news.js): only with "Use the internet" on, like the
+// weather; the place is the one the weather uses (a city set by hand, or found from the IP).
+const news = new News({ fetchFn: guard.fetcher('news', privateTransport), log: (m) => console.log(m), ...(process.env.PORTABLE_AI_NEWS ? { host: process.env.PORTABLE_AI_NEWS } : {}) });
+ipcMain.handle('news:get', async (_e, force) => {
+  if (!settings.get().liveInternet) return { off: true };
+  const loc = live.location();
+  const place = loc ? { city: loc.city || '', countryCode: loc.countryCode || '', label: loc.short || '' } : {};
+  try { return await news.get(place, { force: Boolean(force) }); } catch (err) { return { error: err.message }; }
+});
+// A headline opens in Aeva's browser: only an address from the headlines just shown.
+ipcMain.handle('news:open', async (_e, url) => {
+  const u = String(url || '');
+  const c = news.cache;
+  if (!c || ![...c.local, ...c.world].some((h) => h.url === u)) return { error: 'Not a headline.' };
+  await openLinkClicked(u); // Aeva's browser (or the default browser if links open there)
+  return { ok: true };
+});
+
+// The mailbox in the morning summary (lib/mailbox.js): the newest mails, read in Aeva, marked
+// read or archived on a press. Mail is private: only while the vault is unlocked (or there is none).
+const mailbox = new Mailbox({ accounts, guard, imap: imapOptions, log: (m) => console.log(m) });
+const mailboxUids = new Set(); // what was last shown: only those can be acted on
+ipcMain.handle('mailbox:recent', async () => {
+  if (briefLocked()) return { locked: true };
+  if (!accounts.get('gmail')) return { none: true };
+  try {
+    const mails = await mailbox.recent(8);
+    mailboxUids.clear();
+    for (const m of mails) mailboxUids.add(m.uid);
+    return { mails };
+  } catch (err) { return { error: err.message }; }
+});
+ipcMain.handle('mailbox:act', async (_e, uid, what) => {
+  if (briefLocked()) return { error: 'Unlock the vault first.' };
+  if (!mailboxUids.has(Number(uid))) return { error: 'That mail isn\'t in the list any more. Refresh it.' };
+  try {
+    const r = await mailbox.act(Number(uid), String(what));
+    if (what === 'archive') mailboxUids.delete(Number(uid));
+    return r;
+  } catch (err) { return { error: err.message }; }
 });
 ipcMain.handle('net:recent', () => guard.recent.slice(-40).reverse());
 

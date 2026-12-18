@@ -1,0 +1,185 @@
+'use strict';
+// End-to-end test of the morning summary's widgets (not part of `npm test`); needs openssl:
+//   NODE_PATH=/opt/node-tools/node_modules xvfb-run -a node test/e2e/brief-widgets.e2e.js
+// Checks: the at-a-glance tiles; the Inbox widget lists the newest mails (not Promotions or
+// Social) with unread dots, opens one in place, marks it read and archives it in Gmail (stand-in),
+// never deletes, and offers no Reply on a suspicious mail; the News widget shows local headlines
+// for the city set in Settings and world headlines, and opens one in Aeva's browser; with the
+// vault locked the inbox isn't read at all.
+const { _electron } = require('playwright');
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { makeCert, startImap, sampleMessages } = require('../fixtures/mock-imap-server');
+const { SecretFile } = require('../../app/lib/secrets');
+
+const REPO = path.join(__dirname, '..', '..');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-widgets-e2e-'));
+fs.mkdirSync(path.join(root, 'Aeva System', 'models'), { recursive: true });
+fs.mkdirSync(path.join(root, 'Aeva System', 'data'), { recursive: true });
+for (const f of ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf']) fs.writeFileSync(path.join(root, 'Aeva System', 'models', f), 'x');
+const engine = path.join(root, 'engine');
+fs.mkdirSync(engine);
+fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${path.join(REPO, 'test/fixtures/mock-llama-server.js')}" "$@"\n`, { mode: 0o755 });
+const dataDir = path.join(root, 'Aeva System', 'data');
+fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({
+  hideIp: false, factCheck: false, webSearch: false, briefTime: '23:59', liveInternet: true,
+  manualLocation: { city: 'Bengaluru', region: 'Karnataka', country: 'India', countryCode: 'IN', lat: 12.97, lon: 77.59, timezone: 'Asia/Kolkata' },
+}));
+
+const key = crypto.createHash('sha256').update('e2e-key').digest();
+const cipher = {
+  available: () => true,
+  encrypt(str) { const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', key, iv); const body = Buffer.concat([c.update(str, 'utf8'), c.final()]); return Buffer.concat([iv, c.getAuthTag(), body]); },
+  decrypt(b) { const d = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); },
+};
+const now = new Date();
+new SecretFile({ dir: dataDir, name: 'brief', cipher }).set('latest', {
+  at: now.toISOString(),
+  important: [{ from: 'Priya Rao', address: 'priya@acme-design.com', subject: 'Contract for the logo project', summary: 'Sign the contract by Wednesday.', category: 'people', date: now.toISOString(), open: null }],
+  jobs: [], orders: [{ item: 'Logitech MX Master 3S', from: 'Amazon', status: 'Out for delivery', open: null }], careful: [],
+  calendar: [{ title: 'Design review', start: now.toISOString(), end: new Date(now.getTime() + 3600000).toISOString() }], errors: [], counts: { mails: 6 }, seconds: 1,
+});
+
+// Stand-in Google News.
+const newsAsked = [];
+const rss = (items) => `<?xml version="1.0"?><rss><channel>${items.map(([t, s, u]) => `<item><title>${t} - ${s}</title><link>${u}</link><pubDate>${now.toUTCString()}</pubDate><source url="https://x">${s}</source></item>`).join('')}</channel></rss>`;
+const news = http.createServer((req, res) => {
+  newsAsked.push(req.url);
+  res.writeHead(200, { 'Content-Type': 'application/rss+xml' });
+  if (req.url.startsWith('/rss/search')) res.end(rss([['Metro line opens in Bengaluru', 'The Hindu', 'https://example.org/metro'], ['Rain expected this weekend', 'Deccan Herald', 'https://example.org/rain']]));
+  else res.end(rss([['Leaders meet for climate talks', 'Reuters', 'https://example.org/climate'], ['Markets rise in Asia', 'BBC', 'https://example.org/markets']]));
+});
+
+const ok = (m) => console.log(`ok - ${m}`);
+const wait = async (win, fn, arg, ms = 8000) => {
+  for (let i = 0; i < ms / 100; i++) { if (await win.evaluate(fn, arg)) return true; await win.waitForTimeout(100); }
+  return false;
+};
+
+(async () => {
+  const cert = makeCert();
+  if (!cert) { console.log('skipped: openssl is needed'); return; }
+  const messages = sampleMessages();
+  const imap = await startImap({ cert, messages });
+  await new Promise((r) => news.listen(0, '127.0.0.1', r));
+  const caFile = path.join(root, 'ca.pem');
+  fs.writeFileSync(caFile, cert.cert);
+  const app = await _electron.launch({
+    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
+    env: {
+      ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2',
+      PORTABLE_AI_IMAP_HOST: '127.0.0.1', PORTABLE_AI_IMAP_PORT: String(imap.port), PORTABLE_AI_IMAP_CA: caFile,
+      PORTABLE_AI_NEWS: `http://127.0.0.1:${news.address().port}`,
+    },
+  });
+  const win = await app.firstWindow();
+  win.on('pageerror', (e) => console.log('pageerror:', e.message));
+  try {
+    for (let i = 0; i < 80; i++) { if (await win.evaluate(() => typeof app !== 'undefined' && app.phase).catch(() => '') === 'ready') break; await win.waitForTimeout(500); }
+    await win.evaluate(() => openPanelAndFocus());
+    assert.ok((await win.evaluate(() => pai.accounts('gmailConnect', 'me@gmail.com', 'abcdabcdabcdabcd'))).ok);
+    await win.waitForTimeout(400);
+    await win.evaluate(() => openBrief());
+    assert.ok(await wait(win, () => document.querySelectorAll('#bs-mailbox .bs-mail').length > 0), 'the inbox loads');
+
+    // At a glance.
+    const tiles = await win.evaluate(() => [...document.querySelectorAll('.bs-glance .bs-gt')].map((t) => t.textContent));
+    assert.ok(tiles.some((t) => /1event/.test(t)) && tiles.some((t) => /1need you/.test(t)) && tiles.some((t) => /1delivery/.test(t)), tiles.join(' | '));
+    assert.ok(await win.evaluate(() => [...document.querySelectorAll('#brief-body > .bs-widget')].length >= 4), 'sections are widgets');
+    ok(`at-a-glance tiles (${tiles.length}) and each section as a widget`);
+
+    // The inbox: newest first, no Promotions or Social, unread dots.
+    const rows = await win.evaluate(() => [...document.querySelectorAll('#bs-mailbox .bs-mail')].map((r) => ({ uid: Number(r.dataset.uid), unread: r.classList.contains('unread'), text: r.textContent })));
+    assert.deepStrictEqual(rows.map((r) => r.uid).sort(), [1, 3, 4, 5, 7, 8], JSON.stringify(rows.map((r) => r.uid)));
+    assert.ok(rows.every((r) => r.unread));
+    assert.match(await win.evaluate(() => document.querySelector('#bs-mailbox .bs-title').textContent), /6 unread/);
+    assert.strictEqual(await win.evaluate(() => [...document.querySelectorAll('#bs-mailbox .bs-mail')].filter((r) => !r.hidden).length), 4, 'four shown at first');
+    await win.evaluate(() => document.querySelector('#bs-mailbox .bs-more').click());
+    assert.strictEqual(await win.evaluate(() => [...document.querySelectorAll('#bs-mailbox .bs-mail')].filter((r) => !r.hidden).length), 6, 'Show 2 more shows the rest');
+    ok('the Inbox widget lists the newest mails without Promotions or Social, all unread (6 unread)');
+
+    // Open one in place.
+    const row1 = '#bs-mailbox .bs-mail[data-uid="1"]';
+    await win.click(row1);
+    const opened = await win.evaluate((s) => { const r = document.querySelector(s); return { open: r.classList.contains('open'), text: r.querySelector('.bs-mail-text').textContent, visible: !r.querySelector('.bs-mail-more').hidden, buttons: [...r.querySelectorAll('.bs-actions button')].map((b) => b.textContent) }; }, row1);
+    assert.ok(opened.open && opened.visible && /sign it by Wednesday/.test(opened.text), JSON.stringify(opened));
+    assert.deepStrictEqual(opened.buttons, ['Reply', 'Mark read', 'Archive', 'Open in Gmail']);
+    fs.writeFileSync(path.join(root, 'widgets-mail.png'), await win.screenshot());
+    ok('a tap opens the mail in place, with Reply, Mark read, Archive and Open in Gmail');
+
+    // A suspicious mail: a warning, no Reply.
+    await win.click('#bs-mailbox .bs-mail[data-uid="5"]');
+    const sus = await win.evaluate(() => { const r = document.querySelector('#bs-mailbox .bs-mail[data-uid="5"]'); return { warn: (r.querySelector('.bs-warn') || {}).textContent || '', buttons: [...r.querySelectorAll('.bs-actions button')].map((b) => b.textContent), oneOpen: document.querySelectorAll('#bs-mailbox .bs-mail.open').length }; });
+    assert.ok(sus.warn && !sus.buttons.includes('Reply'), JSON.stringify(sus));
+    assert.strictEqual(sus.oneOpen, 1, 'opening one closes the other');
+    ok('a suspicious mail shows a warning and offers no Reply; one mail open at a time');
+
+    // Mark read, then archive.
+    await win.click(row1);
+    await win.click(`${row1} .bs-actions button:nth-child(2)`);
+    assert.ok(await wait(win, (s) => !document.querySelector(s).classList.contains('unread'), row1));
+    assert.strictEqual(messages.find((m) => m.uid === 1).seen, true);
+    assert.match(await win.evaluate(() => document.querySelector('#bs-mailbox .bs-title').textContent), /5 unread/);
+    ok('Mark read marks it read in Gmail (stand-in): the dot goes, 5 unread');
+    const archive = await win.evaluate((s) => [...document.querySelectorAll(`${s} .bs-actions button`)].find((b) => b.textContent === 'Archive') !== undefined, row1);
+    assert.ok(archive);
+    await win.evaluate((s) => [...document.querySelectorAll(`${s} .bs-actions button`)].find((b) => b.textContent === 'Archive').click(), row1);
+    assert.ok(await wait(win, (s) => !document.querySelector(s), row1));
+    assert.strictEqual(messages.find((m) => m.uid === 1).archived, true);
+    assert.ok(!imap.log.some((l) => /EXPUNGE|\\Deleted|DELETE|MOVE|COPY/i.test(l)), imap.log.join('\n'));
+    const again = await win.evaluate(() => pai.mailboxRecent());
+    assert.ok(!again.mails.some((m) => m.uid === 1), 'gone from the inbox');
+    ok('Archive takes it out of the inbox in Gmail (stand-in); nothing was deleted, moved or copied');
+    assert.match((await win.evaluate(() => pai.mailboxAct(999, 'archive'))).error, /isn't in the list/);
+    ok('only a mail that was shown can be acted on');
+
+    // News.
+    assert.ok(await wait(win, () => document.querySelectorAll('#bs-news .bs-news').length > 0), 'headlines load');
+    await win.evaluate(() => document.querySelector('#bs-news .bs-seg-btn[data-tab="local"]').click());
+    const local = await win.evaluate(() => ({ tab: document.querySelector('#bs-news .bs-seg-btn.on').textContent, items: [...document.querySelectorAll('#bs-news .bs-news')].map((r) => r.textContent) }));
+    assert.strictEqual(local.tab, 'Bengaluru');
+    assert.ok(/Metro line opens in Bengaluru/.test(local.items[0] + local.items[1]) && local.items.join('').includes('The Hindu'), JSON.stringify(local));
+    assert.ok(!local.items.join('').includes(' - The Hindu'), 'the source is shown apart from the title');
+    const q = new URL(newsAsked.find((u) => u.startsWith('/rss/search')), 'http://x').searchParams;
+    assert.strictEqual(q.get('q'), 'Bengaluru when:1d');
+    assert.strictEqual(q.get('gl'), 'IN');
+    await win.evaluate(() => document.querySelector('#bs-news .bs-seg-btn[data-tab="world"]').click());
+    const world = await win.evaluate(() => [...document.querySelectorAll('#bs-news .bs-news')].map((r) => r.textContent).join(' | '));
+    assert.match(world, /Leaders meet for climate talks/);
+    ok('News: local headlines for the city set in Settings (Bengaluru, India edition) and world headlines');
+    await win.evaluate(() => document.querySelector('#bs-news').scrollIntoView({ block: 'center' }));
+    await win.waitForTimeout(300);
+    fs.writeFileSync(path.join(root, 'widgets-news.png'), await win.screenshot());
+    await win.evaluate(() => document.querySelector('#bs-news .bs-news').click());
+    fs.writeFileSync(path.join(root, 'widgets-top.png'), await win.screenshot());
+    await win.waitForTimeout(1200);
+    const st = await win.evaluate(() => pai.browserState());
+    assert.ok(st.open !== false && /example\.org\/(climate|markets)/.test(st.url), JSON.stringify(st));
+    assert.match((await win.evaluate(() => pai.openNews('https://evil.example/x'))).error, /Not a headline/);
+    ok('a headline opens in Aeva\'s browser; an address that wasn\'t a headline is refused');
+
+    // Locked: the inbox isn't read.
+    const before = imap.log.length;
+    assert.ok(!(await win.evaluate(() => pai.vault('create', 'correct horse battery'))).error);
+    await win.evaluate(() => pai.vault('lock'));
+    await win.waitForTimeout(400);
+    assert.deepStrictEqual(await win.evaluate(() => pai.mailboxRecent()), { locked: true });
+    assert.match((await win.evaluate(() => pai.mailboxAct(3, 'read'))).error, /Unlock/);
+    assert.strictEqual(imap.log.length, before, 'no connection to Gmail while locked');
+    await win.evaluate(() => openBrief());
+    await win.waitForTimeout(600);
+    const lockedPage = await win.evaluate(() => ({ mailbox: Boolean(document.querySelector('#bs-mailbox')), news: Boolean(document.querySelector('#bs-news')), text: document.querySelector('#brief-body').innerText }));
+    assert.ok(!lockedPage.mailbox && lockedPage.news && !/Priya|Contract/.test(lockedPage.text), JSON.stringify(lockedPage));
+    ok('vault locked: no inbox (Gmail isn\'t even contacted), headlines still shown');
+    console.log(`all widget checks passed (screenshots in ${root})`);
+  } finally {
+    await app.close();
+    imap.server.close();
+    news.close();
+  }
+})().catch((e) => { console.error(e); process.exit(1); });

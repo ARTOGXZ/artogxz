@@ -49,20 +49,31 @@ function startImap({ cert, user = 'me@gmail.com', password = 'abcdabcdabcdabcd',
           sock.write(authed ? `${tag} OK LOGIN completed\r\n` : `${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n`);
         } else if (!authed && cmd !== 'LOGOUT') {
           sock.write(`${tag} BAD Not logged in\r\n`);
+        } else if (cmd === 'SELECT') {
+          sock.write(`* ${messages.length} EXISTS\r\n${tag} OK [READ-WRITE] INBOX selected. (Success)\r\n`);
+        } else if (cmd === 'UID' && /^STORE /i.test(args)) {
+          // Marking read (+FLAGS (\Seen)) and archiving (-X-GM-LABELS (\Inbox)), as lib/mailbox.js sends.
+          const uid = Number(args.split(' ')[1]);
+          const m = messages.find((x) => x.uid === uid);
+          if (m && /\+FLAGS(\.SILENT)? \(\\Seen\)/i.test(args)) m.seen = true;
+          if (m && /-X-GM-LABELS(\.SILENT)? \(\\Inbox\)/i.test(args)) m.archived = true;
+          sock.write(m ? `${tag} OK STORE completed\r\n` : `${tag} NO No such message\r\n`);
         } else if (cmd === 'EXAMINE') {
           sock.write(`* ${messages.length} EXISTS\r\n* OK [READ-ONLY] ok\r\n${tag} OK [READ-ONLY] INBOX selected. (Success)\r\n`);
         } else if (cmd === 'UID' && /^SEARCH X-GM-RAW /i.test(args)) {
           const q = args.replace(/^SEARCH X-GM-RAW /i, '').replace(/^"|"$/g, '');
           const hours = /newer_than:(\d+)d/.test(q) ? Number(q.match(/newer_than:(\d+)d/)[1]) * 24 : Infinity;
           const excluded = [...q.matchAll(/-category:(\w+)/g)].map((m) => m[1]);
-          const hit = messages.filter((m) => m.ageHours <= hours && !excluded.includes(m.category)).map((m) => m.uid);
+          const inbox = /in:inbox/.test(q);
+          const hit = messages.filter((m) => m.ageHours <= hours && !excluded.includes(m.category) && !(inbox && m.archived)).map((m) => m.uid);
           sock.write(`* SEARCH ${hit.join(' ')}\r\n${tag} OK SEARCH completed (Success)\r\n`);
         } else if (cmd === 'UID' && /^FETCH /i.test(args)) {
           const set = args.split(' ')[1].split(',').map(Number);
           const max = Number((args.match(/<0\.(\d+)>/) || [0, 1e9])[1]);
           for (const m of messages.filter((x) => set.includes(x.uid))) {
             const body = Buffer.from(m.raw, 'utf8').subarray(0, max);
-            sock.write(`* ${m.uid} FETCH (UID ${m.uid} X-GM-MSGID ${1000 + m.uid} X-GM-THRID ${2000 + m.uid} X-GM-LABELS ("\\\\Inbox") INTERNALDATE "17-Nov-2026 07:00:00 +0530" BODY[]<0> {${body.length}}\r\n`);
+            const flags = /\bFLAGS\b/.test(args.replace(/X-GM-LABELS/g, '')) ? ` FLAGS (${m.seen ? '\\Seen' : ''})` : '';
+            sock.write(`* ${m.uid} FETCH (UID ${m.uid}${flags} X-GM-MSGID ${1000 + m.uid} X-GM-THRID ${2000 + m.uid} X-GM-LABELS ("\\\\Inbox") INTERNALDATE "17-Nov-2026 07:00:00 +0530" BODY[]<0> {${body.length}}\r\n`);
             sock.write(body);
             sock.write(')\r\n');
           }

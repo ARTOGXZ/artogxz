@@ -486,6 +486,10 @@ http.createServer((req, res) => {
       if (/<message_draft kind="email"/.test(r.messages[0].content) && /write an email to (\S+@\S+)/i.test(asked)) {
         text = `Here is a draft.\n<message_draft kind="email" to="${asked.match(/write an email to (\S+@\S+)/i)[1]}" subject="Friday review">Hi Sam,\n\nSee you at the review on Friday at 3.\n\nArto</message_draft>`;
       }
+      // A mail "to my manager" with no address: the model makes one up (as Qwen did); the app must drop it.
+      if (/<message_draft kind="email"/.test(r.messages[0].content) && /mail to (?:my )?manager/i.test(asked)) {
+        text = 'Drafted.\n<message_draft kind="email" to="your_manager@cred.com" subject="Sick Leave Application">Dear [Manager\'s Name],\n\nI am unwell today.\n\nRegards,\n[Your Name]</message_draft>';
+      }
       if (/<message_draft kind="email"/.test(r.messages[0].content) && /whatsapp/i.test(asked) && /draft/i.test(asked)) {
         text = 'Sure.\n<message_draft kind="whatsapp" to="+91 98765 43210">Running 10 minutes late!</message_draft>';
       }

@@ -93,7 +93,8 @@ async function ask(win, text) {
   const e = await ask(win, 'write an email to sam@example.com about the review on Friday');
   assert.match(e.text, /<message_draft kind="email" to="sam@example.com"/);
   const shown = await win.evaluate(() => document.querySelector('.msg:last-child .bubble').textContent);
-  assert.match(shown, /Email to sam@example\.com: “Friday review”, drafted below/);
+  assert.match(shown, /Email: “Friday review”, drafted below/);
+  assert.strictEqual(await win.evaluate(() => document.querySelector('.msg:last-child .message-card input').value), 'sam@example.com', 'an address the user gave is kept');
   assert.doesNotMatch(shown, /See you at the review/);
   const card = '.msg:last-child .message-card';
   assert.strictEqual(await win.evaluate((c) => document.querySelector(`${c} textarea`).value, card), 'Hi Sam,\n\nSee you at the review on Friday at 3.\n\nArto');
@@ -113,6 +114,15 @@ async function ask(win, text) {
   assert.match(act[0].label, /^Send an email to sam@example\.com: Friday review/);
   ok('Send sent the edited email from Gmail (stand-in), the card says so, and it is in Activity');
 
+  // No address given: the one the model made up is dropped, and the gaps it left are listed.
+  await ask(win, 'write a mail to manager for a sick leave due to headache');
+  const inv = await win.evaluate(() => { const c = document.querySelector('.msg:last-child .message-card'); return { to: c.querySelector('input').value, text: c.innerText, line: document.querySelector('.msg:last-child .bubble').textContent }; });
+  assert.strictEqual(inv.to, '');
+  assert.match(inv.text, /You didn't give an address, so I left it empty rather than guess/);
+  assert.match(inv.text, /Fill in: \[Manager's Name\], \[Your Name\]/);
+  assert.doesNotMatch(inv.line, /cred\.com|manager@/);
+  ok('an address the user never gave (the model wrote your_manager@cred.com) is left empty, with a note; the gaps are listed');
+
   const e2 = await ask(win, 'write an email to sam@example.com about the review on Friday');
   await win.click('.msg:last-child .message-card .btn.ghost');
   await win.waitForTimeout(1500);
@@ -121,7 +131,7 @@ async function ask(win, text) {
   assert.strictEqual(g.searchParams.get('to'), 'sam@example.com');
   ok('"Open in Gmail" opened the compose page in Aeva\'s browser, filled in');
 
-  await ask(win, 'draft a whatsapp to Ravi saying I am late');
+  await ask(win, 'draft a whatsapp to Ravi on +91 98765 43210 saying I am late');
   await win.click('.msg:last-child .message-card .btn:not(.ghost)');
   await win.waitForTimeout(1500);
   const w = new URL((await win.evaluate(() => pai.browserState())).url);

@@ -114,6 +114,13 @@ class ImapClient {
     return exists ? Number(exists[1]) : 0;
   }
 
+  // Read-write (for marking read or archiving, lib/mailbox.js). Returns the message count.
+  async select(mailbox = 'INBOX') {
+    const lines = await this.command(`SELECT ${quote(mailbox)}`);
+    const exists = lines.map((r) => r.line.match(/^\* (\d+) EXISTS/i)).find(Boolean);
+    return exists ? Number(exists[1]) : 0;
+  }
+
   // Gmail search syntax, e.g. 'in:inbox newer_than:1d -category:promotions'. Returns UIDs.
   async search(gmailQuery) {
     const lines = await this.command(`UID SEARCH X-GM-RAW ${quote(gmailQuery)}`);
@@ -126,10 +133,11 @@ class ImapClient {
   }
 
   // The first maxBytes of each mail, without marking anything read.
-  async fetch(uids, maxBytes = 200000) {
+  // flags: also the mail's flags (\Seen when read), for the mailbox preview.
+  async fetch(uids, maxBytes = 200000, { flags = false } = {}) {
     if (!uids.length) return [];
     const set = uids.map((n) => String(Math.floor(Number(n)))).join(',');
-    const lines = await this.command(`UID FETCH ${set} (UID X-GM-MSGID X-GM-THRID X-GM-LABELS INTERNALDATE BODY.PEEK[]<0.${Math.floor(maxBytes)}>)`);
+    const lines = await this.command(`UID FETCH ${set} (UID${flags ? ' FLAGS' : ''} X-GM-MSGID X-GM-THRID X-GM-LABELS INTERNALDATE BODY.PEEK[]<0.${Math.floor(maxBytes)}>)`);
     const out = [];
     for (const r of lines) {
       if (!/^\* \d+ FETCH/i.test(r.line)) continue;
@@ -137,11 +145,13 @@ class ImapClient {
       const msgid = r.line.match(/\bX-GM-MSGID (\d+)/i);
       const date = r.line.match(/\bINTERNALDATE "([^"]+)"/i);
       const labels = r.line.match(/\bX-GM-LABELS \(([^)]*)\)/i);
+      const fl = r.line.match(/\bFLAGS \(([^)]*)\)/i);
       out.push({
         uid: uid ? Number(uid[1]) : null,
         gmailId: msgid ? msgid[1] : null,
         date: date ? new Date(date[1].replace(/^(\d+)-(\w+)-(\d+)/, '$2 $1 $3')) : null,
         labels: labels ? labels[1].match(/"[^"]*"|\S+/g) || [] : [],
+        flags: fl ? fl[1].split(/\s+/).filter(Boolean) : [],
         raw: r.literals[0] || Buffer.alloc(0),
       });
     }

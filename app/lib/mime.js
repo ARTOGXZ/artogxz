@@ -48,9 +48,17 @@ function decodeWords(s) {
     });
 }
 
+// Headers are read byte for byte (latin1). Many senders put UTF-8 straight into them (₹, é)
+// instead of =?utf-8?…?= words: read those bytes as UTF-8, unless they aren't valid UTF-8.
+function headerText(text) {
+  const s = String(text);
+  if (!/[\x80-\xff]/.test(s)) return s;
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(s, 'latin1')); } catch { return s; }
+}
+
 function parseHeaders(text) {
   const headers = {};
-  const unfolded = String(text).replace(/\r?\n[ \t]+/g, ' ');
+  const unfolded = headerText(text).replace(/\r?\n[ \t]+/g, ' ');
   for (const line of unfolded.split(/\r?\n/)) {
     const i = line.indexOf(':');
     if (i <= 0) continue;
@@ -195,7 +203,7 @@ function parseMessage(raw, { maxChars = 4000 } = {}) {
   return {
     from,
     subject,
-    date: headers.date ? new Date(headers.date[0]) : null,
+    date: headers.date && !Number.isNaN(Date.parse(headers.date[0])) ? new Date(headers.date[0]) : null,
     messageId: String((headers['message-id'] || [])[0] || '').replace(/[<>\s]/g, ''),
     text,
     warning: senderWarning(headers, from),

@@ -585,11 +585,15 @@ class Actions extends EventEmitter {
   }
 
   cancelTimer(label) {
-    const want = String(label || '').trim().toLowerCase();
+    let want = String(label || '').trim().toLowerCase().replace(/^(the|my|all( (of )?(the|my))?|every|both)\s+/, '').trim();
     const all = [...this.timers.values()];
+    // A kind instead of a name ("reminder", "all timers"): every one of that kind.
+    const kind = { timer: 'timer', timers: 'timer', reminder: 'remind', reminders: 'remind' }[want] || '';
+    const named = kind && !all.some((t) => (t.label || t.text || '').toLowerCase().includes(want));
+    if (named || /^(all|everything|them all|all of them)$/.test(want)) want = '';
     // "Cancel the timer" names none: the timers, not the reminders too (those only when there is
     // no timer it could mean).
-    const only = !want && all.some((t) => t.kind === 'timer') ? 'timer' : '';
+    const only = named ? kind : !want && !String(label || '').trim().match(/^(all|everything)/i) && all.some((t) => t.kind === 'timer') ? 'timer' : '';
     const gone = { timer: 0, remind: 0 };
     for (const t of all) {
       if (only ? t.kind !== only : want && !(t.label || t.text).toLowerCase().includes(want)) continue;

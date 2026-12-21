@@ -78,7 +78,7 @@ function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false
     platform === 'darwin'
       ? '<do action="remind" app="Figma" text="Export the icons"/>  a reminder for when the user next opens an app; <do action="remind" when="back" text="Call Sam"/>  for when they are next back at the computer after being away'
       : '<do action="remind" when="back" text="Call Sam"/>  a reminder for when the user is next back at the computer after being away',
-    '<do action="cancel_timer" label="Tea"/>  cancel a timer or reminder (no label: all)',
+    '<do action="cancel_timer" label="Tea"/>  cancel a timer or reminder by its name or words (label="reminder": the reminders; label="all": every timer and reminder; no label: the timers)',
     '<do action="media" command="play"/>  music: play, pause, toggle, next or previous',
     '<do action="volume" level="40"/>  sound volume 0-100; or change="up" / change="down"; or mute="true" / mute="false"',
     ...extra,

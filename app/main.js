@@ -46,7 +46,7 @@ const { HoldUp } = require('./lib/holdup');
 const MemUse = require('./lib/memuse');
 const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
-const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule, textTokens } = require('./lib/prompt');
+const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule, textTokens, TOKEN_MARGIN, messagesTokens } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
 const Retry = require('./lib/retry');
 const { Situation, refersToScreen, refersToScreenLoosely, refersToClipboard } = require('./lib/situation');
@@ -3019,9 +3019,26 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const workChars = (share) => {
       const t = String((work && work.text) || '');
       const perToken = t ? t.length / Math.max(1, textTokens(t)) : 3.5;
-      return Math.max(1500, Math.floor(plan.tier.contextTokens * share * perToken));
+      return Math.max(share <= 0.05 ? 600 : 1500, Math.floor(plan.tier.contextTokens * share * perToken));
     };
-    let workText = local ? workNote(work || { closed: true }, useCloud ? 120000 : workChars(0.33)) : '';
+    // squeeze: how much of the extra reading is kept when a request would not fit the model's room
+    // (8,192 tokens on a 16 GB Mac): 0 all of it; 1 the notes and guide passages halved and the open
+    // document to a fifth of the room; 2 no notes or passages, the document to a tenth. Sizing before
+    // sending goes up to 2; a request the engine still refuses goes to 3 and 4 (only the start and end of the document).
+    let squeeze = 0;
+    const WORK_SHARE = [0.33, 0.2, 0.1, 0.05, 0.02];
+    let workText = local ? workNote(work || { closed: true }, useCloud ? 120000 : workChars(WORK_SHARE[0])) : '';
+    const keptNotes = () => {
+      if (!notes || squeeze === 0) return notes;
+      if (squeeze >= 2) return '';
+      const half = notes.slice(0, Math.floor(notes.length / 2));
+      const cut = half.lastIndexOf('\n### ');
+      return cut > 0 ? half.slice(0, cut) : half;
+    };
+    const squeezeMore = () => {
+      squeeze++;
+      if (workText) workText = workNote(work || { closed: true }, workChars(WORK_SHARE[Math.min(squeeze, WORK_SHARE.length - 1)]));
+    };
     // Designing (the Design skill, or Work → Design open): how to describe an app screen (screens.js).
     const screenNote = () => (local && ((activeSkill && activeSkill.id === 'design') || (work && work.design)) ? SCREEN_NOTE : '');
     // The script skill's example is in Malayalam, and a small model copies its language: an English
@@ -3030,7 +3047,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       && !/malayalam|manglish|hindi|tamil|both languages|translat/i.test(questionText) ? '[Write this script in English, as the user wrote in English.]'
       : activeSkill && activeSkill.id === 'script-writing' && /malayalam|[\u0D00-\u0D7F]/i.test(questionText) && !/manglish|english|both languages|translat/i.test(questionText)
         ? '[Write this script in Malayalam, in Malayalam script, even if earlier scenes are in English.]' : '');
-    const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, screenNote(), scriptLang(), notes, template ? noteFor(template) : '',
+    const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, screenNote(), scriptLang(), keptNotes(), template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // Unloaded to free memory (Settings → This device): loaded again first.
@@ -3046,7 +3063,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (local && !byWake && settings.get().compactChats !== false) {
       const ctx = useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens;
       const room = ctx - (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens)
-        - Math.ceil((system.length + liveNote().length + Compact.note(chatSummary, summaryCount).length) / 3.5) - 64;
+        - textTokens(system) - textTokens(liveNote()) - textTokens(Compact.note(chatSummary, summaryCount)) - 64;
       const k = Compact.cutPoint(history, room);
       if (k) {
         const t0 = Date.now();
@@ -3073,6 +3090,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     // extraTokens: room kept free for the search turns added after the history.
     let roomShort = 0; // tokens the engine said the request was over its room (then sent again smaller)
+    let tooBigTries = 0;
     const build = (extraTokens = 0) => buildMessages({
       system: chatSummary ? `${system}\n\n${Compact.note(chatSummary, summaryCount)}` : system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens + roomShort, liveNote: liveNote(),
     });
@@ -3505,7 +3523,17 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       // Tokens the turns take: text by length; a page screenshot about 300.
       const extra = searchTurns.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? Math.ceil(m.content.length / 3.5)
         : m.content.reduce((t, p) => t + (p.type === 'text' ? Math.ceil(p.text.length / 3.5) : 300), 0)), 0);
-      const messages = [...build(extra), ...searchTurns];
+      let messages = [...build(extra), ...searchTurns];
+      // Sized before it is sent: if the estimate (with its margin) is over the model's room, the
+      // notes, guide passages and open document are cut down first (the chat is already cut to fit).
+      if (!useCloud) {
+        const room = plan.tier.contextTokens - Math.min(maxTokens, 1000);
+        while (squeeze < 2 && messagesTokens(messages) * TOKEN_MARGIN > room) {
+          squeezeMore();
+          messages = [...build(extra), ...searchTurns];
+          console.log(`[engine] the request was cut down to fit the model's room (step ${squeeze})`);
+        }
+      }
       // Each round has its own request, so it can be cut off at a search tag.
       const req = new AbortController();
       const pass = () => req.abort(controller.signal.reason);
@@ -3539,13 +3567,16 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           if (found) break;
         }
       } catch (err) {
-        // The request was bigger than the model's room (the estimate is only an estimate): once more,
-        // with less of the chat and of the open document, if nothing was written yet.
-        const over = !useCloud && !text && !roomShort && String(err && err.message).match(/request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/);
+        // The request was bigger than the model's room (the estimate is only an estimate): up to twice
+        // more, if nothing was written yet, each time with less of the chat, the notes and guide
+        // passages, and the open document.
+        const over = !useCloud && !text && tooBigTries < 2 && String(err && err.message).match(/request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/);
         if (!over) throw err;
-        roomShort = Number(over[1]) - Number(over[2]) + 400;
-        if (workText) workText = workNote(work || { closed: true }, workChars(0.2));
-        console.log(`[engine] the request was ${roomShort - 400} tokens over the model's room; sent again shorter`);
+        tooBigTries++;
+        const by = Number(over[1]) - Number(over[2]);
+        roomShort += by + 400;
+        if (squeeze < WORK_SHARE.length - 1) squeezeMore();
+        console.log(`[engine] the request was ${by} tokens over the model's room; sent again shorter (try ${tooBigTries})`);
         round--;
         continue;
       } finally {

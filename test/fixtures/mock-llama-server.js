@@ -8,7 +8,19 @@ const http = require('http');
 
 const args = process.argv.slice(2);
 let erased = 0;
-const roomTest = {};
+const roomTest = { sizes: [] };
+// MOCK_TOKENIZER=<llama-tokenize>|<model.gguf>: every answer request is counted with the real
+// tokenizer, in Gemma's chat layout, and one over the -c context is refused as llama-server does.
+const realTokens = (messages) => {
+  if (!process.env.MOCK_TOKENIZER) return 0;
+  const [bin, model] = process.env.MOCK_TOKENIZER.split('|');
+  const text = messages.map((m) => `<start_of_turn>${m.role === 'assistant' ? 'model' : 'user'}\n${typeof m.content === 'string' ? m.content
+    : m.content.map((p) => (p.type === 'text' ? p.text : '<image>'.repeat(p.type === 'image_url' ? 256 : 0))).join('\n')}<end_of_turn>\n`).join('');
+  const f = require('path').join(require('os').tmpdir(), `mock-tok-${process.pid}.txt`);
+  require('fs').writeFileSync(f, text);
+  const out = require('child_process').execFileSync(bin, ['-m', model, '-f', f, '--show-count', '--log-disable', '--ids'], { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  return Number((out.match(/Total number of tokens: (\d+)/) || [])[1]) || 0;
+};
 const guideCalls = [];
 if (args.includes('--list-devices')) {
   console.log('Available devices:');
@@ -38,6 +50,7 @@ const hasMmproj = Boolean(arg('--mmproj'));
 const loadMs = Number(process.env.MOCK_LOAD_MS || 800);
 const started = Date.now();
 console.error(`mock llama-server: model=${arg('-m')} ctx=${arg('-c')} mmproj=${arg('--mmproj')}`);
+const ctxSize = Number(arg('-c')) || 8192;
 // Like the real engine: which devices hold the model, and how many layers went there.
 if (arg('--device') && process.env.MOCK_DEVICE_FAIL) {
   console.error(`error: invalid device: ${arg('--device')}`);
@@ -150,14 +163,20 @@ http.createServer((req, res) => {
       const last = r.messages[r.messages.length - 1];
       const parts = Array.isArray(last.content) ? last.content : [{ type: 'text', text: last.content }];
       const kinds = parts.map((p) => p.type).join(',');
-      // "room test": the first such request is refused as too big, as llama-server does; the
-      // next says how much smaller it was.
+      // "room test": the first such request is refused as too big, as llama-server does ("room test
+      // twice": the first two); the answer says how big each one sent was.
       { const all = JSON.stringify(r.messages).length;
         const said0 = parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ');
-        if (/room test/i.test(said0) && !/You decide /.test(String(r.messages[0].content)) && r.messages.length > 1) {
-          if (!roomTest.first) { roomTest.first = all; res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { code: 400, message: 'request (8925 tokens) exceeds the available context size (8192 tokens), try increasing it', type: 'exceed_context_size_error' } })); return; }
-          roomTest.second = all;
-        } }
+        const tooBig = (n) => { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { code: 400, message: `request (${n} tokens) exceeds the available context size (${ctxSize} tokens), try increasing it`, type: 'exceed_context_size_error' } })); };
+        const answering = !/You decide /.test(String(r.messages[0].content)) && r.messages.length > 1;
+        if (/room test/i.test(said0) && answering) {
+          roomTest.sizes.push(all); if (process.env.MOCK_DUMP) require("fs").writeFileSync(`${process.env.MOCK_DUMP}-${roomTest.sizes.length}.json`, JSON.stringify(r.messages, null, 1));
+          if (roomTest.sizes.length <= (/room test twice/i.test(said0) ? 2 : 1)) { tooBig(8925); return; }
+        }
+        const real = answering ? realTokens(r.messages) : 0;
+        if (real) { roomTest.real = real; console.log(`[mock] request: ${real} real tokens`); }
+        if (real > ctxSize) { tooBig(real); return; }
+      }
       const said = parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ');
       // The [Situation] note (lib/situation.js) follows the live info; a clipboard in it is fenced
       // with """ and may hold blank lines. MOCK_SITUATION: the answer says what the note had.
@@ -209,7 +228,7 @@ http.createServer((req, res) => {
       if (/put a cast list in a Notes folder/i.test(asked)) text = '<work_doc name="Cast.md" lang="markdown" mode="replace">\n- Anu\n</work_doc>\nDone.';
       if (/redo the login screen but stop early/i.test(asked)) text = 'Updated.\n<work_doc name="Test Bakery login.svg" lang="screen" mode="replace">\ndevice:';
       if (/show me preview of the login/i.test(asked)) text = 'Here it is:\n```svg\n<svg viewBox="0 0 400 800" width="400" height="800">\n<g id="top"><rect width="400" height="100" fill="#123456"/>\n<text x="20" y="55" font-family="system';
-      if (/room test/i.test(asked) && roomTest.second) text = `[[room: first ${roomTest.first}, again ${roomTest.second}]]`;
+      if (/room test/i.test(asked) && roomTest.sizes.length > 1) { text = `[[room: ${roomTest.sizes.join(', ')}${roomTest.real ? ` real ${roomTest.real}` : ''}]]`; roomTest.sizes = []; }
       if (/write a short poem in Work but stop early/i.test(asked)) text = 'Here:\n<work_doc name="Poem.md" lang="markdown" mode="replace">\nRoses are red,\nviolets are';
       if (/draw a sun but stop early/i.test(asked)) text = '```svg\n<svg viewBox="0 0 100 100" width="100" height="100">\n<circle cx="50" cy="50" r="20" fill="orange"/>\n<line x1="50" y1="5';
       { const cm = asked.match(/Continue "([^"]+)" in the Work tab from exactly where it stopped/); if (cm) text = cm[1].endsWith('.svg') ? `[[tail: ${/y1="5\n/.test(asked) ? 'yes' : 'no'}]] <work_doc name="${cm[1]}" mode="append"><line x1="50" y1="5" x2="50" y2="20" stroke="orange"/>\n</svg></work_doc>\nDone.` : `<work_doc name="${cm[1]}" mode="append">violets are blue.\n</work_doc>\nDone.`; }

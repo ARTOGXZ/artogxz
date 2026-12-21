@@ -412,11 +412,21 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
       ws.active = 'roomtest'; setWorkSub('design', false); renderWork();
     });
     r = await ask(win, 'room test: make it look better');
-    const room = (r.text.match(/\[\[room: first (\d+), again (\d+)\]\]/) || []).slice(1).map(Number);
+    const sizes = (t) => ((t.match(/\[\[room: ([\d, ]+)/) || [])[1] || '').split(',').map((x) => Number(x.trim())).filter(Boolean);
+    let room = sizes(r.text);
     assert.strictEqual(room.length, 2, r.text.slice(0, 300));
-    assert.ok(room[1] < room[0] - 2000, `sent again at ${room[1]} of ${room[0]} characters`);
-    await win.evaluate(() => { ws.docs = ws.docs.filter((x) => x.id !== 'roomtest'); });
+    // (already cut down to fit before it was sent: the drawing is cut further each time)
+    assert.ok(room[1] < room[0] - 300, `sent again at ${room[1]} of ${room[0]} characters`);
     ok('a request bigger than the model\'s room is sent again shorter, and answered');
+    // Refused twice: sent a third time, smaller again (the notes and the open drawing cut further).
+    r = await ask(win, 'room test twice: make it look better');
+    room = sizes(r.text);
+    assert.strictEqual(room.length, 3, r.text.slice(0, 300));
+    assert.ok(room[1] < room[0] - 300 && room[2] < room[1] - 100, `sizes ${room.join(', ')}`);
+    assert.doesNotMatch(r.text, /exceeds the available context/);
+    if (/real (\d+)/.test(r.text)) console.log(`  (last request: ${r.text.match(/real (\d+)/)[1]} real tokens)`);
+    await win.evaluate(() => { ws.docs = ws.docs.filter((x) => x.id !== 'roomtest'); });
+    ok('refused twice as too big: sent a third time, smaller, and answered');
 
     // Back as before for the restart check.
     await win.evaluate((n) => { ws.docs = ws.docs.filter((x) => x.name !== 'Poem.md' && x.name !== n); ws.project = ws.projects.find((x) => x.name === 'Rain').id; ws.active = findDoc('Notes/Cast.md').id; setWorkSub('docs', false); saveWork(); renderWork(); }, sunName);

@@ -4,21 +4,36 @@
 
 const IMAGE_TOKENS = 300;
 
-// Tokens a text takes, estimated: prose about 3.5 characters a token; code and SVG, full of < > = "
-// and short names, about 2.4 (a drawing estimated as prose made a request bigger than the model's
-// room: "request (8925 tokens) exceeds the available context size (8192 tokens)").
+// Tokens a text takes, estimated: prose about 3.6 characters a token; code and SVG, full of < > = "
+// and short names, about 2.6. Gemma gives every digit and most symbols outside plain ASCII
+// (× ÷ φ √ …) a token of its own, so those count one each: drawings and design math are full of
+// numbers ("request (8818 tokens) exceeds the available context size (8192 tokens)"). Measured with
+// Gemma 4's own tokenizer: real counts are within 0.7–1.1 times this estimate.
+const ONE_TOKEN = /[0-9]|[^\x00-\x7F]/gu;
 function textTokens(text) {
   const s = String(text || '');
   if (!s) return 0;
   const sample = s.length > 20000 ? s.slice(0, 10000) + s.slice(-10000) : s;
-  const marks = (sample.match(/[<>{}=/";:#()[\]]/g) || []).length;
-  return Math.ceil(s.length / (marks / sample.length > 0.06 ? 2.4 : 3.5));
+  const single = (sample.match(ONE_TOKEN) || []).length;
+  const rest = sample.replace(ONE_TOKEN, '');
+  const marks = (rest.match(/[<>{}=/";:#()[\]]/g) || []).length;
+  const tokens = single + rest.length / (marks / Math.max(1, rest.length) > 0.06 ? 2.6 : 3.6);
+  return Math.ceil(tokens * (s.length / sample.length));
 }
+// The estimate can be up to about a tenth under the real count: requests are sized with this margin.
+const TOKEN_MARGIN = 1.12;
 function estimateTokens(part) {
   if (part.type === 'text') return textTokens(part.text);
   if (part.type === 'image') return IMAGE_TOKENS;
   if (part.type === 'audio') return Math.ceil(part.data.length / 1300); // 16 kHz WAV as base64
   return 0;
+}
+
+// Tokens a list of built messages takes (as buildMessages returns them), estimated.
+function messagesTokens(messages) {
+  return messages.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? textTokens(m.content)
+    : (m.content || []).reduce((t, p) => t + (p.type === 'text' ? textTokens(p.text) : p.type === 'image_url' ? IMAGE_TOKENS
+      : p.type === 'input_audio' ? Math.ceil(String((p.input_audio && p.input_audio.data) || '').length / 1300) : 0), 0)), 0);
 }
 
 // What the user wants from every answer. Editable in Settings → Answers.
@@ -242,7 +257,7 @@ function shorten(parts) {
 
 // history: [{role: 'user'|'assistant', parts: [{type:'text'|'image'|'audio', ...}]}]
 function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMediaTurns = 1, liveNote = '' }) {
-  const budget = contextTokens - maxAnswerTokens - textTokens(system) - textTokens(liveNote) - 64;
+  const budget = Math.floor((contextTokens - maxAnswerTokens) / TOKEN_MARGIN) - textTokens(system) - textTokens(liveNote) - 64;
   const all = [];
   let mediaTurns = 0;
   for (let i = history.length - 1; i >= 0; i--) {
@@ -274,5 +289,5 @@ function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMe
 }
 
 module.exports = {
-  textTokens,
+  textTokens, TOKEN_MARGIN, messagesTokens,
   AWARE_RULE, BROWSER_RULES, NO_MAIL_RULE, actionRules, DEFAULT_PREFERENCES, MAX_PREFERENCES, SOURCES_RULE, withSourcesRule, keepFrom, estimateTokens, systemPrompt, toApiContent, stripMedia, buildMessages, withNote };

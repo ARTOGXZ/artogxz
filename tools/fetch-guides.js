@@ -1,6 +1,6 @@
 // Downloads official guides as text (Markdown) for Aeva's public guides folder.
 // node tools/fetch-guides.js <site> <outDir>   (then copy outDir into Aeva System/data/library/guides)
-// Downloads into the system's temp folder first.   site: blender | houdini | androidxr | apple
+// Downloads into the system's temp folder first.   site: blender | houdini | androidxr | apple | hig
 const fs = require('fs'); const path = require('path'); const { execFileSync } = require('child_process');
 const { htmlToText } = require('../app/lib/mime');
 const [site, OUT] = process.argv.slice(2);
@@ -111,7 +111,7 @@ const titleTag = (html) => ((html.match(/<title>([^<]*)/) || [])[1] || '').repla
     for (const p of pages) { const g = p.url.includes('/design/') ? 'Design' : (p.url.split('/develop/xr/')[1] || 'Overview').split('/')[0].replace(/-/g, ' '); (groups[g.replace(/^\w/, (c) => c.toUpperCase())] = groups[g.replace(/^\w/, (c) => c.toUpperCase())] || []).push(p); }
     write('Android XR', groups, 'developer.android.com/develop/xr');
   }
-  if (site === 'apple') {
+  if (site === 'apple' || site === 'hig') {
     const API = 'https://developer.apple.com/tutorials/data';
     const inline = (xs, refs) => (xs || []).map((x) => x.type === 'text' ? x.text : x.type === 'codeVoice' ? `\`${x.code}\`` : x.type === 'reference' ? ((refs[x.identifier] || {}).title || '') : x.inlineContent ? inline(x.inlineContent, refs) : '').join('');
     const block = (b, refs) => {
@@ -129,8 +129,9 @@ const titleTag = (html) => ((html.match(/<title>([^<]*)/) || [])[1] || '').repla
     };
     const keep = (url) => /^\/(documentation\/(visionos|realitykit|arkit|compositorservices|spatial)|design\/human-interface-guidelines\/)/i.test(url);
     const seen = new Set(); const groups = {}; let n = 0;
-    let queue = [['/documentation/visionos', 0], ['/design/human-interface-guidelines/designing-for-visionos', 0], ['/documentation/visionos-release-notes', 1]];
-    while (queue.length && n < 320) {
+    const hig = site === 'hig'; // all of Apple's Human Interface Guidelines
+    let queue = hig ? [['/design/human-interface-guidelines', 0]] : [['/documentation/visionos', 0], ['/design/human-interface-guidelines/designing-for-visionos', 0], ['/documentation/visionos-release-notes', 1]];
+    while (queue.length && n < (hig ? 500 : 320)) {
       const batch = queue.splice(0, 3);
       await Promise.all(batch.map(async ([u, d]) => {
         const key = u.toLowerCase(); if (seen.has(key)) return; seen.add(key);
@@ -141,18 +142,20 @@ const titleTag = (html) => ((html.match(/<title>([^<]*)/) || [])[1] || '').repla
           const text = [inline(j.abstract, refs), ...(j.primaryContentSections || []).map((s) => (s.content || []).map((c) => block(c, refs)).join('\n\n'))].join('\n\n').trim();
           if (text.length > 150) {
             n++;
-            const g = u.startsWith('/design/') ? 'Human Interface Guidelines' : u.includes('release-notes') ? 'Release notes' : u.split('/')[2] === 'visionos' ? 'visionOS' : u.split('/')[2].replace(/^\w/, (c) => c.toUpperCase());
+            const sec = hig && (((j.hierarchy || {}).paths || [[]])[0] || []).map((x) => String(x).split('/human-interface-guidelines/')[1]).filter(Boolean)[0];
+            const g = hig ? (sec || u.split('/')[3] || 'Overview').replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : u.startsWith('/design/') ? 'Human Interface Guidelines' : u.includes('release-notes') ? 'Release notes' : u.split('/')[2] === 'visionos' ? 'visionOS' : u.split('/')[2].replace(/^\w/, (c) => c.toUpperCase());
             (groups[g] = groups[g] || []).push({ url: `https://developer.apple.com${u}`, title: (j.metadata || {}).title || u, text });
           }
         }
-        if (d < 2) for (const sec of [...(j.topicSections || []), ...(j.seeAlsoSections || [])]) for (const id of sec.identifiers || []) {
+        if (hig) { for (const r of Object.values(refs)) if (r.url && r.url.startsWith('/design/human-interface-guidelines/') && r.kind !== 'symbol' && d < 4) queue.push([r.url, d + 1]); } else if (d < 2) for (const sec of [...(j.topicSections || []), ...(j.seeAlsoSections || [])]) for (const id of sec.identifiers || []) {
           const r = refs[id]; if (!r || !r.url || r.kind === 'symbol' || r.role === 'symbol') continue;
           if (keep(r.url) && !(u.startsWith('/design/') && d >= 1)) queue.push([r.url, d + 1]);
         }
-        if (u.startsWith('/design/') && d === 0) for (const r of Object.values(refs)) if (r.url && r.url.startsWith('/design/human-interface-guidelines/') && r.kind !== 'symbol') queue.push([r.url, d + 1]);
+        if (!hig && u.startsWith('/design/') && d === 0) for (const r of Object.values(refs)) if (r.url && r.url.startsWith('/design/human-interface-guidelines/') && r.kind !== 'symbol') queue.push([r.url, d + 1]);
       }));
       await sleep(300);
     }
+    if (hig) { write('Apple Human Interface Guidelines', groups, 'developer.apple.com/design/human-interface-guidelines'); return; }
     write('Apple visionOS', groups, 'developer.apple.com (visionOS documentation and Human Interface Guidelines)');
   }
 })().catch((e) => { console.error(e); process.exit(1); });

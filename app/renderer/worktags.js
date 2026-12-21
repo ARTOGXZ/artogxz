@@ -30,14 +30,22 @@
     return m ? m[1] : t;
   }
 
+  // A name may hold folders: "Scenes/Act 1/Scene 2.md" (each part cleaned, no "..").
+  function cleanName(n) {
+    const parts = String(n || '').split(/[\\/]+/).map((x) => x.replace(/[:*?"<>|\u0000-\u001f]/g, '').trim()).filter((x) => x && x !== '.' && x !== '..');
+    return parts.map((x) => x.slice(0, 60)).join('/').slice(0, 160);
+  }
+  const cleanProject = (p) => String(p || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 60);
+
   function parse(text) {
     const out = [];
     String(text || '').replace(TAG, (m, attrs, body) => {
       const a = readAttrs(attrs);
-      const name = String(a.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 80);
+      const name = cleanName(a.name);
       if (!name || out.length >= MAX) return m;
       const mode = ['append', 'edit'].includes(a.mode) ? a.mode : 'replace';
       const item = { name, lang: String(a.lang || '').toLowerCase().slice(0, 20), mode, text: mode === 'edit' ? '' : unfence(body).slice(0, MAX_CHARS) };
+      if (cleanProject(a.project)) item.project = cleanProject(a.project); // only when given
       if (mode === 'edit') item.edits = edits(body);
       out.push(item);
       return m;
@@ -82,13 +90,13 @@
     const m = s.slice(at).match(/^<work_doc\b([^>]*)>([\s\S]*)$/i);
     if (!m) return null;
     const a = readAttrs(m[1]);
-    const name = String(a.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').trim().slice(0, 80);
+    const name = cleanName(a.name);
     if (!name) return null;
     const mode = ['append', 'edit'].includes(a.mode) ? a.mode : 'replace';
     // The body so far: an opening code fence taken off, and a closing tag being typed left out.
     let body = m[2].replace(/^\n+/, '').replace(/^```[\w+#.-]*\n?/, '').replace(/<\/?w?o?r?k?_?d?o?c?$/i, '');
     body = body.replace(/\n```\s*$/, '');
-    return { name, lang: String(a.lang || '').toLowerCase().slice(0, 20), mode, text: mode === 'edit' ? '' : body };
+    return { name, project: cleanProject(a.project), lang: String(a.lang || '').toLowerCase().slice(0, 20), mode, text: mode === 'edit' ? '' : body };
   }
 
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
@@ -115,7 +123,7 @@
     }));
   }
 
-  const api = { parse, partial, edits, applyEdits, display, strip, forModel, readAttrs, unfence, MAX };
+  const api = { parse, partial, edits, applyEdits, display, strip, forModel, readAttrs, unfence, cleanName, MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiWorkTags = api;
 })(typeof self !== 'undefined' ? self : this);

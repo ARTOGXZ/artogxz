@@ -72,6 +72,7 @@ function prompt(question, recent = [], ctx = {}) {
     'You decide what an assistant called Aeva does first about the user\'s latest message, before it answers. Reply only with JSON in the given format.',
     'The current date and time are given with the message (24-hour, the user\'s local time).',
     'next="answer": reply directly (chit-chat, writing, maths, advice, explaining basics, questions about the conversation, a screenshot or a file).',
+    'Writing, designing, drawing or planning something, and starting, continuing or naming a project or folder for that work, is next="answer": the work is written in the Work tab next to the chat. Never open an app for it unless the user names the app.',
   ];
   if (ctx.canSearch) {
     lines.push('next="search": the answer would state facts that could be wrong, out of date or too specific to be sure of from memory (names and roles, numbers, prices, dates, versions, specifications, opening hours, rules, health, money, news, results, products, companies, whether something still exists). When in doubt about a fact, search. query: 2 to 8 search words, never the user\'s own name, address or contacts. For a follow-up ("how old is he?", "and the second one?"), take who or what is meant from the earlier conversation and name it in the query.');

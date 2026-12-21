@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, placeBrowserView, input, autoSize */
+/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, history, placeBrowserView, input, autoSize */
 // The Work tab: next to the chat, in the browser pane ("Web | Work"), notes and code for this
 // session. Aeva sees the open document while the tab is shown (main.js workNote) and writes into
 // it with <work_doc> tags (worktags.js), which can be undone. JavaScript runs in a sandboxed page
@@ -23,7 +23,10 @@ const langOf = (name, given) => {
   return EXT_LANG[ext] || 'text';
 };
 
-let ws = { v: 1, docs: [], active: null };
+// projects: [{ id, name, folders: [] }]; project: the one shown (null: General). A document has
+// project (id, or none for General) and folder ("Scenes/Act 1", or '').
+let ws = { v: 2, docs: [], active: null, projects: [], project: null, folders: [] };
+let workFolder = ''; // the folder shown in the documents list ('' = all of the project)
 let workLocked = false;
 let workLoaded = false;
 let workMode = false;
@@ -38,7 +41,50 @@ let workSaveTimer = null;
 try { workMode = localStorage.getItem('aeva.workMode') === '1'; workSub = localStorage.getItem('aeva.workSub') === 'design' ? 'design' : 'docs'; } catch { /* storage off */ }
 
 const newId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-const activeDoc = () => ws.docs.find((d) => d.id === ws.active) || ws.docs[0] || null;
+const inProject = (d) => (d.project || null) === (ws.project || null);
+const projDocs = () => ws.docs.filter(inProject);
+const curProject = () => (ws.projects || []).find((p) => p.id === ws.project) || null;
+const docPath = (d) => (d.folder ? `${d.folder}/${d.name}` : d.name);
+const inFolder = (d) => !workFolder || (d.folder || '') === workFolder || (d.folder || '').startsWith(`${workFolder}/`);
+const activeDoc = () => ws.docs.find((d) => d.id === ws.active && inProject(d)) || projDocs().filter(inFolder)[0] || projDocs()[0] || null;
+// "Scenes/Scene 2.md" -> { folder: 'Scenes', name: 'Scene 2.md' }
+function splitPath(p) {
+  const parts = (typeof PaiWorkTags !== 'undefined' ? PaiWorkTags.cleanName(p) : String(p || '')).split('/').filter(Boolean);
+  const name = parts.pop() || '';
+  return { folder: parts.join('/'), name };
+}
+// A document of this project by its path; a bare name also finds it in any folder.
+function findDoc(p) {
+  const { folder, name } = splitPath(p);
+  const l = name.toLowerCase();
+  const docs = projDocs();
+  return docs.find((d) => d.name.toLowerCase() === l && (d.folder || '') === folder) || (!folder ? docs.find((d) => d.name.toLowerCase() === l) : null) || null;
+}
+function projFolders() {
+  const p = curProject();
+  const own = p ? (p.folders || []) : (ws.folders || []);
+  const all = new Set();
+  for (const f of [...own, ...projDocs().map((d) => d.folder || '')]) {
+    const parts = String(f).split('/').filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) all.add(parts.slice(0, i).join('/'));
+  }
+  return [...all].sort((a, b) => a.localeCompare(b));
+}
+function addFolder(f) {
+  const p = curProject();
+  const list = p ? (p.folders = p.folders || []) : (ws.folders = ws.folders || []);
+  if (f && !list.includes(f)) list.push(f);
+}
+// Switch to a project by name, making it if there is none (Aeva's project="…", or the user).
+function useProject(name) {
+  const n = String(name || '').trim().slice(0, 60);
+  if (!n || /^general$/i.test(n)) { ws.project = null; workFolder = ''; return null; }
+  ws.projects = ws.projects || [];
+  let p = ws.projects.find((x) => x.name.toLowerCase() === n.toLowerCase());
+  if (!p) { p = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, name: n, folders: [], created: Date.now() }; ws.projects.push(p); }
+  if (ws.project !== p.id) { ws.project = p.id; workFolder = ''; ws.active = (projDocs().slice(-1)[0] || {}).id || null; }
+  return p;
+}
 
 function saveWork() {
   if (workLocked || !workLoaded) return;
@@ -50,19 +96,26 @@ async function loadWork() {
   let data = null;
   try { data = await pai.work('load'); } catch { data = null; }
   workLocked = Boolean(data && data.locked);
-  if (!workLocked && data && Array.isArray(data.docs)) ws = { v: 1, docs: data.docs.filter((d) => d && d.id && typeof d.text === 'string'), active: data.active };
+  if (!workLocked && data && Array.isArray(data.docs)) {
+    const projects = (Array.isArray(data.projects) ? data.projects : []).filter((p) => p && p.id && p.name);
+    ws = { v: 2, docs: data.docs.filter((d) => d && d.id && typeof d.text === 'string'), active: data.active, projects, project: projects.some((p) => p.id === data.project) ? data.project : null, folders: Array.isArray(data.folders) ? data.folders : [] };
+    for (const d of ws.docs) if (d.project && !projects.some((p) => p.id === d.project)) delete d.project; // its project is gone
+  }
   workLoaded = true;
   renderWork();
 }
 
-function newDoc(kind, name, lang, text = '') {
-  const taken = new Set(ws.docs.map((d) => d.name.toLowerCase()));
+function newDoc(kind, name, lang, text = '', folder = null) {
+  const where = folder != null ? folder : workFolder;
+  const taken = new Set(projDocs().filter((d) => (d.folder || '') === where).map((d) => d.name.toLowerCase()));
   let n = name || (kind === 'code' ? 'code.js' : 'Notes.md');
   if (!name) {
     const [base, ext] = n.split('.');
     for (let i = 2; taken.has(n.toLowerCase()); i++) n = `${base} ${i}.${ext}`;
   }
   const d = { id: newId(), name: n, lang: langOf(n, lang), text, updated: Date.now() };
+  if (ws.project) d.project = ws.project;
+  if (where) d.folder = where;
   ws.docs.push(d);
   ws.active = d.id;
   workOutput = null;
@@ -78,27 +131,86 @@ function workContext(question = '') {
   if (workLocked) return null;
   const shown = workMode && document.body.classList.contains('browser-open');
   const design = shown && workSub === 'design';
-  if (!shown && !NAMES_WORK.test(String(question))) return null;
+  const p = curProject();
+  const proj = { project: p ? p.name : '', projects: (ws.projects || []).map((x) => x.name).slice(0, 30), folders: projFolders().slice(0, 40) };
+  if (!shown && !NAMES_WORK.test(String(question))) return { closed: true, ...proj, others: projDocs().map(docPath).slice(0, 40) };
   const d = activeDoc();
-  if (!d || (design && d.lang !== 'svg')) return { name: '', lang: design ? 'svg' : '', text: '', others: ws.docs.filter((x) => x !== d).map((x) => x.name), shown, design };
-  return { name: d.name, lang: d.lang, text: d.text, others: ws.docs.filter((x) => x !== d).map((x) => x.name), shown, design };
+  const others = projDocs().filter((x) => x !== d).map(docPath).slice(0, 40);
+  if (!d || (design && d.lang !== 'svg')) return { name: '', lang: design ? 'svg' : '', text: '', others, shown, design, ...proj };
+  if (d.spec != null) return { name: docPath(d), lang: 'screen', text: d.spec, others, shown, design, ...proj };
+  return { name: docPath(d), lang: d.lang, text: d.text, others, shown, design, ...proj };
 }
 
 // Aeva's <work_doc> tags in a finished answer: written in at once, each with Undo.
 // While an answer streams: the document being written shows in the Work tab line by line.
 // live: { key (the answer), base: { docId: text before this answer } } so Undo and append work.
 let workLive = null;
+// An app screen (lang="screen", screens.js): Aeva writes what is on it, the app draws it to Apple's
+// sizes. The description is kept (d.spec) and shown to Aeva for changes; the drawing is d.text.
+const screenItem = (it, d) => typeof PaiScreens !== 'undefined' && (it.lang === 'screen' || (d && d.spec != null && !it.lang));
+const screenName = (n) => (/\.svg$/i.test(n) ? n : `${n.replace(/\.(screen|txt|md|ui)$/i, '')}.svg`);
+function drawScreen(d, spec) {
+  d.spec = spec;
+  d.text = PaiScreens.render(spec).svg;
+  d.lang = 'svg';
+}
+
+// The project the user's own words point to, for Aeva's documents that name none: "a project called
+// Rain", "start a Rain project", "continue the Rain project", or a project of theirs named with
+// "project". '' when the question names none.
+function workProjectHint(question) {
+  const q = String(question || '');
+  if (!/\bproject\b/i.test(q)) return '';
+  const clean = (s) => String(s || '').replace(/["“”'‘’]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const called = q.match(/\bproject\s+(?:called|named|titled)\s+["“']?([^"”'.,!?;:\n]{1,40})/i);
+  if (called) return clean(called[1].replace(/\s+(?:and|with|in|for|to)\b.*$/i, ''));
+  for (const p of ws.projects || []) if (new RegExp(`(^|[^\\p{L}])${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(q)) return p.name;
+  const named = q.match(/\b(?:the|my|a|an|new|start|continue|open|begin)\s+(?:(?:a|an|the|my|new|our)\s+)*["“']?([\p{L}\p{N}][\p{L}\p{N}' -]{0,38}?)["”']?\s+project\b/iu);
+  // Words that say what kind of project it is, not its name: "a short film project".
+  const GENERIC = /^(?:new|short|long|film|movie|video|design|writing|coding|code|app|school|work|personal|big|small|this|that|same|current|last|first|next|side|group|team|art|music|web|website|research)$/i;
+  if (named) { const n = clean(named[1]); if (n && !n.split(' ').every((w) => GENERIC.test(w))) return n; }
+  return '';
+}
+const lastQuestion = () => { try { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; } catch { return ''; } };
+// The project for a document Aeva writes: hers if she named one, else the user's words'; a first
+// folder named like the project is the project itself ("Rain/Scene 2.md" in Rain: "Scene 2.md").
+function projectFor(item) {
+  const proj = item.project || workProjectHint(lastQuestion());
+  if (proj && (!curProject() || curProject().name.toLowerCase() !== proj.toLowerCase())) useProject(proj);
+  const p = curProject();
+  if (!p) return;
+  const parts = String(item.name).split('/');
+  if (parts.length > 1 && parts[0].toLowerCase() === p.name.toLowerCase()) item.name = parts.slice(1).join('/');
+  if (item.name.includes('/') || findDoc(item.name)) return;
+  // The user named the folder: "in a Scenes folder", "into the Drafts folder".
+  const asked = lastQuestion().match(/\b(?:in|into|inside|under)\s+(?:a|an|the|my|new)?\s*(?:folder\s+(?:called|named)\s+)?["“']?([\p{L}\p{N}][\p{L}\p{N} _-]{0,30}?)["”']?(?:\s+folder)\b/iu)
+    || lastQuestion().match(/\bfolder\s+(?:called|named)\s+["“']?([\p{L}\p{N}][\p{L}\p{N} _-]{0,30})/iu);
+  if (asked && asked[1].trim()) { item.name = `${asked[1].trim()}/${item.name}`; return; }
+  // A new document with no folder goes next to its siblings: "Rain - Scene 2.md" beside
+  // "Scenes/Scene 1.md" becomes "Scenes/Scene 2.md".
+  const bare = item.name.replace(new RegExp(`^${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-–:]\\s*`, 'i'), '');
+  const stem = (n) => n.toLowerCase().replace(/\.[^.]+$/, '').replace(/[\s_-]*\d+$/, '').trim();
+  if (!stem(bare)) return;
+  const sib = projDocs().find((d) => d.folder && stem(d.name) === stem(bare));
+  if (sib) item.name = `${sib.folder}/${bare}`;
+}
+
 function workStream(text, key) {
   if (typeof PaiWorkTags === 'undefined' || workLocked) return;
   const p = PaiWorkTags.partial(text);
   if (!p || p.mode === 'edit') return;
   if (!workLive || workLive.key !== key) workLive = { key, base: {} };
-  let d = ws.docs.find((x) => x.name.toLowerCase() === p.name.toLowerCase());
-  if (!d) { d = newDoc(isNote(langOf(p.name, p.lang)) ? 'note' : 'code', p.name, p.lang, ''); d.liveNew = true; }
-  if (!(d.id in workLive.base)) workLive.base[d.id] = d.text;
+  projectFor(p);
+  if (p.lang === 'screen' && typeof PaiScreens !== 'undefined') p.name = screenName(p.name);
+  let d = findDoc(p.name);
+  if (!d) { const sp = splitPath(p.name); if (sp.folder) addFolder(sp.folder); d = newDoc(isNote(langOf(sp.name, p.lang)) ? 'note' : 'code', sp.name, p.lang, '', sp.folder); d.liveNew = true; }
+  if (!(d.id in workLive.base)) { workLive.base[d.id] = d.text; (workLive.spec = workLive.spec || {})[d.id] = d.spec || ''; }
   const base = workLive.base[d.id];
-  d.text = p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
-  if (p.lang) d.lang = langOf(d.name, p.lang);
+  if (screenItem(p, d)) drawScreen(d, p.text); // drawn as the lines come
+  else {
+    d.text = p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
+    if (p.lang) d.lang = langOf(d.name, p.lang);
+  }
   d.writing = true;
   if (d.lang === 'svg') {
     // A drawing: shown in Design, redrawn as it is written (the last good picture stays meanwhile).
@@ -128,9 +240,31 @@ function workApply(text, key) {
   if (workLocked) { toast('Unlock the vault to let Aeva write in the Work tab.', 'warn', 5000); return []; }
   const done = [];
   for (const it of items) {
-    let d = ws.docs.find((x) => x.name.toLowerCase() === it.name.toLowerCase());
-    if (!d) d = newDoc(isNote(langOf(it.name, it.lang)) ? 'note' : 'code', it.name, it.lang, '');
+    projectFor(it);
+    if (it.lang === 'screen' && typeof PaiScreens !== 'undefined') it.name = screenName(it.name);
+    let d = findDoc(it.name);
+    if (!d) { const sp = splitPath(it.name); if (sp.folder) addFolder(sp.folder); d = newDoc(isNote(langOf(sp.name, it.lang)) ? 'note' : 'code', sp.name, it.lang, '', sp.folder); }
     const before = live && d.id in live.base ? live.base[d.id] : d.text;
+    if (screenItem(it, d)) {
+      // A screen: the description changes (whole, added to, or find/replace), then it is drawn again.
+      const specBefore = live && live.spec && d.id in live.spec ? live.spec[d.id] : (d.spec || '');
+      let spec = it.mode === 'append' && specBefore ? `${specBefore.replace(/\s+$/, '')}\n${it.text}` : it.text;
+      if (it.mode === 'edit') {
+        const r = PaiWorkTags.applyEdits(specBefore, it.edits);
+        if (r.missed.length) toast(`${r.missed.length} of Aeva's changes to ${d.name} didn't match the screen and were left out.`, 'warn', 6000);
+        spec = r.text;
+      }
+      if (before && before.trim() && d.lang === 'svg') d.versions = [...(d.versions || []), { text: before, spec: specBefore || undefined, at: Date.now() }].slice(-20);
+      d.prev = before;
+      d.prevSpec = specBefore;
+      drawScreen(d, spec);
+      d.updated = Date.now();
+      d.byAeva = true;
+      delete d.liveNew;
+      ws.active = d.id;
+      done.push(d.name);
+      continue;
+    }
     if (it.mode === 'edit') {
       const r = PaiWorkTags.applyEdits(before, it.edits);
       if (r.missed.length) toast(`${r.missed.length} of Aeva's changes to ${d.name} didn't match the text and were left out.`, 'warn', 6000);
@@ -210,8 +344,15 @@ function workDecorate(bubble) {
   }
 }
 
+// The vault folder for a document: Files › Work (or Drawings) › project › its folders.
+function vaultFolderFor(d, top) {
+  const p = (ws.projects || []).find((x) => x.id === d.project);
+  return [top, p ? p.name : '', d.folder || ''].filter(Boolean).join('/');
+}
+
 function uniqueName(name, self) {
-  const taken = new Set(ws.docs.filter((d) => d !== self).map((d) => d.name.toLowerCase()));
+  const where = self ? (self.folder || '') : workFolder;
+  const taken = new Set(projDocs().filter((d) => d !== self && (d.folder || '') === where).map((d) => d.name.toLowerCase()));
   if (!taken.has(name.toLowerCase())) return name;
   const dot = name.lastIndexOf('.');
   const base = dot > 0 ? name.slice(0, dot) : name;
@@ -241,7 +382,7 @@ function setWorkSub(sub, render = true) {
   workSub = sub === 'design' ? 'design' : 'docs';
   try { localStorage.setItem('aeva.workSub', workSub); } catch { /* storage off */ }
   for (const b of document.querySelectorAll('#work-sub button')) b.classList.toggle('on', b.dataset.sub === workSub);
-  if (workSub === 'design') { const d = activeDoc(); if (!d || d.lang !== 'svg') { const s = ws.docs.filter((x) => x.lang === 'svg').pop(); if (s) ws.active = s.id; } }
+  if (workSub === 'design') { const d = activeDoc(); if (!d || d.lang !== 'svg') { const s = projDocs().filter((x) => x.lang === 'svg').pop(); if (s) ws.active = s.id; } }
   designShowVersion = null;
   if (render) renderWork();
 }
@@ -279,7 +420,7 @@ function designLive(d) {
 }
 
 function renderDesign(tabs, body) {
-  const drawings = ws.docs.filter((x) => x.lang === 'svg');
+  const drawings = projDocs().filter((x) => x.lang === 'svg');
   for (const d of drawings) {
     const t = el('button', `work-tab design-thumb${d.id === (activeDoc() || {}).id ? ' on' : ''}`);
     t.type = 'button';
@@ -349,13 +490,14 @@ function renderDesign(tabs, body) {
     d.versions = [...versions, { text: d.text, at: Date.now() }].slice(-20);
     d.prev = d.text;
     d.text = viewing.text;
+    if (viewing.spec != null) d.spec = viewing.spec; else delete d.spec;
     designShowVersion = null;
     saveWork(); renderWork();
     toast('That version is the design again.', 'ok', 2000);
   });
   btn('Code', 'See and edit the SVG code', () => { setWorkSub('docs', false); workView = 'edit'; renderWork(); });
   btn('Save to vault', 'Save it in the vault\'s Files › Drawings (encrypted)', async () => {
-    const r = await pai.work('toVault', { name: d.name, text: shownText, folder: 'Drawings' });
+    const r = await pai.work('toVault', { name: d.name, text: shownText, folder: vaultFolderFor(d, 'Drawings') });
     if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
     else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
   });
@@ -363,7 +505,7 @@ function renderDesign(tabs, body) {
   btn('Delete', 'Delete this design', () => {
     if (!confirm(`Delete “${d.name}” and its versions?`)) return;
     ws.docs = ws.docs.filter((x) => x !== d);
-    const next = ws.docs.filter((x) => x.lang === 'svg').pop();
+    const next = projDocs().filter((x) => x.lang === 'svg').pop();
     ws.active = next ? next.id : (ws.docs[0] || {}).id || null;
     saveWork(); renderWork();
   }, 'danger');
@@ -413,9 +555,113 @@ function renderDesign(tabs, body) {
   body.append(foot);
 }
 
+// The project bar (top of the Work tab) and, for documents, the folder chips.
+function renderProjects() {
+  let bar = $('#work-projects');
+  if (!bar) { bar = el('div', 'work-projects'); bar.id = 'work-projects'; $('#work-docs').before(bar); }
+  bar.replaceChildren();
+  if (workLocked) return;
+  const row = el('div', 'work-proj-row');
+  const sel = el('select', 'work-lang work-proj');
+  sel.setAttribute('aria-label', 'Project');
+  const add = (v, t) => { const o = el('option', null, t); o.value = v; sel.append(o); };
+  add('', 'General');
+  for (const p of ws.projects || []) add(p.id, p.name);
+  add('+', '+ New project…');
+  sel.value = ws.project || '';
+  const nameBox = (placeholder, value, done) => {
+    const box = el('input', 'work-name');
+    box.placeholder = placeholder;
+    box.value = value || '';
+    box.setAttribute('aria-label', placeholder);
+    let over = false; // Enter, then the blur as the box goes away: only once
+    const finish = (ok) => { if (over) return; over = true; const v = box.value.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60); if (ok && v) done(v); renderWork(); };
+    box.onkeydown = (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
+    box.onblur = () => finish(true);
+    row.replaceChildren(el('span', 'work-proj-label', 'Project'), box);
+    box.focus();
+    box.select();
+  };
+  sel.onchange = () => {
+    if (sel.value === '+') { nameBox('New project name', '', (v) => { useProject(v); saveWork(); }); return; }
+    ws.project = sel.value || null;
+    workFolder = '';
+    ws.active = (projDocs().slice(-1)[0] || {}).id || null;
+    saveWork(); renderWork();
+  };
+  row.append(el('span', 'work-proj-label', 'Project'), sel);
+  const p = curProject();
+  const small = (label, title, fn, cls = '') => { const b = el('button', `btn ghost small ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; row.append(b); };
+  if (p) {
+    small('Rename', 'Rename this project', () => nameBox('Project name', p.name, (v) => { if (!(ws.projects || []).some((x) => x !== p && x.name.toLowerCase() === v.toLowerCase())) p.name = v; saveWork(); }));
+    small('Delete', 'Delete this project and its documents', () => {
+      const n = projDocs().length;
+      if (!confirm(`Delete the project “${p.name}”${n ? ` and its ${n} document${n === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
+      ws.docs = ws.docs.filter((d) => d.project !== p.id);
+      ws.projects = ws.projects.filter((x) => x !== p);
+      ws.project = null; workFolder = '';
+      ws.active = (projDocs().slice(-1)[0] || {}).id || null;
+      saveWork(); renderWork();
+    }, 'danger');
+  }
+  bar.append(row);
+  if (workSub === 'design') return;
+  // Folders of this project: All, each folder, + Folder (new documents go into the one shown).
+  const chips = el('div', 'work-folders');
+  const chip = (label, f) => {
+    const b = el('button', `work-folder${workFolder === f ? ' on' : ''}`, label);
+    b.type = 'button';
+    b.title = f ? `Show the folder ${f}; new documents go into it` : 'Show every document of this project';
+    b.onclick = () => { workFolder = f; const d = activeDoc(); ws.active = d ? d.id : null; renderWork(); };
+    chips.append(b);
+  };
+  chip('All', '');
+  for (const f of projFolders()) chip(`📁 ${f.split('/').map((x, i, a) => (i < a.length - 1 ? '' : x)).join('')}${f.includes('/') ? ` (in ${f.split('/').slice(0, -1).join('/')})` : ''}`, f);
+  const nf = el('button', 'work-add', '+ Folder');
+  nf.type = 'button';
+  nf.title = workFolder ? `A new folder inside ${workFolder}` : 'A new folder in this project';
+  nf.onclick = () => {
+    const box = el('input', 'work-name');
+    box.placeholder = 'Folder name';
+    box.setAttribute('aria-label', 'Folder name');
+    let over = false;
+    const finish = (ok) => {
+      if (over) return;
+      over = true;
+      const v = box.value.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60);
+      if (ok && v) { const f = workFolder ? `${workFolder}/${v}` : v; addFolder(f); workFolder = f; saveWork(); }
+      renderWork();
+    };
+    box.onkeydown = (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
+    box.onblur = () => finish(true);
+    nf.replaceWith(box);
+    box.focus();
+  };
+  chips.append(nf);
+  if (workFolder) {
+    const df = el('button', 'btn ghost small danger', 'Delete folder');
+    df.type = 'button';
+    df.title = 'Delete this folder and the documents in it';
+    df.onclick = () => {
+      const gone = projDocs().filter((d) => (d.folder || '') === workFolder || (d.folder || '').startsWith(`${workFolder}/`));
+      if (!confirm(`Delete the folder “${workFolder}”${gone.length ? ` and its ${gone.length} document${gone.length === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
+      ws.docs = ws.docs.filter((d) => !gone.includes(d));
+      const pr = curProject();
+      const keep = (l) => (l || []).filter((f) => f !== workFolder && !f.startsWith(`${workFolder}/`));
+      if (pr) pr.folders = keep(pr.folders); else ws.folders = keep(ws.folders);
+      workFolder = '';
+      ws.active = (projDocs().slice(-1)[0] || {}).id || null;
+      saveWork(); renderWork();
+    };
+    chips.append(df);
+  }
+  bar.append(chips);
+}
+
 function renderWork() {
   const pane = $('#work-pane');
   if (!pane || !workMode) return;
+  renderProjects();
   if (workSub === 'design' && !workLocked) {
     $('#work-docs').replaceChildren();
     $('#work-body').replaceChildren();
@@ -432,10 +678,11 @@ function renderWork() {
     body.append(el('p', 'work-empty', 'Your Work documents are in the vault. Unlock it to see them.'));
     return;
   }
-  for (const d of ws.docs) {
-    const t = el('button', `work-tab${d.id === (activeDoc() || {}).id ? ' on' : ''}`, d.name);
+  for (const d of projDocs().filter(inFolder)) {
+    const shown = workFolder && (d.folder || '') === workFolder ? d.name : docPath(d);
+    const t = el('button', `work-tab${d.id === (activeDoc() || {}).id ? ' on' : ''}`, shown);
     t.type = 'button';
-    t.title = d.name;
+    t.title = docPath(d);
     t.onclick = () => { ws.active = d.id; workOutput = null; workView = 'edit'; saveWork(); renderWork(); };
     tabs.append(t);
   }
@@ -486,10 +733,10 @@ function renderWork() {
     input.focus();
     input.select();
   });
-  if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { const t = d.text; d.text = d.prev; d.prev = null; d.redo = t; saveWork(); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
+  if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { const t = d.text; d.text = d.prev; d.prev = null; d.redo = t; if (d.prevSpec != null) { if (d.prevSpec) d.spec = d.prevSpec; else delete d.spec; d.prevSpec = null; } saveWork(); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
   btn('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
   btn('Save to vault', 'Save it in the vault\'s Files › Work (encrypted)', async () => {
-    const r = await pai.work('toVault', { name: d.name, text: d.text });
+    const r = await pai.work('toVault', { name: d.name, text: d.text, folder: vaultFolderFor(d, 'Work') });
     if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
     else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
   });
@@ -497,7 +744,7 @@ function renderWork() {
   btn('Delete', 'Delete this document', () => {
     if (d.text.trim() && !confirm(`Delete “${d.name}”?`)) return;
     ws.docs = ws.docs.filter((x) => x !== d);
-    ws.active = ws.docs.length ? ws.docs[ws.docs.length - 1].id : null;
+    ws.active = (projDocs().filter(inFolder).slice(-1)[0] || {}).id || null;
     saveWork(); renderWork();
   }, 'danger');
   body.append(head, actions);
@@ -528,7 +775,7 @@ function renderWork() {
     ta.spellcheck = isNote(d.lang);
     ta.setAttribute('aria-label', d.name);
     ta.placeholder = isNote(d.lang) ? 'Write here…' : '// Code here…';
-    ta.oninput = () => { d.text = ta.value; d.updated = Date.now(); d.byAeva = false; saveWork(); footer(); };
+    ta.oninput = () => { d.text = ta.value; d.updated = Date.now(); d.byAeva = false; delete d.spec; saveWork(); footer(); };
     ta.onkeydown = (e) => {
       if (e.key === 'Tab' && !isNote(d.lang)) { // indent, not leave the box
         e.preventDefault();
@@ -579,7 +826,7 @@ pai.onState((s) => {
   const v = s && s.vault;
   if (!v) return;
   if (workLocked && v.unlocked) loadWork();
-  else if (!workLocked && v.exists && !v.unlocked && workLoaded) { workLocked = true; ws = { v: 1, docs: [], active: null }; renderWork(); }
+  else if (!workLocked && v.exists && !v.unlocked && workLoaded) { workLocked = true; ws = { v: 2, docs: [], active: null, projects: [], project: null, folders: [] }; workFolder = ''; renderWork(); }
 });
 setWorkMode(workMode);
 loadWork();

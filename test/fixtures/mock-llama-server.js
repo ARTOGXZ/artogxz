@@ -188,7 +188,16 @@ http.createServer((req, res) => {
       if (/\[From documents in the user's Library/.test(said)) text += ` [[library: ${(said.split("[From documents in the user's Library")[1].match(/### ([^\n]+)/g) || []).join(', ')}]]`;
       if (/\[From the offline encyclopedia/.test(said)) text = `From the encyclopedia: ${(said.match(/It is \d+ metres tall\./) || ['(nothing)'])[0]} [1]`;
       if (process.env.MOCK_SITUATION) text += ` [[${situationText.replace(/\n/g, ' | ')}]] [[aware rule: ${/\[Situation\] note/.test(r.messages[0].content) ? 'yes' : 'no'}]]`;
-      if (workOpen) text += ` [[work: ${workOpen[1]} = ${workOpen[2].replace(/\n/g, ' / ')}]]`;
+      if (workOpen) text += ` [[work: ${workOpen[1]} = ${workOpen[2].replace(/\n/g, ' / ').replace(/</g, '‹')}]]`; // ‹: not a real tag or drawing
+      // Projects in the Work tab (main.js workNote): the current one, and Aeva writing into a named one.
+      const curProj = (said.match(/Current project in the Work tab: (?:"([^"]+)"|General)/) || []);
+      if (curProj[0]) text += ` [[project: ${curProj[1] || 'General'}]]`;
+      if (/write scene one for my film project Rain/i.test(asked)) text = '<work_doc name="Scenes/Scene 1.md" project="Rain" lang="markdown" mode="replace">\nരംഗം 1. പുറം. ബസ് സ്റ്റോപ്പ്. രാത്രി.\n</work_doc>\nI wrote scene one in the Rain project.';
+      if (/design the login screen for Test Bakery/i.test(asked)) text = `${/\[How to write an app screen in the Work tab/.test(said) ? '[[screen format: yes]] ' : ''}<work_doc name="Test Bakery login" lang="screen" mode="replace">\ndevice: iphone\naccent: #B45309\ntitle: Test Bakery\nfield: Phone number\nbutton: Sign In\n</work_doc>\nI drew the login screen.`;
+      if (/continue the kitchen project with a shopping list/i.test(asked)) text = '<work_doc name="Kitchen/Shopping.md" lang="markdown" mode="replace">\n- flour\n</work_doc>\nAdded.';
+      if (/continue the Rain project: scene 2/i.test(asked)) text = '<work_doc name="Rain - Scene 2.md" lang="markdown" mode="replace">\nMorning.\n</work_doc>\nWrote scene 2.';
+      if (/put a cast list in a Notes folder/i.test(asked)) text = '<work_doc name="Cast.md" lang="markdown" mode="replace">\n- Anu\n</work_doc>\nDone.';
+      if (/make the sign in button say Log In/i.test(asked)) text = '<work_doc name="Test Bakery login.svg" mode="edit"><find>button: Sign In</find><replace>button: Log In</replace></work_doc>\nChanged.';
       // A model that forgets the Work tab: a drawing straight in the chat (work-ui.js workAdopt moves it).
       if (/design a logo for a bakery called Test Bakery/i.test(asked)) text = 'Here is the logo:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>\n```\nA simple round mark.';
       // A compacted chat (lib/compact.js): the summary is in the instructions.

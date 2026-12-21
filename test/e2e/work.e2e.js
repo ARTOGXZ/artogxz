@@ -165,6 +165,71 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     assert.ok(!/&lt;svg|<svg|<circle/.test(r.html), r.html);
     assert.match(r.html, /Test Bakery\.svg/);
     ok('a drawing left in the chat is moved into the Work tab');
+
+    // Projects and folders.
+    r = await ask(win, 'hello again');
+    assert.match(r.text, /\[\[project: General\]\]/, 'Aeva is told the project even with the tab closed or open');
+    await win.evaluate(() => document.querySelector('#bw-modes [data-mode=work]').click());
+    await win.evaluate(() => setWorkSub('docs'));
+    const sel = '#work-projects select';
+    await win.selectOption(sel, '+');
+    await win.fill('#work-projects input', 'Kitchen');
+    await win.press('#work-projects input', 'Enter');
+    let p = await win.evaluate(() => ({ name: (curProject() || {}).name, docs: projDocs().length, label: document.querySelector('#work-projects select').selectedOptions[0].textContent }));
+    assert.deepStrictEqual(p, { name: 'Kitchen', docs: 0, label: 'Kitchen' });
+    await win.click('#work-projects .work-add');
+    await win.fill('#work-projects .work-folders input', 'Recipes');
+    await win.press('#work-projects .work-folders input', 'Enter');
+    await win.click('#work-docs .work-add'); // + Note, into Recipes
+    p = await win.evaluate(() => ({ folder: workFolder, doc: docPath(activeDoc()), chips: [...document.querySelectorAll('#work-projects .work-folder')].map((b) => b.textContent) }));
+    assert.deepStrictEqual(p, { folder: 'Recipes', doc: 'Recipes/Notes.md', chips: ['All', '📁 Recipes'] });
+    ok('a new project and a folder, made in the project bar; new documents go into the folder shown');
+
+    r = await ask(win, 'write scene one for my film project Rain');
+    p = await win.evaluate(() => ({ project: (curProject() || {}).name, doc: docPath(activeDoc()), projects: ws.projects.map((x) => x.name), editor: (document.querySelector('#work-body textarea') || {}).value }));
+    assert.deepStrictEqual([p.project, p.doc, p.projects], ['Rain', 'Scenes/Scene 1.md', ['Kitchen', 'Rain']]);
+    assert.match(p.editor, /രംഗം 1/);
+    assert.match(r.html, /Scenes\/Scene 1\.md/);
+    ok('Aeva starts a project by name and writes into its folder (project="Rain", name="Scenes/Scene 1.md")');
+
+    r = await ask(win, 'what is in the work tab?');
+    assert.match(r.text, /\[\[project: Rain\]\]/);
+    assert.match(r.text, /\[\[work: Scenes\/Scene 1\.md/);
+    await win.selectOption(sel, '');
+    p = await win.evaluate(() => projDocs().map(docPath));
+    assert.deepStrictEqual(p, ['code.js', 'Todo.md', 'snippet.py', 'Test Bakery.svg']);
+    await win.selectOption(sel, { label: 'Rain' });
+    const hints = await win.evaluate(() => ['Start a short film project called Rain. Write scene 1 in a Scenes folder', 'Continue the Rain project: write scene 2', 'open my kitchen project', 'start a Garden project please', 'write a short film project outline', 'what does a project manager do?', 'project named "Big Day" and a poster'].map(workProjectHint));
+    assert.deepStrictEqual(hints, ['Rain', 'Rain', 'Kitchen', 'Garden', '', '', 'Big Day']);
+    ok('Aeva sees which project she is in; each project keeps its own documents');
+
+    // App screens: a description drawn to Apple's sizes, then changed through the description.
+    r = await ask(win, 'design the login screen for Test Bakery');
+    p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return d && { spec: d.spec, lang: d.lang, svg: d.text.slice(0, 400), sub: workSub, button: /<g id="primary-button">[^\n]*>Sign In</.test(d.text) }; });
+    assert.ok(p, 'the screen is in the project');
+    assert.deepStrictEqual([p.lang, p.sub, p.button], ['svg', 'design', true]);
+    assert.match(p.spec, /^device: iphone/);
+    assert.match(p.svg, /viewBox="0 0 393 852"/);
+    assert.match(r.text, /\[\[screen format: yes\]\]/, 'the Design skill brought the screen format');
+    r = await ask(win, 'make the sign in button say Log In');
+    p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return { spec: d.spec, button: /<g id="primary-button">[^\n]*>Log In</.test(d.text), versions: (d.versions || []).length, ctx: workContext('x').lang }; });
+    assert.deepStrictEqual([p.button, p.versions, p.ctx], [true, 1, 'screen']);
+    assert.match(p.spec, /button: Log In/);
+    ok('an app screen is written as a description and drawn with Apple\'s sizes; changes go through the description');
+
+    r = await ask(win, 'continue the kitchen project with a shopping list');
+    p = await win.evaluate(() => ({ project: (curProject() || {}).name, doc: docPath(activeDoc()) }));
+    assert.deepStrictEqual(p, { project: 'Kitchen', doc: 'Shopping.md' });
+    await win.selectOption('#work-projects select', { label: 'Rain' });
+    r = await ask(win, 'continue the Rain project: scene 2');
+    p = await win.evaluate(() => ({ project: (curProject() || {}).name, doc: docPath(activeDoc()) }));
+    assert.deepStrictEqual(p, { project: 'Rain', doc: 'Scenes/Scene 2.md' });
+    ok('a new document goes into the folder of its siblings ("Rain - Scene 2.md" -> Scenes/Scene 2.md)');
+    r = await ask(win, 'put a cast list in a Notes folder');
+    assert.strictEqual(await win.evaluate(() => docPath(activeDoc())), 'Notes/Cast.md');
+    ok('a folder the user names ("in a Notes folder") is used when Aeva leaves it out');
+    ok('a project named in the user\'s words is used even when Aeva leaves it out ("Kitchen/Shopping.md" -> Kitchen › Shopping.md)');
+    if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT });
     await win.waitForTimeout(1000); // saved
   } finally {
     await app.close();
@@ -173,9 +238,9 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
   ({ app, win } = await launch());
   try {
     await win.waitForTimeout(800);
-    const s = await win.evaluate(() => ws.docs.map((d) => d.name));
-    assert.deepStrictEqual(s, ['code.js', 'Todo.md', 'snippet.py', 'Test Bakery.svg']);
-    ok('the documents are saved and come back after a restart');
+    const s = await win.evaluate(() => ({ all: ws.docs.map(docPath), project: (curProject() || {}).name, shown: projDocs().map(docPath) }));
+    assert.deepStrictEqual(s, { all: ['code.js', 'Todo.md', 'snippet.py', 'Test Bakery.svg', 'Recipes/Notes.md', 'Scenes/Scene 1.md', 'Test Bakery login.svg', 'Shopping.md', 'Scenes/Scene 2.md', 'Notes/Cast.md'], project: 'Rain', shown: ['Scenes/Scene 1.md', 'Test Bakery login.svg', 'Scenes/Scene 2.md', 'Notes/Cast.md'] });
+    ok('the documents, projects and folders are saved and come back after a restart, in the same project');
   } finally {
     await app.close();
     srv.close();

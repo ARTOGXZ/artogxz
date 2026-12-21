@@ -9,7 +9,8 @@ test('work tags: parsed with name, language and mode; a code fence around the bo
     { name: 'app.py', lang: 'python', mode: 'replace', text: 'print(1)' },
     { name: 'Notes.md', lang: '', mode: 'append', text: '- more' },
   ]);
-  assert.deepStrictEqual(W.parse('<work_doc name="../../etc/passwd">x</work_doc>')[0].name, '....etcpasswd', 'no path separators');
+  assert.deepStrictEqual(W.parse('<work_doc name="../../etc/passwd">x</work_doc>')[0].name, 'etc/passwd', 'no .. parts: a folder inside the Work tab, never a path on disk');
+  assert.deepStrictEqual(W.parse('<work_doc name="Scenes\\Act 1/./Scene: 2.md" project="Rain/x">x</work_doc>')[0], { name: 'Scenes/Act 1/Scene 2.md', project: 'Rainx', lang: '', mode: 'replace', text: 'x' });
   assert.deepStrictEqual(W.parse('<work_doc>no name</work_doc>'), []);
 });
 

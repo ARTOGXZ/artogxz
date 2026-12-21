@@ -211,6 +211,7 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     assert.match(p.spec, /^device: iphone/);
     assert.match(p.svg, /viewBox="0 0 393 852"/);
     assert.match(r.text, /\[\[screen format: yes\]\]/, 'the Design skill brought the screen format');
+    assert.ok(!(await win.evaluate(() => $('#toasts').textContent)).includes('stopped before'), 'a finished screen named without .svg gets no "stopped" warning');
     r = await ask(win, 'make the sign in button say Log In');
     p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return { spec: d.spec, button: /<g id="primary-button">[^\n]*>Log In</.test(d.text), versions: (d.versions || []).length, ctx: workContext('x').lang }; });
     assert.deepStrictEqual([p.button, p.versions, p.ctx], [true, 1, 'screen']);
@@ -248,6 +249,54 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     assert.strictEqual(await win.evaluate(() => docPath(activeDoc())), 'Notes/Cast.md');
     ok('a folder the user names ("in a Notes folder") is used when Aeva leaves it out');
     ok('a project named in the user\'s words is used even when Aeva leaves it out ("Kitchen/Shopping.md" -> Kitchen › Shopping.md)');
+
+    // Everyday words don't make or open projects and folders.
+    p = await win.evaluate(() => ({
+      proj: ['clean up the kitchen code in this project', 'continue my project', 'make a logo for the coffee shop project', 'write the Rain project scene 5'].map(workProjectHint),
+      fold: ['save it in the folder', 'put it in the same folder', 'put it in a folder called Drafts and a poster', 'keep it in the folder named Act 1 for now'].map(workFolderHint),
+      canon: canonFolder('scenes'), found: docPath(findDoc('scenes/Scene 1.md') || {}),
+    }));
+    assert.deepStrictEqual(p, { proj: ['', '', 'coffee shop', 'Rain'], fold: ['', '', 'Drafts', 'Act 1'], canon: 'Scenes', found: 'Scenes/Scene 1.md' });
+    ok('everyday words make no project or folder ("my project", "in the folder"); folder names match whatever their capitals');
+
+    // Typing after Aeva's change: Undo Aeva would throw the typing away, so it goes.
+    await win.evaluate(() => { setWorkSub('docs', false); ws.active = findDoc('Notes/Cast.md').id; renderWork(); });
+    assert.ok(await win.evaluate(() => [...document.querySelectorAll('#work-body .work-actions button')].some((b) => b.textContent === 'Undo Aeva')));
+    await win.click('#work-body textarea');
+    await win.keyboard.press('End');
+    await win.keyboard.type('\n- Ravi');
+    await win.waitForTimeout(900);
+    p = await win.evaluate(() => ({ text: findDoc('Notes/Cast.md').text, prev: findDoc('Notes/Cast.md').prev, undo: [...document.querySelectorAll('#work-body .work-actions button')].map((b) => b.textContent).filter((t) => /^(Undo|Redo) Aeva$/.test(t)), focused: document.activeElement && document.activeElement.tagName }));
+    assert.deepStrictEqual(p, { text: '- Anu\n- Ravi', prev: null, undo: [], focused: 'TEXTAREA' });
+    // Undo, then Redo, of Aeva's change.
+    await win.evaluate(() => { const d = findDoc('Scenes/Scene 2.md'); ws.active = d.id; renderWork(); });
+    const aevaText = await win.evaluate(() => findDoc('Scenes/Scene 2.md').text);
+    await win.click('#work-body .work-actions button:has-text("Undo Aeva")');
+    await win.click('#work-body .work-actions button:has-text("Redo Aeva")');
+    assert.strictEqual(await win.evaluate(() => findDoc('Scenes/Scene 2.md').text), aevaText);
+    ok('typing after Aeva\'s change removes "Undo Aeva" (it would erase the typing); Undo and Redo of her change work');
+
+    // A screen's code view is its description; changing it redraws the screen.
+    await win.evaluate(() => { ws.active = findDoc('Test Bakery login.svg').id; workView = 'edit'; renderWork(); });
+    p = await win.evaluate(() => $('#work-body textarea').value);
+    assert.match(p, /^device: iphone/);
+    await win.evaluate(() => { const ta = $('#work-body textarea'); ta.value = ta.value.replace('button: Log In', 'button: Order now'); ta.dispatchEvent(new Event('input')); });
+    p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return { spec: /Order now/.test(d.spec), svg: /<g id="primary-button">[^\n]*>Order now</.test(d.text) }; });
+    assert.deepStrictEqual(p, { spec: true, svg: true });
+    ok('Code on a screen shows its description; editing it redraws the screen and keeps it a screen');
+
+    // "Use this version" keeps the current description among the versions.
+    await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); setWorkSub('design', false); ws.active = d.id; designShowVersion = 0; renderWork(); });
+    await win.click('#work-body .work-actions button:has-text("Use this version")');
+    p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); const last = d.versions[d.versions.length - 1]; return { kept: /Order now/.test(last.spec || ''), prevSpec: /Order now/.test(d.prevSpec || '') }; });
+    assert.deepStrictEqual(p, { kept: true, prevSpec: true });
+    await win.evaluate(() => { setWorkSub('docs', false); renderWork(); });
+    ok('"Use this version" keeps the current screen description, so Undo matches the drawing again');
+
+    // Work tab closed (Design was the last view): a drawing in the chat is a new design.
+    p = await win.evaluate(() => { setWorkSub('design', false); ws.active = findDoc('Test Bakery login.svg').id; setWorkMode(false); const out = workAdopt('```svg\n<svg viewBox="0 0 1 1"><rect/></svg>\n```', 'draw a cat'); setWorkMode(true); setWorkSub('docs', false); return (out.match(/name="([^"]+)"/) || [])[1]; });
+    assert.notStrictEqual(p, 'Test Bakery login.svg');
+    ok('with the Work tab closed, a drawing in the chat never replaces the design last open');
     if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT });
     await win.waitForTimeout(1000); // saved
   } finally {

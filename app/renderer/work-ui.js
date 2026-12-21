@@ -53,12 +53,25 @@ function splitPath(p) {
   const name = parts.pop() || '';
   return { folder: parts.join('/'), name };
 }
-// A document of this project by its path; a bare name also finds it in any folder.
+// A document of this project by its path; a bare name also finds it in any folder. Folder names
+// match whatever their capitals ("scenes" is the folder "Scenes").
 function findDoc(p) {
   const { folder, name } = splitPath(p);
   const l = name.toLowerCase();
+  const fl = folder.toLowerCase();
   const docs = projDocs();
-  return docs.find((d) => d.name.toLowerCase() === l && (d.folder || '') === folder) || (!folder ? docs.find((d) => d.name.toLowerCase() === l) : null) || null;
+  return docs.find((d) => d.name.toLowerCase() === l && (d.folder || '').toLowerCase() === fl) || (!folder ? docs.find((d) => d.name.toLowerCase() === l) : null) || null;
+}
+// A folder path written the way the project already has it ("scenes/act 1" -> "Scenes/Act 1").
+function canonFolder(f) {
+  const parts = String(f || '').split('/').filter(Boolean);
+  const known = projFolders();
+  let path = '';
+  for (const part of parts) {
+    const next = path ? `${path}/${part}` : part;
+    path = known.find((k) => k.toLowerCase() === next.toLowerCase()) || next;
+  }
+  return path;
 }
 function projFolders() {
   const p = curProject();
@@ -73,7 +86,9 @@ function projFolders() {
 function addFolder(f) {
   const p = curProject();
   const list = p ? (p.folders = p.folders || []) : (ws.folders = ws.folders || []);
-  if (f && !list.includes(f)) list.push(f);
+  const c = canonFolder(f);
+  if (c && !list.some((x) => x.toLowerCase() === c.toLowerCase())) list.push(c);
+  return c;
 }
 // Switch to a project by name, making it if there is none (Aeva's project="…", or the user).
 function useProject(name) {
@@ -162,13 +177,37 @@ function workProjectHint(question) {
   const q = String(question || '');
   if (!/\bproject\b/i.test(q)) return '';
   const clean = (s) => String(s || '').replace(/["“”'‘’]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const called = q.match(/\bproject\s+(?:called|named|titled)\s+["“']?([^"”'.,!?;:\n]{1,40})/i);
-  if (called) return clean(called[1].replace(/\s+(?:and|with|in|for|to)\b.*$/i, ''));
-  for (const p of ws.projects || []) if (new RegExp(`(^|[^\\p{L}])${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(q)) return p.name;
-  const named = q.match(/\b(?:the|my|a|an|new|start|continue|open|begin)\s+(?:(?:a|an|the|my|new|our)\s+)*["“']?([\p{L}\p{N}][\p{L}\p{N}' -]{0,38}?)["”']?\s+project\b/iu);
-  // Words that say what kind of project it is, not its name: "a short film project".
-  const GENERIC = /^(?:new|short|long|film|movie|video|design|writing|coding|code|app|school|work|personal|big|small|this|that|same|current|last|first|next|side|group|team|art|music|web|website|research)$/i;
-  if (named) { const n = clean(named[1]); if (n && !n.split(' ').every((w) => GENERIC.test(w))) return n; }
+  if (called) return clean(called[1].replace(/\s+(?:and|with|in|for|to|then|so|but)\b.*$/i, ''));
+  // A project the user has, named next to the word "project" ("the Rain project", "project Rain"),
+  // not as an ordinary word elsewhere ("test the code in this project" is not the project Test).
+  for (const p of ws.projects || []) {
+    const n = esc(p.name);
+    if (new RegExp(`(^|[^\\p{L}])["“']?${n}["”']?\\s+project\\b|\\bproject\\s+["“']?${n}($|[^\\p{L}])`, 'iu').test(q)) return p.name;
+  }
+  const named = q.match(/\b(?:the|my|a|an|new|start|continue|open|begin|for)\s+(?:(?:a|an|the|my|new|our)\s+)*["“']?([\p{L}\p{N}][\p{L}\p{N}' -]{0,38}?)["”']?\s+project\b/iu);
+  if (!named) return '';
+  // Only the words just before "project": "a logo for the coffee shop project" -> "coffee shop".
+  let n = clean(named[1]).split(/\s+(?:for|of|to|in|on|with|about|the|a|an|and|my|our|your|this|that)\s+/i).pop();
+  n = n.replace(/^(?:the|a|an|my|our|your|this|that)\s+/i, '');
+  // Words that say what kind of project it is, not its name: "a short film project", "my project".
+  const GENERIC = /^(?:new|short|long|film|movie|video|design|writing|coding|code|app|school|work|personal|big|small|this|that|same|current|last|first|next|side|group|team|art|music|web|website|research|my|our|your|his|her|their|the|a|an|old|whole|entire|final|main|class|college|office|home)$/i;
+  if (!n || n.split(' ').every((w) => GENERIC.test(w)) || n.split(' ').length > 4) return '';
+  return n;
+}
+// The folder the user's words name: "in a Scenes folder", "in a folder called Drafts", "into the
+// Act 1 folder". '' for "in the folder", "in the same folder" and the like, which name none.
+function workFolderHint(question) {
+  const q = String(question || '');
+  const NOT = /^(?:the|a|an|my|our|your|this|that|same|other|right|correct|new|current|same old|project|one|it|its|another)$/i;
+  const called = q.match(/\bfolder\s+(?:called|named|titled)\s+["“']?([\p{L}\p{N}][\p{L}\p{N} _-]{0,30}?)["”']?(?=$|[.,!?;:]|\s+(?:and|for|then|so|but|please|now|too|with|in|to)\b)/iu);
+  if (called && !NOT.test(called[1].trim())) return called[1].trim();
+  const before = q.match(/\b(?:in|into|inside|under|to)\s+(?:(?:a|an|the|my|our|new)\s+)?["“']?([\p{L}\p{N}][\p{L}\p{N}_-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}_-]*){0,2}?)["”']?\s+folder\b/iu);
+  if (before) {
+    const n = before[1].trim().replace(/^(?:the|a|an|my|our|new)\s+/i, '');
+    if (n && !NOT.test(n) && !n.split(' ').some((w) => /^(?:project|same|the|a|an)$/i.test(w))) return n;
+  }
   return '';
 }
 const lastQuestion = () => { try { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; } catch { return ''; } };
@@ -183,9 +222,8 @@ function projectFor(item) {
   if (parts.length > 1 && parts[0].toLowerCase() === p.name.toLowerCase()) item.name = parts.slice(1).join('/');
   if (item.name.includes('/') || findDoc(item.name)) return;
   // The user named the folder: "in a Scenes folder", "into the Drafts folder".
-  const asked = lastQuestion().match(/\b(?:in|into|inside|under)\s+(?:a|an|the|my|new)?\s*(?:folder\s+(?:called|named)\s+)?["“']?([\p{L}\p{N}][\p{L}\p{N} _-]{0,30}?)["”']?(?:\s+folder)\b/iu)
-    || lastQuestion().match(/\bfolder\s+(?:called|named)\s+["“']?([\p{L}\p{N}][\p{L}\p{N} _-]{0,30})/iu);
-  if (asked && asked[1].trim()) { item.name = `${asked[1].trim()}/${item.name}`; return; }
+  const asked = workFolderHint(lastQuestion());
+  if (asked) { item.name = `${canonFolder(asked)}/${item.name}`; return; }
   // A new document with no folder goes next to its siblings: "Rain - Scene 2.md" beside
   // "Scenes/Scene 1.md" becomes "Scenes/Scene 2.md".
   const bare = item.name.replace(new RegExp(`^${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[-–:]\\s*`, 'i'), '');
@@ -203,7 +241,7 @@ function workStream(text, key) {
   projectFor(p);
   if (p.lang === 'screen' && typeof PaiScreens !== 'undefined') p.name = screenName(p.name);
   let d = findDoc(p.name);
-  if (!d) { const sp = splitPath(p.name); if (sp.folder) addFolder(sp.folder); d = newDoc(isNote(langOf(sp.name, p.lang)) ? 'note' : 'code', sp.name, p.lang, '', sp.folder); d.liveNew = true; }
+  if (!d) { const sp = splitPath(p.name); const fo = sp.folder ? addFolder(sp.folder) : ''; d = newDoc(isNote(langOf(sp.name, p.lang)) ? 'note' : 'code', sp.name, p.lang, '', fo); d.liveNew = true; }
   if (!(d.id in workLive.base)) { workLive.base[d.id] = d.text; (workLive.spec = workLive.spec || {})[d.id] = d.spec || ''; }
   const base = workLive.base[d.id];
   if (screenItem(p, d)) { if (PaiScreens.render(p.text).drawn) drawScreen(d, p.text); } // drawn as the lines come, once there is something to draw
@@ -239,7 +277,10 @@ function workApply(text, key) {
       if (!d) continue;
       // A design the answer stopped in the middle of: an SVG is closed so it still shows; a screen or
       // drawing with nothing drawn yet goes back to how it was (a new one is removed).
-      const finished = items.some((it) => findDoc(it.name) === d);
+      const finished = items.some((it) => {
+        const n = splitPath(it.lang === 'screen' || d.spec != null ? screenName(it.name) : it.name).name.toLowerCase();
+        return n === d.name.toLowerCase() || n === d.name.toLowerCase().replace(/\.svg$/, '');
+      });
       if (!finished && d.lang === 'svg') {
         const empty = d.spec != null ? !PaiScreens.render(d.spec).drawn : !/<(rect|circle|path|text|ellipse|line|polygon|image)\b/i.test(d.text);
         if (empty) {
@@ -261,7 +302,7 @@ function workApply(text, key) {
     projectFor(it);
     if (it.lang === 'screen' && typeof PaiScreens !== 'undefined') it.name = screenName(it.name);
     let d = findDoc(it.name);
-    if (!d) { const sp = splitPath(it.name); if (sp.folder) addFolder(sp.folder); d = newDoc(isNote(langOf(sp.name, it.lang)) ? 'note' : 'code', sp.name, it.lang, '', sp.folder); }
+    if (!d) { const sp = splitPath(it.name); const fo = sp.folder ? addFolder(sp.folder) : ''; d = newDoc(isNote(langOf(sp.name, it.lang)) ? 'note' : 'code', sp.name, it.lang, '', fo); }
     const before = live && d.id in live.base ? live.base[d.id] : d.text;
     if (screenItem(it, d)) {
       // A screen: the description changes (whole, added to, or find/replace), then it is drawn again.
@@ -283,6 +324,7 @@ function workApply(text, key) {
       drawScreen(d, spec);
       d.updated = Date.now();
       d.byAeva = true;
+      d.redo = null; d.redoSpec = null;
       delete d.liveNew;
       ws.active = d.id;
       done.push(d.name);
@@ -302,9 +344,10 @@ function workApply(text, key) {
     }
     if (it.lang) d.lang = langOf(d.name, it.lang);
     // A drawing keeps its earlier versions (Design shows them to compare and go back to).
-    if (d.lang === 'svg' && before && before.trim() && before !== d.text) d.versions = [...(d.versions || []), { text: before, at: Date.now() }].slice(-20);
+    if (d.lang === 'svg' && before && before.trim() && before !== d.text) d.versions = [...(d.versions || []), { text: before, spec: d.prevSpec || undefined, at: Date.now() }].slice(-20);
     d.updated = Date.now();
     d.byAeva = true;
+    d.redo = null; d.redoSpec = null;
     delete d.liveNew;
     ws.active = d.id;
     done.push(d.name);
@@ -331,7 +374,8 @@ function workAdopt(text, question = '') {
   let n = 0;
   // With a design open in Work → Design and no new one asked for, a drawing in the chat updates it.
   const open = activeDoc();
-  const svgTarget = () => (workSub === 'design' && open && open.lang === 'svg' && !/\b(new|another|second|separate)\b/i.test(q)
+  const designShown = workMode && workSub === 'design' && document.body.classList.contains('browser-open');
+  const svgTarget = () => (designShown && open && open.lang === 'svg' && !/\b(new|another|second|separate)\b/i.test(q)
     ? docPath(open) : uniqueName(`${slug || 'Design'}.svg`, null));
   const tag = (name, lang, body) => { n++; return `\n<work_doc name="${name}" lang="${lang}" mode="replace">\n${body.replace(/\n+$/, '')}\n</work_doc>\n`; };
   // Code fences: SVG always; other code when long.
@@ -525,8 +569,9 @@ function renderDesign(tabs, body) {
     input.setSelectionRange(input.value.length, input.value.length);
   });
   if (viewing) btn('Use this version', 'Go back to this version (the current one is kept as a version too)', () => {
-    d.versions = [...versions, { text: d.text, at: Date.now() }].slice(-20);
+    d.versions = [...versions, { text: d.text, spec: d.spec, at: Date.now() }].slice(-20);
     d.prev = d.text;
+    d.prevSpec = d.spec != null ? d.spec : '';
     d.text = viewing.text;
     if (viewing.spec != null) d.spec = viewing.spec; else delete d.spec;
     designShowVersion = null;
@@ -621,7 +666,7 @@ function renderProjects() {
     box.select();
   };
   sel.onchange = () => {
-    if (sel.value === '+') { nameBox('New project name', '', (v) => { useProject(v); saveWork(); }); return; }
+    if (sel.value === '+') { nameBox('New project name', '', (v) => { if (/^general$/i.test(v)) { toast('“General” is the space outside projects; choose another name.', 'warn', 4000); return; } useProject(v); saveWork(); }); return; }
     ws.project = sel.value || null;
     workFolder = '';
     ws.active = (projDocs().slice(-1)[0] || {}).id || null;
@@ -631,7 +676,11 @@ function renderProjects() {
   const p = curProject();
   const small = (label, title, fn, cls = '') => { const b = el('button', `btn ghost small ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; row.append(b); };
   if (p) {
-    small('Rename', 'Rename this project', () => nameBox('Project name', p.name, (v) => { if (!(ws.projects || []).some((x) => x !== p && x.name.toLowerCase() === v.toLowerCase())) p.name = v; saveWork(); }));
+    small('Rename', 'Rename this project', () => nameBox('Project name', p.name, (v) => {
+      if ((ws.projects || []).some((x) => x !== p && x.name.toLowerCase() === v.toLowerCase())) { toast(`There is already a project called “${v}”.`, 'warn', 4000); return; }
+      if (/^general$/i.test(v)) { toast('“General” is the space outside projects; choose another name.', 'warn', 4000); return; }
+      p.name = v; saveWork();
+    }));
     small('Delete', 'Delete this project and its documents', () => {
       const n = projDocs().length;
       if (!confirm(`Delete the project “${p.name}”${n ? ` and its ${n} document${n === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
@@ -667,7 +716,7 @@ function renderProjects() {
       if (over) return;
       over = true;
       const v = box.value.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60);
-      if (ok && v) { const f = workFolder ? `${workFolder}/${v}` : v; addFolder(f); workFolder = f; saveWork(); }
+      if (ok && v) { workFolder = addFolder(workFolder ? `${workFolder}/${v}` : v); saveWork(); }
       renderWork();
     };
     box.onkeydown = (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
@@ -771,7 +820,8 @@ function renderWork() {
     input.focus();
     input.select();
   });
-  if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { const t = d.text; d.text = d.prev; d.prev = null; d.redo = t; if (d.prevSpec != null) { if (d.prevSpec) d.spec = d.prevSpec; else delete d.spec; d.prevSpec = null; } saveWork(); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
+  if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { undoAeva(d); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
+  else if (d.redo != null) btn('Redo Aeva', 'Put Aeva\'s change back', () => { redoAeva(d); renderWork(); toast('Aeva\'s change is back.', 'ok', 2000); });
   btn('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
   btn('Save to vault', 'Save it in the vault\'s Files › Work (encrypted)', async () => {
     const r = await pai.work('toVault', { name: d.name, text: d.text, folder: vaultFolderFor(d, 'Work') });
@@ -808,12 +858,18 @@ function renderWork() {
     f.srcdoc = d.text;
     body.append(f);
   } else {
-    const ta = el('textarea', `work-editor${isNote(d.lang) ? ' note' : ' code'}`);
-    ta.value = d.text;
+    // A screen (drawn by the app): its description is what is edited; the drawing follows.
+    const isScreen = d.spec != null && typeof PaiScreens !== 'undefined';
+    const ta = el('textarea', `work-editor${isNote(d.lang) || isScreen ? ' note' : ' code'}`);
+    ta.value = isScreen ? d.spec : d.text;
     ta.spellcheck = isNote(d.lang);
-    ta.setAttribute('aria-label', d.name);
+    ta.setAttribute('aria-label', isScreen ? `${d.name}: screen description` : d.name);
     ta.placeholder = isNote(d.lang) ? 'Write here…' : '// Code here…';
-    ta.oninput = () => { d.text = ta.value; d.updated = Date.now(); d.byAeva = false; delete d.spec; saveWork(); footer(); };
+    ta.oninput = () => {
+      if (isScreen) { d.spec = ta.value; const r = PaiScreens.render(ta.value); if (r.drawn) d.text = r.svg; } else d.text = ta.value;
+      if (ownEdit(d)) renderActionsSoon();
+      footer();
+    };
     ta.onkeydown = (e) => {
       if (e.key === 'Tab' && !isNote(d.lang)) { // indent, not leave the box
         e.preventDefault();
@@ -837,10 +893,52 @@ function renderWork() {
     const words = (d.text.match(/\S+/g) || []).length;
     let pos = '';
     if (ta) { const before = ta.value.slice(0, ta.selectionStart).split('\n'); pos = ` · line ${before.length}, column ${before[before.length - 1].length + 1}`; }
+    if (d.spec != null && !d.writing) { foot.textContent = `Screen description: one part per line; the app draws it in Design · Aeva can see this while the Work tab is open${d.byAeva ? ' · last written by Aeva' : ''}`; return; }
     foot.textContent = d.writing ? `Aeva is writing… ${lines} line${lines === 1 ? '' : 's'} so far`
       : `${lines} line${lines === 1 ? '' : 's'} · ${words} word${words === 1 ? '' : 's'}${pos} · Aeva can see this while the Work tab is open${d.byAeva ? ' · last written by Aeva' : ''}`;
   };
   footer();
+}
+
+// After the first keystroke following Aeva's change, the Undo button goes: redrawn once typing pauses.
+let actionsTimer = null;
+function renderActionsSoon() {
+  clearTimeout(actionsTimer);
+  actionsTimer = setTimeout(() => {
+    const ta = $('#work-body textarea');
+    const pos = ta ? [ta.selectionStart, ta.selectionEnd, ta.scrollTop] : null;
+    const focused = ta && document.activeElement === ta;
+    renderWork();
+    const nt = $('#work-body textarea');
+    if (nt && pos) { nt.scrollTop = pos[2]; if (focused) { nt.focus(); nt.setSelectionRange(pos[0], pos[1]); } }
+  }, 400);
+}
+// Undo and Redo of Aeva's last change, with the screen description when there is one.
+function undoAeva(d) {
+  d.redo = d.text;
+  d.redoSpec = d.spec != null ? d.spec : '';
+  d.text = d.prev;
+  d.prev = null;
+  if (d.prevSpec != null) { if (d.prevSpec) d.spec = d.prevSpec; else delete d.spec; d.prevSpec = null; }
+  saveWork();
+}
+function redoAeva(d) {
+  d.prev = d.text;
+  d.prevSpec = d.spec != null ? d.spec : '';
+  d.text = d.redo;
+  if (d.redoSpec) d.spec = d.redoSpec; else delete d.spec;
+  d.redo = null;
+  d.redoSpec = null;
+  saveWork();
+}
+// The user typed: Undo Aeva would now throw their typing away too, so it is no longer offered.
+function ownEdit(d) {
+  d.updated = Date.now();
+  d.byAeva = false;
+  const had = d.prev != null || d.redo != null;
+  d.prev = null; d.prevSpec = null; d.redo = null; d.redoSpec = null;
+  saveWork();
+  return had;
 }
 
 function focusEditor() { const ta = $('#work-body textarea'); if (ta) ta.focus(); }

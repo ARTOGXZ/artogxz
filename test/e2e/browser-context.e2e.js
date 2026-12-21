@@ -41,7 +41,7 @@ async function launch() {
   const app = await _electron.launch({
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', PORTABLE_AI_DOWNLOADS_DIR: downloads },
+    env: { ...process.env, PORTABLE_AI_ROOT: root, PORTABLE_AI_TEST_NO_LAUNCH: '1', MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', PORTABLE_AI_DOWNLOADS_DIR: downloads },
   });
   const win = await app.firstWindow();
   win.on('pageerror', (e) => console.log('pageerror:', e.message));

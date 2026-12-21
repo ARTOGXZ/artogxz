@@ -73,7 +73,7 @@ const wait = async (win, fn, arg, ms = 8000) => {
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
     env: {
-      ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2',
+      ...process.env, PORTABLE_AI_ROOT: root, PORTABLE_AI_TEST_NO_LAUNCH: '1', MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2',
       PORTABLE_AI_IMAP_HOST: '127.0.0.1', PORTABLE_AI_IMAP_PORT: String(imap.port), PORTABLE_AI_IMAP_CA: caFile,
       PORTABLE_AI_NEWS: `http://127.0.0.1:${news.address().port}`,
     },

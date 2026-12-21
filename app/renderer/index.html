@@ -12,7 +12,48 @@
     <div class="orb-glow"></div>
     <div class="orb-core"></div>
     <div class="orb-ring"></div>
-    <svg class="orb-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.7 4.6 4.6 1.7-4.6 1.7L12 16.1l-1.7-4.6-4.6-1.7 4.6-1.7z"/><path d="M18.2 14.6l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7z"/></svg>
+    <!-- Aeva herself: a little dumpling who lives in the orb and peeks out of it. Her face shows what she is doing, with some attitude (styles.css). -->
+    <svg class="mascot" viewBox="-30 -30 60 60" aria-hidden="true">
+      <defs><clipPath id="d-home"><circle r="30"/></clipPath></defs>
+      <g class="d-steam"><path d="M-7 -20 q-2.5 -3 0 -6 q2.5 -3 0 -6"/><path d="M0 -22 q-2.5 -3 0 -6 q2.5 -3 0 -6"/><path d="M7 -20 q-2.5 -3 0 -6 q2.5 -3 0 -6"/></g>
+      <path class="d-z" d="M15 -22 h5 l-5 5 h5 M21 -29 h3.5 l-3.5 3.5 h3.5"/>
+      <g clip-path="url(#d-home)"><g class="d-peek"><g class="d-body">
+        <path class="d-skin" d="M-26 30 C -28 6 -13 -12 0 -12 C 13 -12 28 6 26 30 z"/>
+        <ellipse class="d-shine" cx="-10" cy="-3" rx="4.5" ry="2.6"/>
+        <path class="d-pleats" d="M-7 -10 q2 -5.5 4 0 M-2 -12 q2 -5.5 4 0 M3 -10 q2 -5.5 4 0"/>
+        <path class="d-brows" d="M-11.5 2.5 l5 -1.6 M11.5 2.5 l-5 -1.6"/>
+        <g class="d-eyes">
+          <g transform="translate(-7.5 7)"><g class="d-eye d-eye-l"><circle class="d-pupil" r="2.7"/><circle class="d-glint" cx="0.8" cy="-0.9" r="0.85"/></g></g>
+          <g transform="translate(7.5 7)"><g class="d-eye d-eye-r"><circle class="d-pupil" r="2.7"/><circle class="d-glint" cx="0.8" cy="-0.9" r="0.85"/></g></g>
+        </g>
+        <path class="p p-glasses" d="M-12.3 7 a4.8 4.8 0 1 0 9.6 0 a4.8 4.8 0 1 0 -9.6 0 M2.7 7 a4.8 4.8 0 1 0 9.6 0 a4.8 4.8 0 1 0 -9.6 0 M-2.7 6 q2.7 -1.6 5.4 0" stroke="#3b3f52" stroke-width="1.3" fill="rgba(255,255,255,0.18)"/>
+        <path class="d-lids" d="M-11 2.6 h7 v3.6 h-7 z M4 2.6 h7 v3.6 h-7 z"/>
+        <path class="d-brow-up" d="M-11 1.6 q3.5 -3.4 7 -1.2 M4.5 2.2 h6"/>
+        <path class="d-brow-cross" d="M-11 1 l5.5 2.2 M11 1 l-5.5 2.2"/>
+        <path class="d-flat" d="M-2.6 13.4 h5.2"/>
+        <path class="d-shut" d="M-10.5 7 q3 2.4 6 0 M4.5 7 q3 2.4 6 0"/>
+        <ellipse class="d-cheek" cx="-14" cy="13" rx="3.8" ry="2.2"/><ellipse class="d-cheek" cx="14" cy="13" rx="3.8" ry="2.2"/>
+        <path class="d-smile" d="M-3 12.8 q3 2.3 6.4 -0.9"/>
+        <ellipse class="d-open" cx="0" cy="13.5" rx="2" ry="2.3"/>
+        <path class="d-frown" d="M-2.6 14.5 q2.6 -2.4 5.2 0"/>
+        <path class="d-sweat" d="M19 -1 q3 4 0 6 q-3 -2 0 -6z"/>
+      </g></g></g>
+      <!-- What she is doing (mood.js decides; styles.css shows one at a time) -->
+      <g class="p p-search" transform="translate(27 15)"><g class="p-a"><circle r="6" fill="#e8f6ff" stroke="#3b3f52" stroke-width="2.2"/><path d="M4.4 4.4 l6 6" stroke="#3b3f52" stroke-width="3.2" stroke-linecap="round"/><path d="M-3 -2.5 q1.5 -2 3.5 -2" stroke="#fff" stroke-width="1.4" stroke-linecap="round"/></g></g>
+      <g class="p p-read" transform="translate(26 21)"><g class="p-a"><path d="M-9 0 q4.5 -3 9 0 q4.5 -3 9 0 v9 q-4.5 -3 -9 0 q-4.5 -3 -9 0 z" fill="#fff" stroke="#3b3f52" stroke-width="1.3" stroke-linejoin="round"/><path d="M0 0 v9 M-6.5 2.5 h4 M-6.5 5 h4 M2.5 2.5 h4 M2.5 5 h4" stroke="#3b3f52" stroke-width="0.9" stroke-linecap="round"/></g></g>
+      <g class="p p-write" transform="translate(25 17) rotate(35)"><g class="p-a"><rect x="-2.6" y="-11" width="5.2" height="16" rx="1" fill="#ffc94d" stroke="#3b3f52" stroke-width="1.2"/><rect x="-2.6" y="-13.5" width="5.2" height="3" rx="1" fill="#f48aa0" stroke="#3b3f52" stroke-width="1.2"/><path d="M-2.6 5 l2.6 6 l2.6 -6 z" fill="#f4d7b0" stroke="#3b3f52" stroke-width="1.2" stroke-linejoin="round"/><path d="M-0.8 9 l0.8 2 l0.8 -2 z" fill="#3b3f52"/></g></g>
+      <g class="p p-code" transform="translate(27 -17)"><g class="p-a"><rect x="-10" y="-7" width="20" height="14" rx="3" fill="#16231a" stroke="#3b3f52" stroke-width="1.2"/><path d="M-4.5 -3 l-3 3 l3 3 M4.5 -3 l3 3 l-3 3 M1.5 -4 l-3 8" stroke="#39e66a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></g></g>
+      <g class="p p-draw" transform="translate(25 17) rotate(30)"><g class="p-a"><rect x="-1.8" y="-13" width="3.6" height="13" rx="1.5" fill="#c98a4b" stroke="#3b3f52" stroke-width="1.1"/><rect x="-2.4" y="-1" width="4.8" height="4" fill="#b8bec8" stroke="#3b3f52" stroke-width="1.1"/><path class="p-paint" d="M-2.4 3 q-0.5 5 2.4 8 q2.9 -3 2.4 -8 z" stroke="#3b3f52" stroke-width="1.1"/></g><circle class="p-dot" cx="-48" cy="-28" r="2.2" fill="#ff6b8a"/><circle class="p-dot" cx="-41" cy="-36" r="1.8" fill="#5ad1ff"/><circle class="p-dot" cx="-33" cy="-33" r="1.6" fill="#ffd166"/></g>
+      <g class="p p-mail" transform="translate(26 14)"><g class="p-a"><rect x="-7.5" y="-5.5" width="15" height="11" rx="1.6" fill="#fff" stroke="#3b3f52" stroke-width="1.3"/><path d="M-7 -4.5 l7 5.5 l7 -5.5" stroke="#3b3f52" stroke-width="1.3" fill="none" stroke-linejoin="round"/><path d="M0 3.6 c-1.4 -1.2 -2.6 -2.2 -1.4 -3 c0.6 -0.4 1.1 0 1.4 0.4 c0.3 -0.4 0.8 -0.8 1.4 -0.4 c1.2 0.8 0 1.8 -1.4 3 z" fill="#ff7aa2"/></g></g>
+      <g class="p p-remind" transform="translate(26 16)"><g class="p-a"><circle cx="-5" cy="-6" r="2.4" fill="#ff8a8a" stroke="#3b3f52" stroke-width="1.1"/><circle cx="5" cy="-6" r="2.4" fill="#ff8a8a" stroke="#3b3f52" stroke-width="1.1"/><circle r="7" fill="#ff8a8a" stroke="#3b3f52" stroke-width="1.3"/><circle r="4.8" fill="#fff"/><path d="M0 0 v-3.2 M0 0 l2.2 1.4" stroke="#3b3f52" stroke-width="1.2" stroke-linecap="round"/><path d="M-4.5 6 l-1.5 2.5 M4.5 6 l1.5 2.5" stroke="#3b3f52" stroke-width="1.3" stroke-linecap="round"/></g></g>
+      <g class="p p-act" transform="translate(26 16)"><g class="p-a"><path d="M-1.6 -8 h3.2 l0.6 2.4 l2.2 0.9 l2.1 -1.3 l2.3 2.3 l-1.3 2.1 l0.9 2.2 l2.4 0.6 v3.2 l-2.4 0.6 l-0.9 2.2 l1.3 2.1 l-2.3 2.3 l-2.1 -1.3 l-2.2 0.9 l-0.6 2.4 h-3.2 l-0.6 -2.4 l-2.2 -0.9 l-2.1 1.3 l-2.3 -2.3 l1.3 -2.1 l-0.9 -2.2 l-2.4 -0.6 v-3.2 l2.4 -0.6 l0.9 -2.2 l-1.3 -2.1 l2.3 -2.3 l2.1 1.3 l2.2 -0.9 z" fill="#aab4c8" stroke="#3b3f52" stroke-width="1.1" stroke-linejoin="round"/><circle r="2.6" fill="#fff" stroke="#3b3f52" stroke-width="1.1"/></g></g>
+      <g class="p p-files" transform="translate(26 18)"><g class="p-a"><path d="M-8.5 -6 h6 l2 2.2 h9 v11 h-17 z" fill="#ffcf5c" stroke="#3b3f52" stroke-width="1.3" stroke-linejoin="round"/><path d="M-8.5 -1.5 h17" stroke="#3b3f52" stroke-width="1.1"/></g></g>
+      <g class="p p-memory" transform="translate(23 -20)"><g class="p-a"><path d="M0 7 c-4 -3.4 -8 -6.2 -8 -9.6 c0 -2.6 2 -4.4 4.2 -4.4 c1.7 0 3 1 3.8 2.3 c0.8 -1.3 2.1 -2.3 3.8 -2.3 c2.2 0 4.2 1.8 4.2 4.4 c0 3.4 -4 6.2 -8 9.6 z" fill="#ff7aa2" stroke="#3b3f52" stroke-width="1.2"/><path d="M-12 -10 l1 2.4 l2.4 1 l-2.4 1 l-1 2.4 l-1 -2.4 l-2.4 -1 l2.4 -1 z" fill="#ffe27a"/></g></g>
+      <g class="p p-fan" transform="translate(-27 14)"><g class="p-a"><path d="M0 8 L-9 -4 A11 11 0 0 1 9 -4 Z" fill="#8fd0ff" stroke="#3b3f52" stroke-width="1.2" stroke-linejoin="round"/><path d="M0 8 L-4.5 -7 M0 8 L0 -8 M0 8 L4.5 -7" stroke="#3b3f52" stroke-width="0.9"/><rect x="-1.2" y="7" width="2.4" height="6" rx="1" fill="#c98a4b" stroke="#3b3f52" stroke-width="1"/></g></g>
+      <g class="p p-coffee" transform="translate(-26 18)"><g class="p-a"><path d="M5 -3 q5 0 5 4 q0 4 -5 4" fill="none" stroke="#3b3f52" stroke-width="1.6"/><rect x="-6" y="-6" width="11" height="13" rx="2.5" fill="#fff" stroke="#3b3f52" stroke-width="1.4"/><ellipse cx="-0.5" cy="-5" rx="4.6" ry="1.3" fill="#8b5a2b"/><path d="M-3 1 h5" stroke="#f48aa0" stroke-width="2" stroke-linecap="round"/><path class="p-wisp" d="M-2.5 -9 q-1.5 -2 0 -4 M1.5 -9 q-1.5 -2 0 -4" stroke="#fff" stroke-width="1.4" stroke-linecap="round" fill="none"/></g></g>
+      <g class="p p-hum" transform="translate(24 -16)"><path class="p-note" d="M0 0 v-9 l6 -2 v8" stroke="#3b3f52" stroke-width="1.3" fill="none" stroke-linejoin="round"/><ellipse class="p-note" cx="-1.6" cy="0.4" rx="2.2" ry="1.7" fill="#3b3f52"/><ellipse class="p-note" cx="4.4" cy="-1.6" rx="2.2" ry="1.7" fill="#3b3f52"/><g transform="translate(-44 -4)"><g class="p-note2"><path d="M0 0 v-8" stroke="#3b3f52" stroke-width="1.3"/><path d="M0 -8 q3 1 3 4" stroke="#3b3f52" stroke-width="1.3" fill="none"/><ellipse cx="-1.6" cy="0.4" rx="2.2" ry="1.7" fill="#3b3f52"/></g></g></g>
+      <circle class="p p-loading" r="27" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="10 9"/>
+    </svg>
   </div>
 
   <!-- The browser, collapsed: a tab on the panel's right edge -->
@@ -50,7 +91,9 @@
   <div id="panel" aria-label="Aeva">
     <header id="titlebar">
       <div class="brand">
-        <span id="status-dot" class="dot" aria-hidden="true"></span>
+        <span id="status-dot" class="dot" aria-hidden="true" hidden></span>
+        <!-- Aeva herself, in the title bar while the panel is open: the orb's drawing (app.js copies it) -->
+        <span id="title-aeva" class="title-aeva" aria-hidden="true"><span class="orb-core"></span></span>
         <div class="brand-text">
           <strong>Aeva</strong>
           <button id="mode-line" class="subtle-link" title="About this device">Starting…</button>
@@ -315,6 +358,11 @@
         </div>
 
         <div class="page" data-page="appearance" data-title="Appearance">
+          <p class="group-title">Font</p>
+          <div class="segmented" id="set-font" role="radiogroup">
+            <button data-value="terminal">80s terminal</button><button data-value="system">System</button>
+          </div>
+          <p class="footnote">80s terminal uses IBM Plex Mono, which comes with Aeva, so it looks the same on every computer.</p>
           <p class="group-title">Animations</p>
           <div class="segmented" id="set-motion" role="radiogroup">
             <button data-value="auto">Automatic</button><button data-value="full">Full</button><button data-value="reduced">Subtle</button><button data-value="off">Off</button>
@@ -374,6 +422,7 @@
   <script src="svg.js"></script>
   <script src="screens.js"></script>
   <script src="compact.js"></script>
+  <script src="mood.js"></script>
   <script src="messagetags.js"></script>
   <script src="speech.js"></script>
   <script src="voiceconfirm.js"></script>

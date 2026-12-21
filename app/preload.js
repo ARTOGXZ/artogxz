@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('pai', {
   dragMove: (x, y) => ipcRenderer.send('win:dragMove', { x, y }),
   dragEnd: () => ipcRenderer.send('win:dragEnd'),
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
+  pointer: () => ipcRenderer.invoke('win:pointer'),
   send: (id, history, thinking, wake, template, voice, skill, direct, cloud, work, summary) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct), cloud: cloud === true, work: work || null, summary: summary || null }),
   // The Work tab (renderer/work-ui.js): its documents, saving a copy, running JavaScript.
   work: (name, arg) => (['load', 'save', 'export', 'run', 'toVault'].includes(name) ? ipcRenderer.invoke(`work:${name}`, arg) : Promise.resolve(null)),

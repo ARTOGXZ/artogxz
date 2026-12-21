@@ -301,7 +301,7 @@ async function ask(win, text) {
   await win.evaluate(() => pai.setMode('orb'));
   await win.waitForTimeout(500);
   const orb = await bounds(app);
-  assert.strictEqual(orb.width, 76);
+  assert.strictEqual(orb.width, 70);
   // The orb is back at the corner of where the panel was before the window moved for the pane.
   assert.ok(Math.abs((orb.x + orb.width) - (before.x + before.width)) <= 1, `orb back in place (${orb.x + orb.width} vs ${before.x + before.width})`);
   ok('collapsing to the orb closes the pane and puts Aeva back where she was');

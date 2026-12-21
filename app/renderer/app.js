@@ -1,5 +1,5 @@
 'use strict';
-/* global PaiFileTags, workStream, PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global PaiMood, PaiFileTags, workStream, PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -93,8 +93,13 @@ function applyOpacity() {
   const a = Math.min(1, Math.max(0.6, Number(settings.opacity) || 0.97));
   document.documentElement.style.setProperty('--panel-alpha', String(a));
 }
+// Font (Settings > Appearance): 'terminal' (the 80s terminal look, IBM Plex Mono) or 'system'.
+function applyFont() {
+  document.body.classList.toggle('font-terminal', (settings.font || 'terminal') === 'terminal');
+}
 function applyMotion() {
   applyOpacity();
+  applyFont();
   const level = motionLevel();
   document.body.classList.remove('motion-full', 'motion-reduced', 'motion-off');
   document.body.classList.add(`motion-${level}`);
@@ -243,6 +248,8 @@ function applyState(s) {
   const body = document.body;
   body.classList.remove('phase-starting', 'phase-detecting', 'phase-loading', 'phase-ready', 'phase-error', 'phase-cooling');
   body.classList.add(`phase-${s.phase}`);
+  const waking = PaiMood.waking(s.phase);
+  if (waking) body.dataset.waking = waking; else delete body.dataset.waking;
   body.classList.remove('thermal-warm', 'thermal-hot', 'thermal-critical');
   if (s.thermal && ['warm', 'hot', 'critical'].includes(s.thermal.level)) body.classList.add(`thermal-${s.thermal.level}`);
 
@@ -2263,6 +2270,7 @@ function renderPage(name) {
   }
   if (name === 'appearance') {
     setSegmented('#set-motion', settings.motion || 'auto');
+    setSegmented('#set-font', settings.font || 'terminal');
     $('#set-opacity').value = settings.opacity;
     const level = motionLevel();
     $('#motion-note').textContent = (settings.motion || 'auto') === 'auto'
@@ -2811,6 +2819,7 @@ const orb = $('#orb');
 let drag = null;
 orb.addEventListener('pointerdown', (e) => {
   orb.setPointerCapture(e.pointerId);
+  orb.classList.add('squish');
   drag = { x: e.screenX, y: e.screenY, moved: false };
   pai.dragStart(e.screenX, e.screenY);
 });
@@ -2818,9 +2827,12 @@ orb.addEventListener('pointermove', (e) => {
   if (!drag) return;
   if (!drag.moved && Math.hypot(e.screenX - drag.x, e.screenY - drag.y) < 4) return;
   drag.moved = true;
+  document.body.classList.add('q-hmph');
   pai.dragMove(e.screenX, e.screenY);
 });
 orb.addEventListener('pointerup', () => {
+  orb.classList.remove('squish');
+  setTimeout(() => document.body.classList.remove('q-hmph'), 700);
   if (!drag) return;
   const moved = drag.moved;
   drag = null;
@@ -2831,6 +2843,138 @@ orb.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ')
 // Only the orb itself takes clicks; the clear margin around it lets them through.
 orb.addEventListener('pointerenter', () => pai.clickThrough(false));
 orb.addEventListener('pointerleave', () => { if (!drag) pai.clickThrough(true); });
+orb.addEventListener('lostpointercapture', () => orb.classList.remove('squish'));
+
+// Aeva herself, in the orb: she blinks now and then, and her eyes follow the pointer. Only while
+// she is minimised, visible and animations are on; the pointer is asked for 5 times a second.
+const orbAwake = () => document.body.classList.contains('mode-orb') && animated() && !document.hidden;
+// She is also in the title bar while the panel is open: blinks and idle moments there too.
+const aevaAwake = () => animated() && !document.hidden;
+(function blinkLater() {
+  setTimeout(() => {
+    if (aevaAwake()) {
+      const blink = () => { document.body.classList.add('blink'); setTimeout(() => document.body.classList.remove('blink'), 130); };
+      blink();
+      if (Math.random() < 0.25) setTimeout(blink, 260); // sometimes a double blink
+    }
+    blinkLater();
+  }, 2500 + Math.random() * 4000);
+})();
+// What she shows is decided by mood.js from what she is doing:
+//   body[data-doing]  while she answers: searching, reading, writing, coding, drawing, a mail,
+//                     a reminder, an action, files, a memory, looking at the screen, cooling down
+//   body[data-idle]   while she waits, a short thing she picks by the time of day and how long
+//                     nobody needed her (side-eye, eye-roll, wink, humming, coffee, yawns, a nap…)
+//   body[data-waking] while the AI model starts: asleep, then looking around, then coffee
+// On hover the tooltip has a little sass (the screen-reader label stays plain).
+const IDLE_MS = { side: 1500, roll: 1300, wink: 1000, look: 2400, hum: 3200, stretch: 1500, yawn: 2200, coffee: 4500, fan: 4000, alarm: 4000 };
+let lastNeeded = Date.now(); // the last time someone used her
+const orbIdle = () => aevaAwake() && document.body.classList.contains('phase-ready')
+  && !['busy', 'transcribing', 'listening', 'speaking', 'q-hmph'].some((c) => document.body.classList.contains(c));
+let idleTimer = 0;
+function doIdle(name, ms = IDLE_MS[name] || 1500) {
+  clearTimeout(idleTimer);
+  document.body.dataset.idle = name;
+  if (name !== 'nap') idleTimer = setTimeout(() => { if (document.body.dataset.idle === name) delete document.body.dataset.idle; }, ms);
+}
+function needed() { // someone used her: wake up from a nap with a stretch
+  lastNeeded = Date.now();
+  if (document.body.dataset.idle === 'nap') doIdle('stretch');
+}
+(function idleLater() {
+  setTimeout(() => {
+    if (orbIdle() && document.body.dataset.quirks !== 'off' && document.body.dataset.idle !== 'nap') {
+      const thermal = ['warm', 'hot', 'critical'].find((t) => document.body.classList.contains(`thermal-${t}`)) || '';
+      doIdle(PaiMood.idle({ hour: new Date().getHours(), idleMin: (Date.now() - lastNeeded) / 60000, thermal }));
+    }
+    idleLater();
+  }, 9000 + Math.random() * 12000);
+})();
+let wasBusy = false;
+new MutationObserver(() => {
+  const b = document.body.classList;
+  const busy = b.contains('busy');
+  if (busy || b.contains('listening') || b.contains('mode-panel')) needed();
+  if (busy && document.body.dataset.idle) { clearTimeout(idleTimer); delete document.body.dataset.idle; }
+  if (wasBusy && !busy) setTimeout(() => { if (orbIdle()) doIdle('wink', 900); }, 300); // answer done: a smug wink
+  wasBusy = busy;
+}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+// While she answers: what the answer is doing now (the tag being written, a status, the skill).
+let taskNow = { id: null, status: '', checking: false };
+function setDoing(what) {
+  if (what) document.body.dataset.doing = what; else delete document.body.dataset.doing;
+}
+pai.onChat((ev) => {
+  if (!current || ev.id !== current.id) { if (!current) setDoing(null); return; }
+  if (taskNow.id !== ev.id) taskNow = { id: ev.id, status: '', checking: false };
+  if (ev.type === 'status') taskNow.status = String(ev.message || '');
+  else if (ev.type === 'checking') taskNow.checking = true;
+  else if (ev.type === 'delta' && ev.content) taskNow.status = '';
+  else if (!['skill', 'sources', 'step', 'screen'].includes(ev.type)) return;
+  setDoing(PaiMood.activity({ text: current.text, status: taskNow.status, skill: current.skill, checking: taskNow.checking && !current.text.trim() }));
+});
+new MutationObserver(() => { if (!document.body.classList.contains('busy') && document.body.dataset.doing) setDoing(null); })
+  .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+// Aeva in the title bar: a copy of the orb's drawing (its own clip id), so every face, prop and
+// idle moment shows there too. Inside the panel her eyes follow the pointer without asking main.
+const titleAeva = $('#title-aeva');
+if (titleAeva) {
+  const copy = orb.querySelector('.mascot').cloneNode(true);
+  copy.querySelector('clipPath').id = 'd-home-title';
+  copy.querySelector('[clip-path]').setAttribute('clip-path', 'url(#d-home-title)');
+  titleAeva.append(copy);
+  let lookFrame = 0;
+  document.addEventListener('pointermove', (e) => {
+    if (lookFrame || !document.body.classList.contains('mode-panel') || !animated()) return;
+    lookFrame = requestAnimationFrame(() => {
+      lookFrame = 0;
+      const r = titleAeva.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      const k = d < 2 ? 0 : (Math.min(1, d / 160) * 1.8) / d;
+      titleAeva.style.setProperty('--lx', `${(dx * k).toFixed(2)}px`);
+      titleAeva.style.setProperty('--ly', `${(dy * k * 0.8).toFixed(2)}px`);
+    });
+  });
+  titleAeva.addEventListener('pointerenter', () => { needed(); titleAeva.title = sassLine(); });
+}
+input.addEventListener('keydown', () => needed()); // typing to her counts as needing her
+const SASS = {
+  idle: ['Oh, you need me again?', 'Click me. I dare you.', 'Yes, I\u2019m cute. Click already.', 'I was napping, but fine.', 'Busy being adorable.', 'Go on, ask me anything.', 'Took you long enough.'],
+  busy: ['Shh. Genius at work.', 'Thinking. Don\u2019t rush me.', 'Hold on, I\u2019m cooking.'],
+  listening: ['I\u2019m all ears. Well, no ears.', 'Go on, I\u2019m listening.'],
+  speaking: ['Let me finish, darling.'],
+  starting: ['Five more minutes\u2026', 'Waking up. Be patient.'],
+  error: ['Don\u2019t look at me like that.', 'Okay, that one\u2019s not my fault.'],
+  hot: ['Is it hot in here, or is it just me?'],
+};
+function sassLine() {
+  const b = document.body.classList;
+  const mood = b.contains('phase-error') ? 'error' : !b.contains('phase-ready') ? 'starting'
+    : b.contains('busy') || b.contains('transcribing') ? 'busy' : b.contains('listening') ? 'listening' : b.contains('speaking') ? 'speaking'
+      : b.contains('thermal-hot') || b.contains('thermal-critical') ? 'hot' : 'idle';
+  const lines = SASS[mood];
+  return lines[Math.floor(Math.random() * lines.length)];
+}
+orb.addEventListener('pointerenter', () => {
+  needed();
+  orb.title = `${sassLine()}\n${orb.getAttribute('aria-label') || ''}`.trim();
+});
+let lookBusy = false;
+setInterval(async () => {
+  if (lookBusy || !pai.pointer) return;
+  if (!orbAwake() || drag) { orb.style.removeProperty('--lx'); orb.style.removeProperty('--ly'); return; }
+  lookBusy = true;
+  try {
+    const p = await pai.pointer();
+    if (!p) return;
+    const d = Math.hypot(p.dx, p.dy);
+    const k = d < 2 ? 0 : (Math.min(1, d / 160) * 1.8) / d; // up to 1.8 units: the eyes stay on her face
+    orb.style.setProperty('--lx', `${(p.dx * k).toFixed(2)}px`);
+    orb.style.setProperty('--ly', `${(p.dy * k * 0.8).toFixed(2)}px`);
+  } catch { /* the window is closing */ } finally { lookBusy = false; }
+}, 200);
 
 // Orb <-> panel without a visible jump: hidden while the window changes size (main.js
 // whileHidden); shown again once the new mode is drawn at the new size.
@@ -2874,6 +3018,7 @@ pai.onTimer((t) => {
   const said = t.kind === 'timer' ? `Your ${t.label ? `${t.label} ` : ''}timer is done.` : `${t.reason ? `${t.reason} ` : ''}${t.missed ? 'Missed reminder' : 'Reminder'}: ${t.text || 'it is time'}.`;
   toast(said, 'info', 15000);
   PaiListen.chime('alarm');
+  if (typeof doIdle === 'function') { needed(); doIdle('alarm'); }
   setTimeout(() => { if (!current) speaker.speakText(said); else speaker.enqueue(said); }, 900);
 });
 
@@ -3179,6 +3324,7 @@ $('#btn-prefs-reset').onclick = async () => {
 };
 $('#set-live').onchange = (e) => saveSetting({ liveInternet: e.target.checked });
 for (const b of $$('#set-unit button')) b.onclick = () => { setSegmented('#set-unit', b.dataset.value); saveSetting({ tempUnit: b.dataset.value }); };
+for (const b of $$('#set-font button')) b.onclick = () => { setSegmented('#set-font', b.dataset.value); saveSetting({ font: b.dataset.value }); };
 for (const b of $$('#set-motion button')) b.onclick = () => { setSegmented('#set-motion', b.dataset.value); saveSetting({ motion: b.dataset.value }); };
 $('#btn-loc-search').onclick = searchPlace;
 $('#loc-query').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlace(); } });

@@ -94,6 +94,21 @@ body {
   letter-spacing: -0.005em;
 }
 button { font: inherit; color: inherit; }
+
+/* Font (Settings > Appearance): "80s terminal" is IBM Plex Mono, bundled in fonts/ (SIL Open Font
+   License, fonts/LICENSE.txt), so it looks the same on Mac, Windows and Linux with no internet.
+   Letters it lacks (Malayalam, emoji) fall through to the computer's own fonts. */
+@font-face { font-family: "Aeva Terminal"; src: url("fonts/IBMPlexMono-Regular.woff2") format("woff2"); font-weight: 100 450; font-style: normal; font-display: block; }
+@font-face { font-family: "Aeva Terminal"; src: url("fonts/IBMPlexMono-SemiBold.woff2") format("woff2"); font-weight: 451 900; font-style: normal; font-display: block; }
+body.font-terminal {
+  font-family: "Aeva Terminal", "Andale Mono", "Lucida Console", ui-monospace, monospace, -apple-system, "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+body.font-terminal input, body.font-terminal textarea, body.font-terminal select { font-family: inherit; }
+body.font-terminal :is(code, pre, .mono, .remote-value) { font-family: inherit; }
+body.font-terminal :is(.nav-title, .brand-text strong, .bubble h1, .bubble h2, .bubble h3) { text-transform: uppercase; letter-spacing: 0.06em; }
+body.font-terminal .group-title { letter-spacing: 0.08em; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 :focus { outline: none; }
 :focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
@@ -104,8 +119,8 @@ button, .cell.link { transition: transform var(--t-fast) var(--ease-out), backgr
 body:not(.motion-off) button:active:not(:disabled) { transform: scale(0.96); }
 
 /* ---------- orb ---------- */
-/* 48 px orb in a 76 px window: the shadow and glow stay inside the window, so no square shows. */
-#orb { position: fixed; inset: 14px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; }
+/* 44 px orb in a 70 px window: the shadow, glow and Aeva's steam stay inside the window, so no square shows. */
+#orb { position: fixed; inset: 13px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; }
 .orb-core {
   position: absolute; inset: 0; border-radius: 50%;
   background: radial-gradient(120% 120% at 30% 20%, #8e8dff 0%, #5e5ce6 38%, #0a84ff 72%, #64d2ff 100%);
@@ -114,16 +129,161 @@ body:not(.motion-off) button:active:not(:disabled) { transform: scale(0.96); }
 }
 .orb-glow { position: absolute; inset: -3px; border-radius: 50%; opacity: 0; filter: blur(4px);
   background: conic-gradient(from 0deg, #5e5ce6, #0a84ff, #64d2ff, #bf5af2, #5e5ce6); }
-.orb-glyph { position: relative; width: 22px; height: 22px; fill: #fff; stroke: none; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25)); }
 .orb-ring { position: absolute; inset: -3px; border-radius: 50%; border: 2px solid transparent; }
 #orb:hover .orb-core { transform: scale(1.06); }
-body.motion-full #orb .orb-glow { opacity: 0.55; animation: spin 8s linear infinite; }
-body.motion-full #orb:hover .orb-glow { opacity: 0.85; }
-body:is(.phase-starting, .phase-detecting, .phase-loading) .orb-ring { border-top-color: #fff; animation: spin 1.1s linear infinite; }
+body.motion-full #orb .orb-glow { opacity: 0.45; animation: spin 8s linear infinite; }
+body.motion-full #orb:hover .orb-glow { opacity: 0.8; }
 body.phase-error .orb-ring { border-color: var(--red); }
-body.busy .orb-ring { border-top-color: rgba(255, 255, 255, 0.9); animation: spin 0.9s linear infinite; }
-body.speaking .orb-core { animation: breathe 1.6s ease-in-out infinite; }
 body.thermal-hot .orb-ring, body.thermal-critical .orb-ring { border-color: var(--orange); }
+
+/* Aeva herself: a little dumpling with attitude, at home in the orb. How far she peeks out
+   (--peek) and her face show what she is doing: asleep while starting, steaming while thinking,
+   popped up and open-mouthed while listening, talking while speaking, worried on an error,
+   sweating when the computer runs hot. Her eyes follow the pointer (--lx/--ly, app.js), she
+   blinks and smirks; what she does while working, waiting or waking up is picked by mood.js;
+   she raises a brow when you hover and huffs when you drag her. With Animations off she keeps
+   her faces but nothing moves. */
+.mascot { position: relative; width: 100%; height: 100%; overflow: visible; fill: none; stroke: none; }
+.mascot .d-peek { --peek: 5px; transform: translateY(var(--peek)); transition: transform 420ms var(--spring); }
+.mascot .d-body { transform-box: fill-box; transform-origin: 50% 100%; transition: transform 160ms var(--ease-out); }
+.mascot .d-skin { fill: #cfe6fa; filter: drop-shadow(0 -1px 1.5px rgba(20, 40, 110, 0.35)); transition: fill var(--t-med); }
+.mascot .d-shine { fill: #fff; opacity: 0.55; }
+.mascot .d-pleats { stroke: #94bde3; stroke-width: 1.8; stroke-linecap: round; }
+.mascot .d-pupil { fill: #1f2c3a; }
+.mascot .d-glint { fill: #fff; }
+.mascot .d-eyes { transform-box: fill-box; transform-origin: 50% 50%; transition: transform 90ms ease-out; }
+.mascot .d-eye { transform: translate(var(--lx, 0px), var(--ly, 0px)); transition: transform 220ms var(--ease-out); }
+.mascot .d-cheek { fill: #f5a3b5; opacity: 0.75; transition: opacity var(--t-med); }
+.mascot :is(.d-smile, .d-shut, .d-frown, .d-brows, .d-brow-up, .d-brow-cross, .d-flat) { stroke: #1f2c3a; stroke-width: 1.6; stroke-linecap: round; }
+.mascot .d-open { fill: #1f2c3a; transform-box: fill-box; transform-origin: 50% 30%; }
+.mascot .d-sweat { fill: #8fd0ff; }
+.mascot .d-steam { filter: drop-shadow(0 0 1px rgba(20, 40, 110, 0.55)); }
+.mascot .d-steam path { stroke: rgba(255, 255, 255, 0.85); stroke-width: 2; stroke-linecap: round; opacity: 0; }
+.mascot .d-z { filter: drop-shadow(0 0 1px rgba(20, 40, 110, 0.55)); stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.mascot :is(.d-shut, .d-open, .d-frown, .d-brows, .d-sweat, .d-lids, .d-brow-up, .d-brow-cross, .d-flat) { opacity: 0; transition: opacity 160ms; }
+.mascot .d-lids { fill: #cfe6fa; }
+.mascot :is(.d-smile, .d-eyes) { transition: opacity 160ms, transform 90ms ease-out; }
+/* idle: a slow, soft breath; hover: a little wiggle; press: a squish */
+body.motion-full .mascot .d-body { animation: d-breathe 3.4s ease-in-out infinite; }
+body:not(.motion-off) :is(#orb, .title-aeva):hover .mascot .d-peek { --peek: 2px; }
+#orb.squish .mascot .d-body { animation: none; transform: scale(1.14, 0.84); }
+body.blink .mascot .d-eyes { transform: scaleY(0.12); }
+/* starting up: see data-waking below (asleep, then looking around, then coffee while the model loads) */
+/* thinking: looks up, and steam rises out of the orb */
+body:is(.busy, .transcribing) .mascot .d-eye { transform: translate(1.2px, -1.8px); }
+body:is(.busy, .transcribing) .mascot .d-steam path { opacity: 0.85; }
+body:is(.busy, .transcribing):not(.motion-off) .mascot .d-steam path { animation: d-steam 1.6s ease-out infinite; }
+body:is(.busy, .transcribing):not(.motion-off) .mascot .d-steam path:nth-child(2) { animation-delay: 0.5s; }
+body:is(.busy, .transcribing):not(.motion-off) .mascot .d-steam path:nth-child(3) { animation-delay: 1s; }
+/* listening: pops up, eyes wide, mouth open; it grows a little with your voice */
+body.listening .mascot .d-peek { --peek: 1px; }
+body.listening .mascot .d-eyes { transform: scale(1.18); }
+body.listening .mascot .d-smile { opacity: 0; }
+body.listening .mascot .d-open { opacity: 1; }
+body.listening .mascot .d-body { animation: none; transform: scale(calc(1 + var(--mic-level, 0) * 0.1)); }
+/* speaking: its mouth moves */
+body.speaking .mascot .d-smile { opacity: 0; }
+body.speaking .mascot .d-open { opacity: 1; }
+body.speaking:not(.motion-off) .mascot .d-open { animation: d-talk 0.34s ease-in-out infinite alternate; }
+/* something went wrong: worried, sunk a little */
+body.phase-error .mascot .d-peek { --peek: 8px; }
+body.phase-error .mascot .d-skin { fill: #c3d2df; }
+body.phase-error .mascot :is(.d-smile, .d-open) { opacity: 0; }
+body.phase-error .mascot :is(.d-frown, .d-brows) { opacity: 1; }
+/* the computer is running hot: a sweat drop and rosy cheeks */
+body:is(.thermal-hot, .thermal-critical) .mascot .d-sweat { opacity: 1; }
+body:is(.thermal-hot, .thermal-critical) .mascot .d-cheek { opacity: 1; }
+/* attitude: a raised brow on hover, a huff when dragged (app.js) */
+body:not(.motion-off) :is(#orb, .title-aeva):hover .mascot .d-brow-up { opacity: 1; }
+body.q-hmph .mascot :is(.d-brow-cross, .d-flat) { opacity: 1; }
+body.q-hmph .mascot :is(.d-smile, .d-brow-up) { opacity: 0; }
+body.q-hmph .mascot .d-cheek { opacity: 1; }
+body.q-hmph .mascot .d-eye { transform: translate(-1.6px, 0.4px); }
+/* What she is doing (body[data-doing], from mood.js while she answers), what she does while she
+   waits (body[data-idle]) and while the AI model loads (body[data-waking]). One prop at a time. */
+.mascot .p { opacity: 0; transition: opacity 200ms; }
+.mascot .p .p-a, .mascot .p .p-note, .mascot .p .p-note2, .mascot .p .p-dot { transform-box: fill-box; transform-origin: 50% 50%; }
+.mascot .p:not(.p-glasses):not(.p-loading) { filter: drop-shadow(0 1px 1.2px rgba(20, 30, 60, 0.35)); }
+body[data-doing] .mascot .d-steam path { opacity: 0 !important; animation: none !important; }
+body[data-doing="search"] .mascot .p-search, body[data-doing="read"] .mascot :is(.p-read, .p-glasses),
+body[data-doing="write"] .mascot .p-write, body[data-doing="code"] .mascot :is(.p-code, .p-glasses),
+body[data-doing="draw"] .mascot .p-draw, body[data-doing="mail"] .mascot .p-mail,
+body[data-doing="remind"] .mascot .p-remind, body[data-idle="alarm"] .mascot .p-remind,
+body[data-doing="act"] .mascot .p-act, body[data-doing="files"] .mascot .p-files,
+body[data-doing="memory"] .mascot .p-memory, body[data-doing="look"] .mascot .p-glasses,
+body:is([data-doing="cool"], [data-idle="fan"], [data-waking="fan"]) .mascot .p-fan,
+body:is([data-idle="coffee"], [data-waking="coffee"], [data-doing="wake"]) .mascot .p-coffee,
+body[data-idle="hum"] .mascot .p-hum, body:is([data-waking="coffee"], [data-doing="wake"]) .mascot .p-loading { opacity: 1; }
+/* where she looks while she works */
+body[data-doing="search"] .mascot .d-eye { transform: translate(1.9px, 0.9px); }
+body:is([data-doing="write"], [data-doing="draw"]) .mascot .d-eye { transform: translate(1.6px, 1.6px); }
+body:is([data-doing="mail"], [data-doing="code"]) .mascot .d-eye { transform: translate(1.6px, -1.6px); }
+body:is([data-doing="remind"], [data-doing="act"], [data-doing="files"]) .mascot .d-eye { transform: translate(1.9px, 0.4px); }
+body[data-doing="memory"] .mascot .d-eye { transform: translate(0.8px, -2px); }
+body:is([data-doing="read"], [data-doing="look"], [data-idle="look"], [data-waking="scan"]):not(.motion-off) .mascot .d-eye { animation: d-scan 1.8s ease-in-out infinite; }
+body[data-doing="look"] .mascot .d-peek { --peek: 1px; }
+body[data-doing="remind"] .mascot .d-open, body[data-idle="alarm"] .mascot .d-open { opacity: 1; }
+body:is([data-doing="remind"], [data-idle="alarm"]) .mascot .d-smile { opacity: 0; }
+/* the props move (not with Animations off) */
+body:not(.motion-off)[data-doing="search"] .mascot .p-search .p-a { animation: p-sweep 1.4s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="write"] .mascot .p-write .p-a, body:not(.motion-off)[data-doing="draw"] .mascot .p-draw .p-a { animation: p-scribble 0.5s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="draw"] .mascot .p-paint { animation: p-paint 2.4s steps(1) infinite; }
+body[data-doing="draw"] .mascot .p-paint { fill: #ff6b8a; }
+body:not(.motion-off)[data-doing="draw"] .mascot .p-dot { animation: p-twinkle 1.2s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="draw"] .mascot .p-dot:nth-of-type(2) { animation-delay: 0.4s; }
+body:not(.motion-off)[data-doing="draw"] .mascot .p-dot:nth-of-type(3) { animation-delay: 0.8s; }
+body:not(.motion-off)[data-doing="mail"] .mascot .p-mail .p-a { animation: p-fly 1.6s ease-in infinite; }
+body:not(.motion-off):is([data-doing="remind"], [data-idle="alarm"]) .mascot .p-remind .p-a { animation: p-ring 0.18s linear infinite alternate; }
+body:not(.motion-off)[data-idle="alarm"] .mascot .d-body { animation: p-hop 0.5s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="act"] .mascot .p-act .p-a { animation: spin 2.4s linear infinite; }
+body:not(.motion-off)[data-doing="files"] .mascot .p-files .p-a { animation: p-bob 1s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="memory"] .mascot .p-memory .p-a { animation: p-beat 0.9s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="code"] .mascot .p-code .p-a { animation: p-bob 1.4s ease-in-out infinite; }
+body:not(.motion-off)[data-doing="read"] .mascot .p-read .p-a { animation: p-bob 2s ease-in-out infinite; }
+body:not(.motion-off):is([data-doing="cool"], [data-idle="fan"], [data-waking="fan"]) .mascot .p-fan .p-a { animation: p-wave 0.45s ease-in-out infinite alternate; }
+body:not(.motion-off):is([data-idle="coffee"], [data-waking="coffee"], [data-doing="wake"]) .mascot .p-coffee .p-a { animation: p-sip 3s ease-in-out infinite; }
+body:not(.motion-off):is([data-idle="coffee"], [data-waking="coffee"], [data-doing="wake"]) .mascot .p-wisp { animation: d-steam 1.6s ease-out infinite; }
+body:not(.motion-off)[data-idle="hum"] .mascot :is(.p-note, .p-note2) { animation: p-float 1.6s ease-in-out infinite; }
+body:not(.motion-off)[data-idle="hum"] .mascot .p-note2 { animation-delay: 0.5s; }
+body:not(.motion-off)[data-idle="hum"] .mascot .d-body { animation: p-sway 0.8s ease-in-out infinite alternate; }
+.mascot .p-loading { transform-box: fill-box; transform-origin: 50% 50%; }
+body:not(.motion-off):is([data-waking="coffee"], [data-doing="wake"]) .mascot .p-loading { animation: spin 3s linear infinite; }
+/* idle moments she picks (mood.js idle) */
+body:is([data-idle="side"], [data-idle="roll"]) .mascot .d-lids { opacity: 1; }
+body[data-idle="side"] .mascot .d-brow-up { opacity: 1; }
+body[data-idle="side"] .mascot .d-eye { transform: translate(1.9px, 0.6px); }
+body:not(.motion-off)[data-idle="roll"] .mascot .d-eye { animation: d-roll 1.1s ease-in-out; }
+body[data-idle="wink"] .mascot .d-eye-r { transform: scaleY(0.12); }
+body[data-idle="wink"] .mascot .d-brow-up { opacity: 1; }
+body:is([data-idle="yawn"], [data-idle="nap"], [data-waking="asleep"]) .mascot :is(.d-eyes, .d-smile) { opacity: 0; }
+body:is([data-idle="yawn"], [data-idle="nap"], [data-waking="asleep"]) .mascot .d-shut { opacity: 1; }
+body[data-idle="yawn"] .mascot .d-open { opacity: 1; transform: scale(1.6, 1.9); transition: opacity 160ms, transform 900ms ease-in-out; }
+body:not(.motion-off)[data-idle="stretch"] .mascot .d-body { animation: p-stretch 1.4s ease-in-out; }
+body:is([data-idle="nap"], [data-waking="asleep"]) .mascot .d-peek { --peek: 11px; }
+body:is([data-idle="nap"], [data-waking="asleep"]) .mascot .d-z { opacity: 1; }
+body:not(.motion-off):is([data-idle="nap"], [data-waking="asleep"]) .mascot .d-z { animation: d-float 2.4s ease-in-out infinite; }
+body:is([data-waking="coffee"], [data-doing="wake"]) .mascot .d-lids { opacity: 1; }
+body[data-waking="scan"] .mascot .d-peek { --peek: 3px; }
+@keyframes d-scan { 0%, 100% { transform: translate(-1.8px, 0.4px); } 50% { transform: translate(1.8px, 0.4px); } }
+@keyframes p-sweep { 0%, 100% { transform: translate(-3px, 1px) rotate(-8deg); } 50% { transform: translate(3px, -2px) rotate(8deg); } }
+@keyframes p-scribble { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1.2px, 0.8px); } 50% { transform: translate(-0.8px, 1.2px); } 75% { transform: translate(1px, -0.6px); } }
+@keyframes p-paint { 0% { fill: #ff6b8a; } 33% { fill: #5ad1ff; } 66% { fill: #ffd166; } }
+@keyframes p-twinkle { 50% { transform: scale(0.4); opacity: 0.4; } }
+@keyframes p-fly { 0% { transform: translate(-4px, 4px) scale(0.6); opacity: 0; } 25% { opacity: 1; } 100% { transform: translate(6px, -12px) scale(1); opacity: 0; } }
+@keyframes p-ring { from { transform: rotate(-12deg); } to { transform: rotate(12deg); } }
+@keyframes p-hop { 50% { transform: translateY(-3px) scale(1.04, 0.97); } }
+@keyframes p-bob { 50% { transform: translateY(-2px); } }
+@keyframes p-beat { 50% { transform: scale(1.18); } }
+@keyframes p-wave { from { transform: rotate(-18deg); } to { transform: rotate(14deg); } }
+@keyframes p-sip { 0%, 60%, 100% { transform: translate(0, 0) rotate(0); } 75%, 88% { transform: translate(5px, -5px) rotate(-25deg); } }
+@keyframes p-float { 0% { transform: translateY(2px); opacity: 0.3; } 50% { opacity: 1; } 100% { transform: translateY(-5px); opacity: 0.2; } }
+@keyframes p-sway { from { transform: rotate(-4deg); } to { transform: rotate(4deg); } }
+@keyframes p-stretch { 40% { transform: scale(0.94, 1.12); } 70% { transform: scale(1.04, 0.97); } }
+@keyframes d-roll { 0% { transform: translate(0, 0); } 20% { transform: translate(-1.8px, -0.6px); } 45% { transform: translate(0, -2.1px); } 70% { transform: translate(1.8px, -0.6px); } 100% { transform: translate(0, 0); } }
+@keyframes d-breathe { 50% { transform: scale(1.03, 0.97); } }
+@keyframes d-talk { from { transform: scaleY(0.35); } to { transform: scaleY(1.1); } }
+@keyframes d-steam { 0% { opacity: 0; transform: translateY(4px); } 30% { opacity: 0.9; } 100% { opacity: 0; transform: translateY(-5px); } }
+@keyframes d-float { 50% { transform: translate(1px, -2px); } }
 body.mode-panel #orb { display: none; }
 body.mode-orb #panel { display: none; }
 
@@ -148,6 +308,11 @@ body.anchor-left.anchor-bottom #panel { transform-origin: bottom left; }
 .subtle-link { border: 0; background: none; padding: 0; text-align: left; color: var(--text-2); font-size: 11.5px; cursor: pointer;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; }
 .subtle-link:hover { color: var(--accent); }
+/* Aeva in the title bar: a small copy of the orb, with her props sticking out on either side */
+.brand:has(.title-aeva) { gap: 14px; }
+.title-aeva { position: relative; width: 30px; height: 30px; flex: none; margin-left: 4px; -webkit-app-region: no-drag; }
+.title-aeva .orb-core { box-shadow: 0 1px 3px rgba(20, 30, 100, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.5), inset 0 -4px 8px rgba(0, 0, 0, 0.16); }
+.title-aeva .mascot { position: absolute; inset: 0; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; }
 body.phase-ready .dot { background: var(--green); }
 body.phase-error .dot { background: var(--red); }
@@ -709,12 +874,9 @@ body.phase-cooling .loader span { background: var(--orange); }
 body.speaking #btn-speak.on svg { animation: pulse 1.2s ease-in-out infinite; }
 body.motion-off #btn-speak svg { animation: none; }
 
-/* Listening: the orb glows with a ring that pulses; standby (wake word on) shows a small dot. */
+/* Listening: the orb's ring pulses (Aeva pops up, above); standby (wake word on) shows a small dot. */
 body.listening .orb-ring { border-color: rgba(255, 255, 255, 0.95); }
 body.listening:not(.motion-off) .orb-ring { animation: listen-ring 1.2s ease-out infinite; }
-body.listening .orb-core { filter: saturate(1.4) brightness(calc(1.05 + var(--mic-level, 0) * 0.35)); }
-body.transcribing .orb-ring { border-top-color: rgba(255, 255, 255, 0.9); }
-body.transcribing:not(.motion-off) .orb-ring { animation: spin 0.9s linear infinite; }
 body.mic-standby #orb::after { content: ''; position: absolute; right: 2px; top: 2px; width: 7px; height: 7px; border-radius: 50%;
   background: var(--green, #30d158); box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.25); }
 @keyframes listen-ring { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(1.25); opacity: 0; } }

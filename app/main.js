@@ -174,7 +174,7 @@ app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
 // The orb's window is larger than the orb itself, so its soft shadow fits inside the
 // window instead of being cut off into a visible square. The clear margin lets clicks
 // through on macOS and Windows (see setClickThrough).
-const ORB = 76;
+const ORB = 70;
 const PANEL_W = 420;
 const TAB_W = 12;        // the browser's collapsed strip, always along the panel's right edge
 const PANEL_OUTER = PANEL_W + TAB_W;
@@ -194,6 +194,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   thinking: false,
   orb: null,
   motion: 'auto',       // animations: 'auto' (by device) | 'full' | 'reduced' | 'off'
+  font: 'terminal',     // 'terminal' (80s terminal: IBM Plex Mono, bundled in renderer/fonts) | 'system' (the computer's own font)
   liveInternet: true,   // weather and approximate location over the internet
   hideIp: false,        // send searches, the pages read and weather through Tor (lib/tor.js); always on with the uncensored model (hidingIp)
   manualLocation: null, // a city the user picked, instead of automatic
@@ -484,7 +485,24 @@ ipcMain.handle('notes:add', async (_e, { id, data, samples }) => {
   }
 });
 ipcMain.handle('notes:finish', (_e, id) => notes.finish(id));
-const actions = new Actions({ run, openPath: (p) => shell.openPath(p), openExternal: (u) => shell.openExternal(u), clipboard: (t) => clipboard.writeText(t) });
+// Screen tests (PORTABLE_AI_TEST_NO_LAUNCH=1): commands are carried out as usual, but nothing outside
+// Aeva opens (no apps, no links in the computer's browser, no files, no Shortcuts), so a test leaves
+// no Calculator or Safari window behind. Each launch that was skipped is logged instead.
+const NO_LAUNCH = Boolean(process.env.PORTABLE_AI_TEST_NO_LAUNCH);
+const skipLaunch = (what) => { console.log(`[test] not opened: ${what}`); };
+const launchRun = (cmd, args = [], opts) => {
+  if (NO_LAUNCH && (cmd === 'open' || cmd === 'xdg-open' || (cmd === 'shortcuts' && args[0] === 'run') || (/powershell|cmd(\.exe)?$/i.test(cmd) && /Start-Process|\bstart\b/i.test(args.join(' '))))) {
+    skipLaunch(`${cmd} ${args.join(' ')}`);
+    return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+  }
+  return run(cmd, args, opts);
+};
+const actions = new Actions({
+  run: launchRun,
+  openPath: (p) => (NO_LAUNCH ? (skipLaunch(p), Promise.resolve('')) : shell.openPath(p)),
+  openExternal: (u) => (NO_LAUNCH ? (skipLaunch(u), Promise.resolve()) : shell.openExternal(u)),
+  clipboard: (t) => clipboard.writeText(t),
+});
 actions.loadShortcuts().then((list) => { if (list.length) console.log(`[actions] ${list.length} shortcuts found`); });
 const templates = new Templates(paths.data);
 ipcMain.handle('templates:list', () => templates.list());
@@ -2678,6 +2696,13 @@ function setClickThrough(on) {
   else win.setIgnoreMouseEvents(false);
 }
 ipcMain.on('win:clickThrough', (_e, on) => setClickThrough(Boolean(on)));
+// Where the pointer is from the orb's centre, so Aeva's eyes can follow it (app.js).
+ipcMain.handle('win:pointer', () => {
+  if (!win || win.isDestroyed() || mode !== 'orb') return null;
+  const c = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  return { dx: c.x - (b.x + b.width / 2), dy: c.y - (b.y + b.height / 2) };
+});
 
 ipcMain.on('win:dragEnd', () => {
   dragOrigin = null;
@@ -3896,7 +3921,7 @@ ipcMain.handle('settings:get', () => settings.get());
 // What anyone may change while Settings are locked: the buttons next to the message box, and the
 // general settings (voice and reading aloud, appearance, temperature units). Nothing here reaches
 // private data, accounts, the network or who Aeva listens to.
-const BASIC_SETTINGS = ['speakAnswers', 'thinking', 'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'motion', 'opacity', 'tempUnit'];
+const BASIC_SETTINGS = ['speakAnswers', 'thinking', 'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'motion', 'opacity', 'font', 'tempUnit'];
 ipcMain.handle('settings:set', (_e, patch) => {
   if (settingsLocked()) {
     const dropped = Object.keys(patch || {}).filter((k) => !BASIC_SETTINGS.includes(k));
@@ -3904,7 +3929,8 @@ ipcMain.handle('settings:set', (_e, patch) => {
     patch = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => BASIC_SETTINGS.includes(k)));
   }
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
-  const allowed = ['motion', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
+  if ('font' in patch && !['terminal', 'system'].includes(patch.font)) delete patch.font;
+  const allowed = ['motion', 'font', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
     'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);

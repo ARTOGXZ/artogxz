@@ -8,3 +8,4 @@
 *.onnx binary
 *.wav binary
 app/bin/** binary
+*.woff2 binary

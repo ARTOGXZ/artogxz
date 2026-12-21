@@ -72,6 +72,32 @@ const ok = (m) => console.log(`ok - ${m}`);
     assert.strictEqual(await winOpacity(), 1, 'the window (and its text) stays fully opaque');
     await win.evaluate(() => saveSetting({ opacity: 0.97 }));
     ok('background opacity: 100% is a solid panel; lower makes only the background see-through, text stays opaque');
+    // Font: the 80s terminal look by default, from the bundled IBM Plex Mono (same on every computer).
+    const font = () => win.evaluate(async () => {
+      await document.fonts.ready;
+      return { terminal: document.body.classList.contains('font-terminal'), family: getComputedStyle(document.body).fontFamily,
+        loaded: document.fonts.check('13px "Aeva Terminal"') && [...document.fonts].some((f) => f.family.replace(/"/g, '') === 'Aeva Terminal' && f.status === 'loaded') };
+    });
+    let f = await font();
+    assert.ok(f.terminal && /Aeva Terminal/.test(f.family), `terminal font by default (${f.family})`);
+    assert.ok(f.loaded, 'the bundled IBM Plex Mono loads');
+    await win.evaluate(() => openSettings('appearance'));
+    await win.waitForTimeout(600);
+    assert.strictEqual(await win.evaluate(() => document.querySelector('#set-font button.on')?.dataset.value), 'terminal');
+    await win.screenshot({ path: path.join(os.tmpdir(), 'aeva-font-terminal.png') });
+    await win.click('#set-font button[data-value="system"]');
+    await win.waitForTimeout(400);
+    f = await font();
+    assert.ok(!f.terminal && !/Aeva Terminal/.test(f.family), `System puts the computer's font back (${f.family})`);
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(root, 'Aeva System', 'data', 'settings.json'), 'utf8')).font, 'system', 'the choice is saved');
+    await win.screenshot({ path: path.join(os.tmpdir(), 'aeva-font-system.png') });
+    await win.evaluate(() => saveSetting({ font: 'nonsense' }));
+    await win.waitForTimeout(300);
+    assert.strictEqual(await win.evaluate(() => settings.font), 'system', 'an unknown font value is refused');
+    await win.click('#set-font button[data-value="terminal"]');
+    await win.waitForTimeout(400);
+    assert.ok((await font()).terminal, 'choosing 80s terminal again turns it back on');
+    ok('font: 80s terminal (bundled IBM Plex Mono) by default; System switches back, is saved, and bad values are refused');
     assert.deepStrictEqual(errors, []);
   } finally {
     await app.close();

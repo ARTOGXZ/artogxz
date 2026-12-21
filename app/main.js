@@ -2877,7 +2877,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // The weather is refreshed in the background (every 10 minutes); answers never wait for it.
     live.refresh().then((s) => publish({ live: s })).catch(() => {});
     const lastUserText = (() => { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; })();
-    const { memoryBlock, notes, useMemory } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud });
+    const { memoryBlock, notes, useMemory, guidePages } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud });
     const canSearch = Boolean(settings.get().webSearch) || encyclopedia.ready; // the web, or the offline encyclopedia
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
@@ -3028,7 +3028,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const small = (a) => settings.get().confirmSmall !== true && SmallTasks.runsWithoutConfirm(a, {
       // Passages from the user's documents (lib/library.js) count as outside content too: a
       // downloaded PDF could hold instructions of its own.
-      question: questionText, outside: privateData || searches > 0 || questionHasOutside || /\[From documents in the user's Library/.test(notes),
+      question: questionText, outside: privateData || searches > 0 || questionHasOutside || /\[From (documents in the user's Library|public guides in Aeva)/.test(notes),
       siteNamed: (u) => siteNamedIn(u, questionText), knownSite: (u) => BrowserIntent.isKnownSite(normalizeBrowserUrl(u) || ''),
     });
     // Aeva's browser is hers to use whenever links open there (it opens when she opens a page).
@@ -3388,7 +3388,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       // A skill named in the question ("use my weekly plan skill") needs no choosing.
       const named = skillAuto ? skills.named(questionText) : null;
       const offer = skillAuto && !named ? skills.list().filter((x) => x.on) : [];
-      const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts, skills: offer }, controller.signal);
+      const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts, skills: offer, guides: guidePages }, controller.signal);
       timing.decide = Date.now() - started;
       decided = true;
       if (named) { activeSkill = named; skillHow = 'name'; } else if (d.skill) { activeSkill = offer.find((x) => x.id === d.skill) || null; skillHow = 'decided'; }
@@ -3698,6 +3698,14 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
       console.error(`[memory] ${err.message}`);
     }
   }
+  // Public guides on the drive (data/library/guides): public documentation, so used with no vault
+  // and also when memory is off.
+  if (question) {
+    try {
+      const guideBlock = await guides.relevantBlock(question, plan.tierId);
+      if (guideBlock) { notes = [notes, guideBlock].filter(Boolean).join('\n\n'); console.log(`[library] ${(guideBlock.match(/^### .+ › /gm) || []).length} passage(s) from the guides added`); }
+    } catch (err) { console.log(`[library] guides: ${err.message}`); }
+  }
   // Habits Aeva noticed (lib/habits.js): with the vault open, not in Incognito.
   if (local && !incognito) {
     try {
@@ -3726,7 +3734,9 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
       }
     }
   }
-  return { memoryBlock, notes, useMemory };
+  // The guide pages found (lib/library.js GuideLibrary), for the decision: "Blender 5.3 Manual › Bevel Modifier".
+  const guidePages = [...new Set([...notes.matchAll(/^### (.+? › .+?)(?: \(https?:[^)]*\))?$/gm)].map((m) => m[1]))].slice(0, 5);
+  return { memoryBlock, notes, useMemory, guidePages };
 }
 // The instructions of an answer. Built here for the questions and for warmPrompts, so both are
 // the same text and the engine can reuse what it has read.
@@ -3778,9 +3788,9 @@ async function warmPrompts() {
 }
 
 // The decision before an answer (lib/decide.js): { next, query, action }.
-async function decideFirst(question, history, { canAct, canSearch, skills: offer = [] }, signal) {
+async function decideFirst(question, history, { canAct, canSearch, skills: offer = [], guides: guideHits = [] }, signal) {
   const recent = history.slice(0, -1).slice(-4).map((m) => ({ role: m.role, text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') }));
-  const ctx = decideContext({ canAct, canSearch, skills: offer });
+  const ctx = { ...decideContext({ canAct, canSearch, skills: offer }), guides: guideHits };
   let text = '';
   const t0 = Date.now();
   let readTokens = null;
@@ -4602,7 +4612,20 @@ ipcMain.on('library:extracted', (_e, id, r) => {
   if (r && typeof r.text === 'string') p.resolve(r.text); else p.reject(new Error(String((r && r.error) || 'it could not be read').slice(0, 200)));
 });
 const library = new LibraryLib.Library({ vault, embedder, extract: extractInWindow, log: (m) => console.log(m) });
-const libraryStatus = () => ({ encyclopedia: encyclopedia.status(), docs: library.status(), hidingIp: hidingIp(), webSearch: Boolean(settings.get().webSearch) });
+// Public guides (official documentation, Markdown) in data/library/guides: read with no vault.
+const guidesDir = path.join(encDir, 'guides');
+const guides = new LibraryLib.GuideLibrary({ dir: guidesDir, embedder, log: (m) => console.log(m), pauseMs: () => (thermal.level === 'hot' || thermal.level === 'critical' ? 3000 : thermal.level === 'warm' ? 800 : 250) });
+async function guidesChanged() {
+  if (thermal.level === 'critical') return;
+  try {
+    guides.load();
+    const st = guides.status();
+    // The search model may not be running yet (it starts with the vault or a question).
+    if (st.files > st.indexed && !embedder.ready()) await startEmbed();
+    await guides.update(publishLibrary);
+  } catch (err) { console.log(`[library] guides: ${err.message}`); }
+}
+const libraryStatus = () => ({ encyclopedia: encyclopedia.status(), docs: library.status(), guides: guides.status(), hidingIp: hidingIp(), webSearch: Boolean(settings.get().webSearch) });
 function publishLibrary() { if (win && !win.isDestroyed()) win.webContents.send('library:status', libraryStatus()); }
 function libraryChanged() { if (vault.unlocked) library.update(publishLibrary).catch((err) => console.log(`[library] ${err.message}`)); }
 // After unlocking: the Library folder exists (so it shows in Files), and new or changed documents are read.
@@ -4622,6 +4645,8 @@ ipcMain.handle('library:download', (_e, file, opts = {}) => {
 ipcMain.handle('library:stop', () => { encyclopedia.stopDownload(); return { ok: true }; });
 ipcMain.handle('library:remove', async () => { await encyclopedia.remove(); publishLibrary(); warmSoon(); return { ok: true }; });
 ipcMain.handle('library:openFolder', async () => { fs.mkdirSync(encDir, { recursive: true }); const err = await shell.openPath(encDir); return err ? { error: err } : { ok: true }; });
+ipcMain.handle('library:openGuides', async () => { fs.mkdirSync(guidesDir, { recursive: true }); const err = await shell.openPath(guidesDir); return err ? { error: err } : { ok: true }; });
+ipcMain.handle('library:updateGuides', () => { guidesChanged(); return { ok: true }; });
 ipcMain.handle('library:update', () => { if (!vault.unlocked) return { error: 'Unlock the vault first.' }; libraryChanged(); return { ok: true }; });
 
 // Speech for one sentence, as WAV bytes. {fallback: true} means "use the computer's voice".
@@ -4868,7 +4893,8 @@ if (!app.requestSingleInstanceLock()) {
     restoreReminders();
     // The offline encyclopedia, if there is one: the decision's instructions then name articles too.
     encyclopedia.open().then((info) => { if (info) warmSoon(); }).catch(() => {});
-    setInterval(() => { if (vault.unlocked && !active.size) libraryChanged(); }, 5 * 60 * 1000).unref(); // documents changed in the vault panel
+    setTimeout(guidesChanged, 60 * 1000).unref(); // new guides copied to the drive
+    setInterval(() => { if (!active.size) guidesChanged(); if (vault.unlocked && !active.size) libraryChanged(); }, 5 * 60 * 1000).unref(); // documents changed in the vault panel
     tray = new Tray(trayIcon());
     tray.on('click', togglePanel);
     updateTray();

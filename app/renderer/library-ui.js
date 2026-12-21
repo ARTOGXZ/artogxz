@@ -114,6 +114,17 @@ async function renderLibraryPage(st) {
   for (const x of dc.skipped || []) body.append(el('p', 'footnote', `Not read: ${x.name}: ${x.why}.`));
   if ((dc.cut || []).length) body.append(el('p', 'footnote', `Only the first part was read of: ${dc.cut.join(', ')} (very long).`));
   body.append(el('p', 'footnote', 'Put PDFs, Word (.docx), text, Markdown, CSV and web pages in the vault\'s Files › Library folder. Aeva reads each one once, on this computer, and keeps what it read encrypted in the vault. When a question is about something in them, the closest passages go with it, and Aeva says which document and page she used. Scanned PDFs without a text layer can\'t be read.'));
+  // ---------- public guides (official documentation on the drive) ----------
+  body.append(el('p', 'group-title', 'Guides'));
+  const gd = s.guides || {};
+  const g5 = el('div', 'group');
+  g5.append(libRow('Guides', `${gd.indexed || 0} of ${gd.files || 0} read`));
+  g5.append(libRow('Passages', String(gd.passages || 0)));
+  if (gd.working) g5.append(libRow(`Reading ${gd.working}…${gd.progress != null ? ` ${gd.progress}%` : ''}`, ''));
+  g5.append(libButton('Open the guides folder', async () => { const r = await pai.library('openGuides'); if (r && r.error) toast(r.error, 'error'); }));
+  g5.append(libButton('Read new and changed guides now', async () => { await pai.library('updateGuides'); }, 'cell'));
+  body.append(g5);
+  body.append(el('p', 'footnote', 'Official documentation saved on the drive as Markdown or text files (Aeva System › data › library › guides), not in the vault, since it is public. Aeva reads new guides once, slowly so the computer stays cool, and then uses the closest passages when a question is about them, naming the guide and the page it came from.'));
 }
 
 async function startDownload(file, s) {

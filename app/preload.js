@@ -12,7 +12,7 @@ const on = (channel) => (cb) => ipcRenderer.on(channel, (_e, payload) => cb(payl
 
 contextBridge.exposeInMainWorld('pai', {
   // The knowledge library (main.js, lib/encyclopedia.js, lib/library.js): Settings → Knowledge library.
-  library: (name, ...args) => (['status', 'editions', 'download', 'stop', 'remove', 'openFolder', 'update'].includes(name) ? ipcRenderer.invoke(`library:${name}`, ...args) : Promise.resolve(null)),
+  library: (name, ...args) => (['status', 'editions', 'download', 'stop', 'remove', 'openFolder', 'update', 'openGuides', 'updateGuides'].includes(name) ? ipcRenderer.invoke(`library:${name}`, ...args) : Promise.resolve(null)),
   onLibrary: on('library:status'),
   // PDF and Word files in the Library are read here, in the page (renderer/docs.js), for main.js.
   onLibraryExtract: on('library:extract'),

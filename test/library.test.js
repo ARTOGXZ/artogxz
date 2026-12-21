@@ -183,3 +183,37 @@ test('encyclopedia: the subject of the search words, only when they ask nothing 
   for (const [q, want] of Object.entries(cases)) assert.strictEqual(titleFromQuery(q), want, q);
   assert.strictEqual(titleFromQuery('Eiffel Tower height', 'how tall is it now?'), '', 'the question says now');
 });
+
+test('guides: Markdown pages are read once, found by meaning, and cited with their page', async () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const { GuideLibrary, guidePages } = require('../app/lib/library');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-guides-'));
+  fs.writeFileSync(path.join(dir, 'Blender - Modeling.md'), '# Blender - Modeling\n\n## Bevel Modifier\n\n_Source: https://docs.blender.org/manual/en/latest/modeling/modifiers/generate/bevel.html_\n\nThe Bevel modifier bevels the edges of the mesh it is applied to, with some control of how and where the bevel is applied to the mesh.\n\n## Array Modifier\n\n_Source: https://docs.blender.org/manual/en/latest/modeling/modifiers/generate/array.html_\n\nThe Array modifier creates an array of copies of the base object, with each copy being offset from the previous one.\n');
+  assert.strictEqual(guidePages(fs.readFileSync(path.join(dir, 'Blender - Modeling.md'), 'utf8')).length, 2);
+  const V = ['bevel', 'edges', 'mesh', 'array', 'copies', 'offset', 'penguin', 'breakfast'];
+  const embedder = { ready: () => true, queryPrefix: 'q: ', documentPrefix: 'd: ', minSimilarity: 0.5,
+    embed: async (texts) => texts.map((t) => { const w = t.toLowerCase().match(/[a-z]+/g) || []; return V.map((v) => w.filter((x) => x === v).length); }) };
+  let calls = 0;
+  const g = new GuideLibrary({ dir, embedder: { ...embedder, embed: (xs) => { calls += xs.length; return embedder.embed(xs); } }, pauseMs: () => 0 });
+  await g.update();
+  assert.deepStrictEqual({ files: g.status().files, indexed: g.status().indexed }, { files: 1, indexed: 1 });
+  const before = calls;
+  await new GuideLibrary({ dir, embedder, pauseMs: () => 0 }).update(); // a fresh start reads the saved index
+  assert.strictEqual(calls, before, 'nothing is read again');
+  const block = await new GuideLibrary({ dir, embedder, pauseMs: () => 0 }).relevantBlock('how does the bevel modifier bevel edges of the mesh', 'standard');
+  assert.match(block, /public guides/);
+  assert.match(block, /### Blender - Modeling › Bevel Modifier \(https:\/\/docs\.blender\.org\/manual\/en\/latest\/modeling\/modifiers\/generate\/bevel\.html\)/);
+  assert.strictEqual(await g.relevantBlock('penguin jokes about breakfast', 'standard'), '');
+  fs.rmSync(path.join(dir, 'Blender - Modeling.md'));
+  await g.update();
+  assert.strictEqual(g.status().passages, 0, 'a removed guide is forgotten');
+});
+
+test('decision: matching guide pages are named with the message, not in the cached instructions', () => {
+  const Decide = require('../app/lib/decide');
+  const a = Decide.prompt('How do I bevel?', [], { canSearch: true });
+  const b = Decide.prompt('How do I bevel?', [], { canSearch: true, guides: ['Blender 5.3 Manual - Modeling › Bevel Modifier'] });
+  assert.strictEqual(a[0].content, b[0].content);
+  assert.match(b[1].content, /Official guides saved on this computer.*"Blender 5\.3 Manual - Modeling › Bevel Modifier"/);
+  assert.doesNotMatch(a[1].content, /Official guides/);
+});

@@ -8,6 +8,7 @@ const http = require('http');
 
 const args = process.argv.slice(2);
 let erased = 0;
+const roomTest = {};
 const guideCalls = [];
 if (args.includes('--list-devices')) {
   console.log('Available devices:');
@@ -149,6 +150,14 @@ http.createServer((req, res) => {
       const last = r.messages[r.messages.length - 1];
       const parts = Array.isArray(last.content) ? last.content : [{ type: 'text', text: last.content }];
       const kinds = parts.map((p) => p.type).join(',');
+      // "room test": the first such request is refused as too big, as llama-server does; the
+      // next says how much smaller it was.
+      { const all = JSON.stringify(r.messages).length;
+        const said0 = parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ');
+        if (/room test/i.test(said0) && !/You decide /.test(String(r.messages[0].content)) && r.messages.length > 1) {
+          if (!roomTest.first) { roomTest.first = all; res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { code: 400, message: 'request (8925 tokens) exceeds the available context size (8192 tokens), try increasing it', type: 'exceed_context_size_error' } })); return; }
+          roomTest.second = all;
+        } }
       const said = parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ');
       // The [Situation] note (lib/situation.js) follows the live info; a clipboard in it is fenced
       // with """ and may hold blank lines. MOCK_SITUATION: the answer says what the note had.
@@ -199,6 +208,7 @@ http.createServer((req, res) => {
       if (/put a cast list in a Notes folder/i.test(asked)) text = '<work_doc name="Cast.md" lang="markdown" mode="replace">\n- Anu\n</work_doc>\nDone.';
       if (/redo the login screen but stop early/i.test(asked)) text = 'Updated.\n<work_doc name="Test Bakery login.svg" lang="screen" mode="replace">\ndevice:';
       if (/show me preview of the login/i.test(asked)) text = 'Here it is:\n```svg\n<svg viewBox="0 0 400 800" width="400" height="800">\n<g id="top"><rect width="400" height="100" fill="#123456"/>\n<text x="20" y="55" font-family="system';
+      if (/room test/i.test(asked) && roomTest.second) text = `[[room: first ${roomTest.first}, again ${roomTest.second}]]`;
       if (/write a short poem in Work but stop early/i.test(asked)) text = 'Here:\n<work_doc name="Poem.md" lang="markdown" mode="replace">\nRoses are red,\nviolets are';
       if (/draw a sun but stop early/i.test(asked)) text = '```svg\n<svg viewBox="0 0 100 100" width="100" height="100">\n<circle cx="50" cy="50" r="20" fill="orange"/>\n<line x1="50" y1="5';
       { const cm = asked.match(/Continue "([^"]+)" in the Work tab from exactly where it stopped/); if (cm) text = cm[1].endsWith('.svg') ? `[[tail: ${/y1="5\n/.test(asked) ? 'yes' : 'no'}]] <work_doc name="${cm[1]}" mode="append"><line x1="50" y1="5" x2="50" y2="20" stroke="orange"/>\n</svg></work_doc>\nDone.` : `<work_doc name="${cm[1]}" mode="append">violets are blue.\n</work_doc>\nDone.`; }
@@ -207,7 +217,7 @@ http.createServer((req, res) => {
       if (/design a logo for a bakery called Test Bakery/i.test(asked)) text = 'Here is the logo:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>\n```\nA simple round mark.';
       // A compacted chat (lib/compact.js): the summary is in the instructions.
       const sumIn = String(r.messages[0].content).match(/Summary of the earlier part of this chat \((\d+) older messages\)[\s\S]*?\n([\s\S]*)\]$/);
-      if (sumIn) text += ` [[summary of ${sumIn[1]}: ${sumIn[2].slice(0, 80).replace(/\n/g, ' / ')}]]`;
+      if (sumIn && !/stop early/i.test(asked)) text += ` [[summary of ${sumIn[1]}: ${sumIn[2].slice(0, 80).replace(/\n/g, ' / ')}]]`;
       if (workOpen && /^fix my code/i.test(asked)) text = `Fixed it. <work_doc name="${workOpen[1]}" lang="javascript" mode="replace">\n\`\`\`js\n// fixed by Aeva\n${workOpen[2].replace('retrun', 'return')}\n\`\`\`\n</work_doc> I corrected the typo.`;
       if (workOpen && /^change the greeting/i.test(asked)) text = `Changed. <work_doc name="${workOpen[1]}" mode="edit"><find>Hello</find><replace>Welcome</replace></work_doc> Done.`;
       if (/^draw a circle/i.test(asked)) text = 'Here is a circle.\n\n```svg\n<svg viewBox="0 0 100 100" width="100" height="100"><title>Red circle</title><circle cx="50" cy="50" r="40" fill="red"/></svg>\n```\n\nA red circle.';

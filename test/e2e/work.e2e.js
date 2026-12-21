@@ -368,6 +368,19 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     await win.selectOption('#work-body select[aria-label="Background"]', 'white');
     ok('a drawing becomes a PNG at twice its size; Design\'s background choice is remembered');
 
+    // A big drawing open: a request over the model's room is sent again, shorter, instead of failing.
+    await win.evaluate(() => {
+      const big = `<svg viewBox="0 0 1440 3000" width="1440" height="3000">\n${Array.from({ length: 700 }, (_, i) => `<rect x="${i % 40}" y="${i * 4}" width="120" height="40" rx="8" fill="#f2f2f7"/>`).join('\n')}\n</svg>`;
+      ws.docs.push({ id: 'roomtest', name: 'Big page.svg', lang: 'svg', text: big, project: ws.project || null, folder: '', updated: Date.now() });
+      ws.active = 'roomtest'; setWorkSub('design', false); renderWork();
+    });
+    r = await ask(win, 'room test: make it look better');
+    const room = (r.text.match(/\[\[room: first (\d+), again (\d+)\]\]/) || []).slice(1).map(Number);
+    assert.strictEqual(room.length, 2, r.text.slice(0, 300));
+    assert.ok(room[1] < room[0] - 2000, `sent again at ${room[1]} of ${room[0]} characters`);
+    await win.evaluate(() => { ws.docs = ws.docs.filter((x) => x.id !== 'roomtest'); });
+    ok('a request bigger than the model\'s room is sent again shorter, and answered');
+
     // Back as before for the restart check.
     await win.evaluate((n) => { ws.docs = ws.docs.filter((x) => x.name !== 'Poem.md' && x.name !== n); ws.project = ws.projects.find((x) => x.name === 'Rain').id; ws.active = findDoc('Notes/Cast.md').id; setWorkSub('docs', false); saveWork(); renderWork(); }, sunName);
     if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT });

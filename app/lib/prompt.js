@@ -4,8 +4,18 @@
 
 const IMAGE_TOKENS = 300;
 
+// Tokens a text takes, estimated: prose about 3.5 characters a token; code and SVG, full of < > = "
+// and short names, about 2.4 (a drawing estimated as prose made a request bigger than the model's
+// room: "request (8925 tokens) exceeds the available context size (8192 tokens)").
+function textTokens(text) {
+  const s = String(text || '');
+  if (!s) return 0;
+  const sample = s.length > 20000 ? s.slice(0, 10000) + s.slice(-10000) : s;
+  const marks = (sample.match(/[<>{}=/";:#()[\]]/g) || []).length;
+  return Math.ceil(s.length / (marks / sample.length > 0.06 ? 2.4 : 3.5));
+}
 function estimateTokens(part) {
-  if (part.type === 'text') return Math.ceil(part.text.length / 3.5);
+  if (part.type === 'text') return textTokens(part.text);
   if (part.type === 'image') return IMAGE_TOKENS;
   if (part.type === 'audio') return Math.ceil(part.data.length / 1300); // 16 kHz WAV as base64
   return 0;
@@ -232,7 +242,7 @@ function shorten(parts) {
 
 // history: [{role: 'user'|'assistant', parts: [{type:'text'|'image'|'audio', ...}]}]
 function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMediaTurns = 1, liveNote = '' }) {
-  const budget = contextTokens - maxAnswerTokens - Math.ceil((system.length + liveNote.length) / 3.5) - 64;
+  const budget = contextTokens - maxAnswerTokens - textTokens(system) - textTokens(liveNote) - 64;
   const all = [];
   let mediaTurns = 0;
   for (let i = history.length - 1; i >= 0; i--) {
@@ -264,4 +274,5 @@ function buildMessages({ system, history, contextTokens, maxAnswerTokens, keepMe
 }
 
 module.exports = {
+  textTokens,
   AWARE_RULE, BROWSER_RULES, NO_MAIL_RULE, actionRules, DEFAULT_PREFERENCES, MAX_PREFERENCES, SOURCES_RULE, withSourcesRule, keepFrom, estimateTokens, systemPrompt, toApiContent, stripMedia, buildMessages, withNote };

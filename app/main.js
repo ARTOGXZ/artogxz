@@ -46,7 +46,7 @@ const { HoldUp } = require('./lib/holdup');
 const MemUse = require('./lib/memuse');
 const SmallTasks = require('./lib/smalltasks');
 const { Store, readJson, writeJson } = require('./lib/store');
-const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule } = require('./lib/prompt');
+const { systemPrompt, buildMessages, DEFAULT_PREFERENCES, MAX_PREFERENCES, withSourcesRule, textTokens } = require('./lib/prompt');
 const { LiveInfo } = require('./lib/live');
 const Retry = require('./lib/retry');
 const { Situation, refersToScreen, refersToScreenLoosely, refersToClipboard } = require('./lib/situation');
@@ -3005,7 +3005,14 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (sit.outside) questionHasOutside = true;
     // The Work tab's open document (this computer's own chats only), as much as the model can read.
     // The Work tab, open or not: writing, designing and planning always go there (it opens by itself).
-    const workText = local ? workNote(work || { closed: true }, useCloud ? 120000 : Math.max(4000, Math.floor(plan.tier.contextTokens * 1.2))) : '';
+    // At most about a third of the model's room, counted in tokens: SVG and code take about one
+    // token for every 2.4 characters, prose 3.5 (a drawing measured as prose overfilled Gemma's 8,192).
+    const workChars = (share) => {
+      const t = String((work && work.text) || '');
+      const perToken = t ? t.length / Math.max(1, textTokens(t)) : 3.5;
+      return Math.max(1500, Math.floor(plan.tier.contextTokens * share * perToken));
+    };
+    let workText = local ? workNote(work || { closed: true }, useCloud ? 120000 : workChars(0.33)) : '';
     // Designing (the Design skill, or Work → Design open): how to describe an app screen (screens.js).
     const screenNote = () => (local && ((activeSkill && activeSkill.id === 'design') || (work && work.design)) ? SCREEN_NOTE : '');
     // The script skill's example is in Malayalam, and a small model copies its language: an English
@@ -3056,8 +3063,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       }
     }
     // extraTokens: room kept free for the search turns added after the history.
+    let roomShort = 0; // tokens the engine said the request was over its room (then sent again smaller)
     const build = (extraTokens = 0) => buildMessages({
-      system: chatSummary ? `${system}\n\n${Compact.note(chatSummary, summaryCount)}` : system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens, liveNote: liveNote(),
+      system: chatSummary ? `${system}\n\n${Compact.note(chatSummary, summaryCount)}` : system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens + roomShort, liveNote: liveNote(),
     });
     let tokensPerSecond;
     let cloudUsage = null; // tokens and estimated cost when the online AI answered (lib/cloud.js)
@@ -3521,6 +3529,16 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           if (round === 0 && decide(full.slice(preface.length) + text) === 'ignore') { ignored = true; break; }
           if (found) break;
         }
+      } catch (err) {
+        // The request was bigger than the model's room (the estimate is only an estimate): once more,
+        // with less of the chat and of the open document, if nothing was written yet.
+        const over = !useCloud && !text && !roomShort && String(err && err.message).match(/request \((\d+) tokens\) exceeds the available context size \((\d+) tokens\)/);
+        if (!over) throw err;
+        roomShort = Number(over[1]) - Number(over[2]) + 400;
+        if (workText) workText = workNote(work || { closed: true }, workChars(0.2));
+        console.log(`[engine] the request was ${roomShort - 400} tokens over the model's room; sent again shorter`);
+        round--;
+        continue;
       } finally {
         controller.signal.removeEventListener('abort', pass);
         req.abort(); // stops the engine writing the rest of a cut-off round

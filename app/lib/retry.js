@@ -27,7 +27,9 @@ function retryOf(history) {
   if (!last || last.role !== 'user') return null;
   const texts = last.parts.filter((p) => p.type === 'text');
   if (!texts.length || !isRetry(texts[texts.length - 1].text)) return null;
-  const prev = [...h.slice(0, -1)].reverse().find((m) => m.role === 'user');
+  // Said twice in a row: the question before both, not the first "try again".
+  const asks = (m) => { const x = m.parts.filter((p) => p.type === 'text'); return x.length > 0 && isRetry(x[x.length - 1].text); };
+  const prev = [...h.slice(0, -1)].reverse().find((m) => m.role === 'user' && !asks(m));
   if (!prev) return null;
   // A spoken question the model heard (no transcript): the recording is the question, so it goes too.
   const heardOnly = !prev.parts.some((p) => p.type === 'text' && p.text.trim() && !/^Answer the question in this voice message/.test(p.text) && !/^\[/.test(p.text));

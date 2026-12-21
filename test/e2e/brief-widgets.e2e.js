@@ -196,7 +196,7 @@ const wait = async (win, fn, arg, ms = 8000) => {
     await win.evaluate(() => { document.querySelector('#input').value = 'check mail'; send(); });
     for (let i = 0; i < 60; i++) { if (await win.evaluate(() => !current)) break; await win.waitForTimeout(200); }
     const said = await win.evaluate(() => { const m = history[history.length - 1]; return { text: m.display ? m.display.text : '', actions: m.actions || [] }; });
-    assert.match(said.text, /^You have 5 unread mails, from Amazon\.in, LinkedIn Job Alerts, Amazon Security and 2 more\./, said.text);
+    assert.match(said.text, /^Your 5 newest mails are all unread, from Amazon\.in, LinkedIn Job Alerts, Amazon Security and 2 more\./, said.text);
     assert.ok(!said.actions.some((a) => a.action === 'open_app'), 'the Mail app is not opened');
     assert.ok(!/contract|delivered today/i.test(said.text), 'no subjects or text in the chat');
     assert.ok(await wait(win, () => !document.querySelector('#sheet-brief').hidden && document.querySelectorAll('#bs-mailbox .bs-mail').length > 0), 'the summary opens at the Inbox');

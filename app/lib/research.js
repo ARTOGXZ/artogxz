@@ -11,6 +11,8 @@
 //   notify(job)                   called when a job is done or failed
 //   log(text), now()
 
+const { cutNote, CHARS_PER_TOKEN } = require('./automations');
+const { localDay } = require('./websearch');
 const KEEP = 20;
 const MAX_QUERIES = 3;
 
@@ -77,9 +79,11 @@ function reportPrompt(topic, notes, today) {
   ];
 }
 
+const REPORT_TOKENS = 900;
+
 class Research {
   constructor(deps) {
-    Object.assign(this, { log: () => {}, now: () => new Date(), notify: () => {} }, deps);
+    Object.assign(this, { log: () => {}, now: () => new Date(), notify: () => {}, maxTokens: () => 0 }, deps);
     this.queue = Promise.resolve();
     this.active = null; // { id, topic, started }
     this.waiting = [];
@@ -103,7 +107,7 @@ class Research {
   async runOne(job) {
     this.waiting = this.waiting.filter((j) => j.id !== job.id);
     this.active = { id: job.id, topic: job.topic, started: this.now().getTime() };
-    const today = this.now().toISOString().slice(0, 10);
+    const today = localDay(this.now());
     let out;
     try {
       let plan = '';
@@ -122,7 +126,11 @@ class Research {
         } catch (err) { problems.push(`${q}: ${err.message}`); }
       }
       if (!sources.length) throw new Error(problems[0] ? `the web search didn't work (${problems[0]})` : 'nothing was found');
-      const md = String(await this.write(reportPrompt(job.topic, notes, today), 900) || '').trim();
+      // The results, cut to what the model can read (maxTokens, as for digests).
+      const total = this.maxTokens();
+      const room = total ? Math.max(1000, Math.floor((total - REPORT_TOKENS - 64) * CHARS_PER_TOKEN) - 1200 - job.topic.length) : Infinity;
+      const fitted = notes.map((n) => cutNote(n, Math.floor(room / notes.length)));
+      const md = String(await this.write(reportPrompt(job.topic, fitted, today), REPORT_TOKENS) || '').trim();
       if (!md) throw new Error('the model wrote nothing');
       out = { ...job, ok: true, at: this.now().toISOString(), queries, markdown: md, sources, seen: false };
     } catch (err) {

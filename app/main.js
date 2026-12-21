@@ -931,6 +931,8 @@ const autoResults = (() => {
     write: (r) => { try { file.set('results', r); mem = null; } catch { mem = r; } },
   };
 })();
+// How much the model doing background work reads and writes at once (0: online, no limit that matters).
+const backgroundRoom = () => (state.plan && !(settings.get().cloudBackground && cloud.configured) ? state.plan.tier.contextTokens : 0);
 async function modelText(messages, maxTokens, { json = null } = {}) {
   const responseFormat = json ? { type: 'json_schema', json_schema: { name: 'out', schema: json } } : undefined;
   return backgroundChat({ messages, maxTokens, thinking: false, temperature: json ? 0 : 0.3, ...(responseFormat ? { responseFormat } : {}) });
@@ -1021,6 +1023,7 @@ const researchStore = (() => {
 const research = new ResearchLib.Research({
   lookup: (q, first) => web.lookup(q, { tier: state.plan ? state.plan.tierId : 'standard', first }),
   write: modelText,
+  maxTokens: backgroundRoom,
   store: researchStore,
   log: (m) => console.log(m),
   notify: (r) => {
@@ -1084,7 +1087,7 @@ const autoRunner = new AutomationRunner({
   lookup: (q, first) => web.lookup(q, { tier: state.plan ? state.plan.tierId : 'standard', first }),
   papers: (topic) => Arxiv.search(topic, { fetchFn: guard.fetcher('research', privateTransport), max: 3, ...(process.env.PORTABLE_AI_ARXIV ? { api: process.env.PORTABLE_AI_ARXIV } : {}) }),
   write: modelText,
-  maxTokens: () => (state.plan && !(settings.get().cloudBackground && cloud.configured) ? state.plan.tier.contextTokens : 0),
+  maxTokens: backgroundRoom,
   gmail: () => accounts.get('gmail') || null,
   send: ({ to, subject, text }) => {
     const g = accounts.get('gmail');
@@ -2569,7 +2572,7 @@ function saveReminders(list) {
     reminderFile.set('list', list.filter((t) => t.kind === 'remind').map((t) => (t.trigger ? { kind: t.kind, text: t.text, trigger: t.trigger, created: t.created } : { kind: t.kind, text: t.text, due: t.due })));
   } catch (err) { console.log(`[reminders] not saved: ${err.message}`); }
 }
-actions.on('change', (list) => { publish({ timers: list }); saveReminders(list); });
+actions.on('change', (list) => { publish({ timers: privateLocked() ? lockReminders(list) : list }); saveReminders(list); });
 actions.on('timer', (t) => {
   const title = t.kind === 'timer' ? `Timer${t.label ? `: ${t.label}` : ''} is done` : t.missed ? 'Missed reminder' : 'Reminder';
   const body = t.kind === 'timer' ? 'Aeva' : t.text;
@@ -3251,7 +3254,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         const list = names.length <= 3 ? names.join(', ').replace(/, ([^,]*)$/, ' and $1') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
         console.log(`[mailbox] checked from the chat: ${mails.length} mails, ${unread.length} unread`);
         say(!mails.length ? 'Your inbox is empty.'
-          : unread.length ? `You have ${unread.length} unread ${unread.length === 1 ? 'mail' : 'mails'}, from ${list}. They're in the Inbox in your morning summary: tap one to read it, reply, mark it read or archive it.`
+          : unread.length ? `${mails.length === 1 ? 'Your newest mail is unread' : unread.length === mails.length ? `Your ${mails.length} newest mails are all unread` : `${unread.length} of your ${mails.length} newest mails ${unread.length === 1 ? 'is' : 'are'} unread`}, from ${list}. They're in the Inbox in your morning summary: tap one to read it, reply, mark it read or archive it.`
             : `No unread mail. Your ${mails.length} newest ${mails.length === 1 ? 'mail is' : 'mails are'} in the Inbox in your morning summary.`);
         if (mails.length && win && !win.isDestroyed()) win.webContents.send('brief:show', 'mailbox');
       } catch (err) {
@@ -4556,9 +4559,12 @@ async function speakNow({ text, voice, speed }) {
   const voices = state.voice.voices || [];
   const v = voices.includes(voice) ? voice : (voices.includes(catalog.voice.defaultVoice) ? catalog.voice.defaultVoice : voices[0]);
   try {
-    const wav = await voiceEngine.tts({ text: String(text).slice(0, 2000), voice: v, speed: Math.min(1.5, Math.max(0.7, Number(speed) || 1)),
+    const say = () => voiceEngine.tts({ text: String(text).slice(0, 2000), voice: v, speed: Math.min(1.5, Math.max(0.7, Number(speed) || 1)),
       // A stuck voice engine would keep Aeva "speaking" (no wake word, no conversation mode).
       signal: AbortSignal.timeout(20000) });
+    // The first sentence after the computer slept often failed (a connection from before the
+    // sleep), so the welcome came in the computer's voice: asked once more on a new one.
+    const wav = await say().catch((err) => { if (!/fetch failed/i.test(err.message)) throw err; return say(); });
     return { wav };
   } catch (err) {
     voiceFallbackLog(err.message);

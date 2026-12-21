@@ -1491,7 +1491,8 @@ pai.onChat((ev) => {
   }
   if (ev.type === 'condensed') {
     // A long document was read in parts: keep the notes instead of the whole text.
-    const m = history[ev.index];
+    // Counted in the messages sent, which start after the newest summary of a long chat.
+    const m = history[c.sentFrom + Number(ev.index || 0)];
     if (m && m.role === 'user') m.parts = ev.parts;
     return;
   }

@@ -190,8 +190,21 @@ class AutomationRunner {
     return { ok: failed < a.steps.length, message: done.join(' · '), steps: done };
   }
 
+  // A digest of today that failed, or was cut short because Aeva was closed: made again once she
+  // starts (tries still to come are forgotten when she closes). Digests only: a mail must not go twice.
+  resumeToday() {
+    const now = this.now();
+    for (const a of this.automations.list()) {
+      if (a.kind !== 'digest' || !a.lastRun || !a.lastResult || a.lastResult === 'ok' || this.retries.has(a.id)) continue;
+      // Due if it hadn't run: its time today has passed; and the run that failed was today's.
+      if (!A.isDue({ ...a, lastRun: null }, now) || A.isDue(a, now)) continue;
+      this.retries.set(a.id, { n: 0, at: now.getTime() });
+    }
+  }
+
   // Everything due now; called every 30 s by main.js.
   checkDue() {
+    if (!this.resumed) { this.resumed = true; this.resumeToday(); }
     for (const [id, r] of this.retries) {
       if (r.at > this.now().getTime() || this.running === id) continue;
       r.at = Infinity; // not started twice before it ends

@@ -538,6 +538,7 @@ class Actions extends EventEmitter {
     const ms = t.due - this.now();
     t.handle = setTimeout(() => {
       this.timers.delete(t.id);
+      this.emit('change', this.list()); // saved as gone: else it came back as "missed" after a restart
       this.emit('timer', { id: t.id, kind: t.kind, label: t.label, text: t.text, ...(t.due < this.now() - 60000 ? { missed: true } : {}) });
     }, Math.max(0, ms));
     if (t.handle.unref) t.handle.unref();
@@ -585,15 +586,22 @@ class Actions extends EventEmitter {
 
   cancelTimer(label) {
     const want = String(label || '').trim().toLowerCase();
-    let n = 0;
-    for (const t of [...this.timers.values()]) {
-      if (want && !(t.label || t.text).toLowerCase().includes(want)) continue;
+    const all = [...this.timers.values()];
+    // "Cancel the timer" names none: the timers, not the reminders too (those only when there is
+    // no timer it could mean).
+    const only = !want && all.some((t) => t.kind === 'timer') ? 'timer' : '';
+    const gone = { timer: 0, remind: 0 };
+    for (const t of all) {
+      if (only ? t.kind !== only : want && !(t.label || t.text).toLowerCase().includes(want)) continue;
       clearTimeout(t.handle);
       this.timers.delete(t.id);
-      n++;
+      gone[t.kind]++;
     }
-    if (n) this.emit('change', this.list());
-    return n ? [true, `cancelled ${n}`] : [false, 'no such timer'];
+    if (!gone.timer && !gone.remind) return [false, 'no such timer'];
+    this.emit('change', this.list());
+    const kept = all.length - gone.timer - gone.remind;
+    const say = (n, word) => (n ? [`${n} ${word}${n > 1 ? 's' : ''}`] : []);
+    return [true, `cancelled ${[...say(gone.timer, 'timer'), ...say(gone.remind, 'reminder')].join(' and ')}${only && kept ? `; ${say(kept, 'reminder')[0]} kept` : ''}`];
   }
 
   // A moment came: an app was opened ({ app: 'Figma' }) or the user came back ({ back: true }).

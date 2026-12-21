@@ -219,4 +219,4 @@ function plain(md) {
   return String(md || '').replace(/^##+\s*/gm, '').replace(/\*\*(.*?)\*\*/g, '$1').replace(/^\s*[-*]\s+/gm, '• ').trim();
 }
 
-module.exports = { Automations, validate, isDue, schedule, normPhrase, digestRequest, digestPrompt, mailPrompt, plain, KINDS, TIME };
+module.exports = { Automations, validate, isDue, schedule, normPhrase, digestRequest, digestPrompt, cutNote, CHARS_PER_TOKEN, mailPrompt, plain, KINDS, TIME };

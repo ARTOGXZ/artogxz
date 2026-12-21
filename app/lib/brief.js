@@ -104,6 +104,13 @@ function prompts(kind, list, chars, interests = '') {
 
 const clean = (s, max) => stripLinks(String(s || '')).replace(/\s+/g, ' ').replace(/\s+([),.;:!?])/g, '$1').replace(/\(\s*(see|at|via)?\s*\)/gi, '').replace(/\s+([),.;:!?])/g, '$1').trim().slice(0, max);
 
+// A mail the model gave no usable answer for.
+function bySubject(kind, m) {
+  if (kind === 'jobs') return { title: m.subject, company: m.from.name || '', place: '', mail: m };
+  if (kind === 'orders') return { item: m.subject, status: '', mail: m };
+  return { important: true, category: '', summary: '', mail: m };
+}
+
 function parseJson(text) {
   try { return JSON.parse(text); } catch { /* fall through */ }
   const m = String(text).match(/\{[\s\S]*\}/);
@@ -167,15 +174,33 @@ class MorningBrief {
       if (signal && signal.aborted) throw new Error('stopped');
       const pause = this.asked++ > 0 ? Number(this.pauseMs()) || 0 : 0;
       if (pause > 0) await this.sleep(pause);
-      const part = list.slice(i, i + this.batch);
-      const text = await this.chat(prompts(kind, part, this.chars, interests), { maxTokens: 120 + part.length * (kind === 'jobs' ? 160 : 70), schema: SCHEMAS[kind], signal });
-      const json = parseJson(text) || {};
-      const rows = json.items || json.jobs || json.orders || [];
-      for (const r of rows) {
-        const m = part[Number(r.n) - 1];
-        if (m) out.push({ ...r, mail: m });
-      }
+      out.push(...await this.askPart(kind, list.slice(i, i + this.batch), signal, interests));
     }
+    return out;
+  }
+
+  // One request. An answer that is cut off or unusable is asked for again in two halves; a mail
+  // that still has no answer is shown by its subject. Nothing is dropped without a word (it was:
+  // 29 mails once came out as "0 important").
+  async askPart(kind, part, signal, interests) {
+    const text = await this.chat(prompts(kind, part, this.chars, interests), { maxTokens: 120 + part.length * (kind === 'jobs' ? 300 : 110), schema: SCHEMAS[kind], signal });
+    if (signal && signal.aborted) throw new Error('stopped');
+    const json = parseJson(text);
+    const rows = json && (json.items || json.jobs || json.orders);
+    if (!Array.isArray(rows)) {
+      this.log(`[brief] an answer about ${part.length} ${kind} mails could not be read (${String(text || '').length} characters)`);
+      if (part.length === 1) return [bySubject(kind, part[0])];
+      const half = Math.ceil(part.length / 2);
+      return [...await this.askPart(kind, part.slice(0, half), signal, interests), ...await this.askPart(kind, part.slice(half), signal, interests)];
+    }
+    const out = [];
+    const seen = new Set();
+    for (const r of rows) {
+      const m = part[Number(r.n) - 1];
+      if (m) { out.push({ ...r, mail: m }); seen.add(m); }
+    }
+    // Every mail gets a yes or no in "important"; job and order mails may hold nothing to list.
+    if (kind === 'important') out.push(...part.filter((m) => !seen.has(m)).map((m) => bySubject(kind, m)));
     return out;
   }
 

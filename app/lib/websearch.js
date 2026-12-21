@@ -261,8 +261,11 @@ class WebSearch {
   }
 }
 
+// The user's own date: the UTC one is still yesterday until 05:30 in India.
+const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 function formatNote(query, sources, error, date = new Date(), onlyWikipedia = false) {
-  const day = date.toISOString().slice(0, 10);
+  const day = localDay(date);
   if (!sources.length) {
     return `[Web search added by the app for "${query}" on ${day}: it did not work (${error || 'no results'}).]\n`
       + 'Answer from what you know, and tell the user you could not check the web just now.';
@@ -280,4 +283,4 @@ function formatNote(query, sources, error, date = new Date(), onlyWikipedia = fa
   return lines.join('\n');
 }
 
-module.exports = { WebSearch, parseDuckDuckGo, parseWikipedia, pageText, excerpt, decodeEntities, formatNote, realUrl, LIMITS };
+module.exports = { WebSearch, parseDuckDuckGo, parseWikipedia, pageText, excerpt, decodeEntities, formatNote, localDay, realUrl, LIMITS };

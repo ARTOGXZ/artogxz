@@ -2797,11 +2797,16 @@ ipcMain.handle('work:save', async (_e, ws) => {
   return true;
 });
 // Save a document as a file where the user chooses.
-ipcMain.handle('work:export', async (_e, { name, text } = {}) => {
+// base64: a picture (a drawing as PNG) instead of text.
+ipcMain.handle('work:export', async (_e, { name, text, base64 } = {}) => {
   const safe = String(name || 'Untitled.txt').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').slice(0, 80) || 'Untitled.txt';
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), safe), title: 'Save a copy' });
   if (r.canceled || !r.filePath) return { ok: false };
-  fs.writeFileSync(r.filePath, String(text || ''));
+  if (base64 != null) {
+    const bytes = Buffer.from(String(base64), 'base64');
+    if (!bytes.length || bytes.length > 50 * 1024 * 1024) return { ok: false, error: 'That picture couldn\'t be saved.' };
+    fs.writeFileSync(r.filePath, bytes);
+  } else fs.writeFileSync(r.filePath, String(text || ''));
   return { ok: true, path: r.filePath };
 });
 // Save a Work document in the vault's Files › Work (the earlier version is kept).

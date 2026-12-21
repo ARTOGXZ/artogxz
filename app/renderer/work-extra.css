@@ -1,0 +1,19 @@
+/* The Work tab's extras (work-ui.js loads this file): the "answer stopped" bar with Continue,
+   search across documents, Move to…, and versions of text documents. */
+.work-cut { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 7px 10px; border-radius: 10px;
+  background: rgba(255, 159, 10, 0.14); color: var(--text); font-size: 12px; line-height: 1.4; }
+.work-cut span { flex: 1; min-width: 0; }
+.work-cut .btn { flex: none; }
+.work-search { flex: 1; min-width: 90px; max-width: 220px; border: 0; border-radius: 8px; background: var(--fill-2); color: var(--text);
+  font: inherit; font-size: 12px; padding: 4px 9px; outline: none; user-select: text; }
+.work-search:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.work-results { display: flex; flex-direction: column; gap: 4px; overflow: auto; padding: 2px; }
+.work-result { display: block; width: 100%; text-align: left; border: 0; border-radius: 10px; background: var(--fill-2); color: var(--text);
+  font: inherit; font-size: 12px; padding: 7px 10px; cursor: pointer; }
+.work-result:hover, .work-result:focus-visible { box-shadow: 0 0 0 2px var(--accent-soft); outline: none; }
+.work-result b { font-size: 13px; }
+.work-result .where { color: var(--text-2); margin-left: 6px; }
+.work-result .snip { display: block; color: var(--text-2); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.work-result mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 1px; }
+.work-move, .work-versions { flex: none; max-width: 150px; }
+.work-editor[readonly] { opacity: 0.85; }

@@ -297,6 +297,79 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     p = await win.evaluate(() => { setWorkSub('design', false); ws.active = findDoc('Test Bakery login.svg').id; setWorkMode(false); const out = workAdopt('```svg\n<svg viewBox="0 0 1 1"><rect/></svg>\n```', 'draw a cat'); setWorkMode(true); setWorkSub('docs', false); return (out.match(/name="([^"]+)"/) || [])[1]; });
     assert.notStrictEqual(p, 'Test Bakery login.svg');
     ok('with the Work tab closed, a drawing in the chat never replaces the design last open');
+
+    // An answer stopped in the middle of a document: a bar with Continue; the rest is joined on.
+    await win.evaluate(() => { setWorkSub('docs', false); renderWork(); });
+    r = await ask(win, 'write a short poem in Work but stop early');
+    p = await win.evaluate(() => { const d = findDoc('Poem.md'); return { text: d.text, cut: Boolean(d.cutOff), bar: Boolean($('#work-body .work-cut')) }; });
+    assert.deepStrictEqual(p, { text: 'Roses are red,\nviolets are', cut: true, bar: true });
+    if (process.env.SHOTS) await win.screenshot({ path: `${process.env.SHOTS}/work-cut.png` });
+    await win.click('#work-body .work-cut button:has-text("Continue")');
+    await win.waitForFunction(() => !current && /blue/.test((findDoc('Poem.md') || {}).text || ''), null, { timeout: 30000 });
+    p = await win.evaluate(() => { const d = findDoc('Poem.md'); return { text: d.text, cut: Boolean(d.cutOff), bar: Boolean($('#work-body .work-cut')) }; });
+    assert.deepStrictEqual(p, { text: 'Roses are red,\nviolets are blue.', cut: false, bar: false });
+    ok('a document cut off at the answer limit shows Continue; the rest is joined on where it stopped');
+
+    // A drawing cut off in the chat: shown closed, then continued from its real end.
+    r = await ask(win, 'draw a sun but stop early');
+    p = await win.evaluate(() => { const d = activeDoc(); return { name: d.name, cut: Boolean(d.cutOff), shown: /<\/svg>$/.test(d.text), raw: /y1="5$/.test(d.cutRaw || '') }; });
+    assert.deepStrictEqual([p.cut, p.shown, p.raw], [true, true, true]);
+    const sunName = p.name;
+    await win.evaluate(() => continueDoc(activeDoc()));
+    await win.waitForFunction((n) => !current && !(findDoc(n) || {}).cutOff, sunName, { timeout: 30000 });
+    p = await win.evaluate((n) => findDoc(n).text, sunName);
+    assert.strictEqual(p, '<svg viewBox="0 0 100 100" width="100" height="100">\n<circle cx="50" cy="50" r="20" fill="orange"/>\n<line x1="50" y1="5" x2="50" y2="20" stroke="orange"/>\n</svg>');
+    assert.match(await win.evaluate(() => history[history.length - 1].parts.map((x) => x.text || '').join('') || ''), /\[\[tail: yes\]\]|Done/);
+    ok('a drawing cut off in the chat goes to the Work tab closed off, and Continue completes it from where it stopped');
+
+    // Move to…: another folder, then another project.
+    await win.evaluate(() => { setWorkSub('docs', false); ws.active = findDoc('Poem.md').id; renderWork(); });
+    await win.selectOption('#work-body .work-move', 'f:Scenes');
+    assert.strictEqual(await win.evaluate(() => docPath(findDoc('Scenes/Poem.md') || {})), 'Scenes/Poem.md');
+    const kitchen = await win.evaluate(() => ws.projects.find((x) => x.name === 'Kitchen').id);
+    await win.evaluate(() => { ws.active = findDoc('Scenes/Poem.md').id; renderWork(); });
+    await win.selectOption('#work-body .work-move', `p:${kitchen}`);
+    p = await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); return { project: (ws.projects.find((x) => x.id === d.project) || {}).name, folder: d.folder || '' }; });
+    assert.deepStrictEqual(p, { project: 'Kitchen', folder: '' });
+    ok('Move to… puts a document in another folder or another project');
+
+    // Versions of a text document: Aeva's changes and saved ones; going back.
+    p = await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); return (d.versions || []).map((v) => v.by); });
+    assert.deepStrictEqual(p, ['before Aeva']);
+    await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); ws.project = d.project; ws.active = d.id; renderWork(); });
+    await win.click('#work-body .work-actions button:has-text("Save version")');
+    await win.evaluate(() => { const ta = $('#work-body textarea'); ta.value = 'Changed by me'; ta.dispatchEvent(new Event('input')); });
+    await win.selectOption('#work-body .work-versions', '1');
+    p = await win.evaluate(() => ({ shown: $('#work-body textarea').value, ro: $('#work-body textarea').readOnly }));
+    assert.deepStrictEqual(p, { shown: 'Roses are red,\nviolets are blue.', ro: true });
+    await win.click('#work-body .work-actions button:has-text("Use this version")');
+    p = await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); return { text: d.text, last: d.versions[d.versions.length - 1].text }; });
+    assert.deepStrictEqual(p, { text: 'Roses are red,\nviolets are blue.', last: 'Changed by me' });
+    ok('text documents keep versions (before Aeva\'s changes, and saved ones); an earlier one can be read and used again');
+
+    // Search every project; a result opens its document in its project.
+    await win.fill('#work-projects .work-search', 'violets blue');
+    await win.waitForSelector('#work-body .work-result');
+    p = await win.evaluate(() => ({ n: document.querySelectorAll('#work-body .work-result').length, first: $('#work-body .work-result b').textContent, where: $('#work-body .work-result .where').textContent, mark: $('#work-body .work-result mark').textContent }));
+    assert.deepStrictEqual(p, { n: 1, first: 'Poem.md', where: 'Kitchen', mark: 'violets' });
+    if (process.env.SHOTS) await win.screenshot({ path: `${process.env.SHOTS}/work-search.png` });
+    await win.click('#work-body .work-result');
+    p = await win.evaluate(() => ({ project: curProject().name, doc: docPath(activeDoc()), search: workSearch, box: $('#work-projects .work-search').value }));
+    assert.deepStrictEqual(p, { project: 'Kitchen', doc: 'Poem.md', search: '', box: '' });
+    ok('search finds words in every project\'s documents; a result opens the document in its project');
+
+    // PNG of a drawing; Design's background and size are remembered.
+    p = await win.evaluate(async (n) => { const png = await svgToPng(findDoc(n) ? findDoc(n).text : ws.docs.find((x) => x.name === n).text, '#ffffff'); const im = new Image(); im.src = png; await im.decode(); return { type: png.slice(0, 22), w: im.naturalWidth, h: im.naturalHeight }; }, sunName);
+    assert.deepStrictEqual(p, { type: 'data:image/png;base64,', w: 200, h: 200 });
+    await win.evaluate((n) => { const d = ws.docs.find((x) => x.name === n); ws.project = d.project || null; ws.active = d.id; setWorkSub('design', false); renderWork(); }, sunName);
+    await win.selectOption('#work-body select[aria-label="Background"]', 'dark');
+    assert.strictEqual(await win.evaluate(() => localStorage.getItem('aeva.designBg')), 'dark');
+    assert.ok(await win.evaluate(() => [...document.querySelectorAll('#work-body .work-actions button')].some((b) => b.textContent === 'PNG…')));
+    await win.selectOption('#work-body select[aria-label="Background"]', 'white');
+    ok('a drawing becomes a PNG at twice its size; Design\'s background choice is remembered');
+
+    // Back as before for the restart check.
+    await win.evaluate((n) => { ws.docs = ws.docs.filter((x) => x.name !== 'Poem.md' && x.name !== n); ws.project = ws.projects.find((x) => x.name === 'Rain').id; ws.active = findDoc('Notes/Cast.md').id; setWorkSub('docs', false); saveWork(); renderWork(); }, sunName);
     if (process.env.SHOT) await win.screenshot({ path: process.env.SHOT });
     await win.waitForTimeout(1000); // saved
   } finally {

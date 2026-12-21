@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, history, placeBrowserView, input, autoSize */
+/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, history, placeBrowserView, input, autoSize, send, current */
 // The Work tab: next to the chat, in the browser pane ("Web | Work"), notes and code for this
 // session. Aeva sees the open document while the tab is shown (main.js workNote) and writes into
 // it with <work_doc> tags (worktags.js), which can be undone. JavaScript runs in a sandboxed page
@@ -35,10 +35,21 @@ let workSub = 'docs'; // 'docs' | 'design' (SVG drawings shown large, with their
 let designBg = 'white'; // 'white' | 'checker' | 'dark'
 let designZoom = 'fit'; // 'fit' | '1'
 let designShowVersion = null; // index into the drawing's versions being looked at, or null for the current one
+let workSearch = ''; // words searched for in every document of every project ('' = no search)
+let docShowVersion = null; // the same for a text document in Documents
 let workOutput = null; // { ok, output } of the last run
 let workSaveTimer = null;
+// The Work tab's extra styles: the Continue bar, search, Move to…, versions (work-extra.css).
+if (!document.querySelector('link[href="work-extra.css"]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'work-extra.css'; document.head.append(l); }
 
-try { workMode = localStorage.getItem('aeva.workMode') === '1'; workSub = localStorage.getItem('aeva.workSub') === 'design' ? 'design' : 'docs'; } catch { /* storage off */ }
+try {
+  workMode = localStorage.getItem('aeva.workMode') === '1';
+  workSub = localStorage.getItem('aeva.workSub') === 'design' ? 'design' : 'docs';
+  const bgSaved = localStorage.getItem('aeva.designBg');
+  if (['white', 'checker', 'dark'].includes(bgSaved)) designBg = bgSaved;
+  if (localStorage.getItem('aeva.designZoom') === '1') designZoom = '1';
+} catch { /* storage off */ }
+const remember = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage off */ } };
 
 const newId = () => `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const inProject = (d) => (d.project || null) === (ws.project || null);
@@ -153,7 +164,44 @@ function workContext(question = '') {
   const others = projDocs().filter((x) => x !== d).map(docPath).slice(0, 40);
   if (!d || (design && d.lang !== 'svg')) return { name: '', lang: design ? 'svg' : '', text: '', others, shown, design, ...proj };
   if (d.spec != null) return { name: docPath(d), lang: 'screen', text: d.spec, others, shown, design, ...proj };
-  return { name: docPath(d), lang: d.lang, text: d.text, others, shown, design, ...proj };
+  return { name: docPath(d), lang: d.lang, text: d.cutOff && d.cutRaw != null ? d.cutRaw : d.text, others, shown, design, ...proj };
+}
+
+// Answers have a length limit (Gemma on 16 GB: 1,500 tokens). A document Aeva was writing when her
+// answer stopped is marked (cutOff, and cutRaw: the text as written, before an SVG was closed off
+// to be shown); Continue asks her for the rest, which is joined on where it stopped.
+function joinCut(raw, more) {
+  let m = String(more || '').replace(/^\r?\n/, '');
+  // She often starts again from the last whole line: what is already there isn't doubled.
+  const last = raw.slice(raw.lastIndexOf('\n') + 1);
+  if (last.trim() && m.startsWith(last)) m = m.slice(last.length);
+  else if (last.trim() && m.startsWith(last.trim())) m = m.slice(last.trim().length);
+  return raw + m;
+}
+function cutBar(d) {
+  const bar = el('div', 'work-cut');
+  bar.setAttribute('role', 'status');
+  bar.append(el('span', null, `Aeva's answer stopped before the end of this ${d.lang === 'svg' ? 'design' : 'document'} (answers have a length limit). Continue asks her to write the rest.`));
+  const go = el('button', 'btn small', 'Continue');
+  go.type = 'button';
+  go.onclick = () => continueDoc(d);
+  const no = el('button', 'btn ghost small', 'Dismiss');
+  no.type = 'button';
+  no.title = 'Keep it as it is';
+  no.onclick = () => { delete d.cutOff; delete d.cutRaw; saveWork(); renderWork(); };
+  bar.append(go, no);
+  return bar;
+}
+function continueDoc(d) {
+  if (typeof send !== 'function') return;
+  if (typeof current !== 'undefined' && current) { toast('Wait for Aeva to finish, then press Continue.', 'warn', 3000); return; }
+  ws.active = d.id;
+  designShowVersion = null;
+  const isScreen = d.spec != null;
+  const raw = isScreen ? d.spec : (d.cutRaw != null ? d.cutRaw : d.text);
+  const tail = isScreen ? raw.trim().split('\n').slice(-2).join('\n') : raw.slice(-160);
+  input.value = `Continue "${docPath(d)}" in the Work tab from exactly where it stopped. Write only the rest, in <work_doc name="${docPath(d)}"${isScreen ? ' lang="screen"' : ''} mode="append">…</work_doc>, starting right after its last characters:\n${tail}\nDon't repeat what is already there${d.lang === 'svg' && !isScreen ? '. It is SVG code, not a screen description: continue the SVG code and end it with </svg>' : ''}.`;
+  send();
 }
 
 // Aeva's <work_doc> tags in a finished answer: written in at once, each with Undo.
@@ -244,9 +292,14 @@ function workStream(text, key) {
   if (!d) { const sp = splitPath(p.name); const fo = sp.folder ? addFolder(sp.folder) : ''; d = newDoc(isNote(langOf(sp.name, p.lang)) ? 'note' : 'code', sp.name, p.lang, '', fo); d.liveNew = true; }
   if (!(d.id in workLive.base)) { workLive.base[d.id] = d.text; (workLive.spec = workLive.spec || {})[d.id] = d.spec || ''; }
   const base = workLive.base[d.id];
-  if (screenItem(p, d)) { if (PaiScreens.render(p.text).drawn) drawScreen(d, p.text); } // drawn as the lines come, once there is something to draw
-  else {
-    d.text = p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
+  if (screenItem(p, d)) {
+    // Drawn as the lines come, once there is something to draw (added to the description for append).
+    const sb = workLive.spec[d.id];
+    const full = p.mode === 'append' && sb ? `${sb.replace(/\s+$/, '')}\n${p.text}` : p.text;
+    if (PaiScreens.render(full).drawn) drawScreen(d, full);
+  } else {
+    d.text = p.mode === 'append' && d.cutOff && d.cutRaw != null ? joinCut(d.cutRaw, p.text)
+      : p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
     if (p.lang) d.lang = langOf(d.name, p.lang);
   }
   d.writing = true;
@@ -267,6 +320,9 @@ function workStream(text, key) {
 function workApply(text, key) {
   if (typeof PaiWorkTags === 'undefined') return [];
   const items = PaiWorkTags.parse(text);
+  // The last words of a tag still open when the answer ended: in before it is marked cut off
+  // (streaming only shows what had arrived at the last screen refresh).
+  if (workLive && workLive.key === key && PaiWorkTags.partial(text)) workStream(text, key);
   const live = workLive && workLive.key === key ? workLive : null;
   workLive = null;
   for (const d of ws.docs) d.writing = false;
@@ -289,8 +345,14 @@ function workApply(text, key) {
           toast(`Aeva's answer stopped before "${d.name}" had anything in it, so ${d.liveNew ? 'it was not added' : 'it was left as it was'}. Ask again, or for a shorter design.`, 'warn', 8000);
           continue;
         }
-        if (d.spec == null) d.text = PaiSvg && PaiSvg.repair ? PaiSvg.repair(d.text) : d.text;
-        toast(`Aeva's answer stopped before the end of "${d.name}": what she drew so far is shown.`, 'warn', 6000);
+        d.cutOff = Date.now();
+        d.cutRaw = d.spec != null ? null : d.text;
+        if (d.spec == null) d.text = PaiSvg && PaiSvg.repair ? (PaiSvg.repair(d.text) || d.text) : d.text;
+        toast(`Aeva's answer stopped before the end of "${d.name}": what she drew so far is shown. Continue, in the Work tab, asks for the rest.`, 'warn', 7000);
+      } else if (!finished && d.text !== base && d.text.trim()) {
+        d.cutOff = Date.now();
+        d.cutRaw = d.text;
+        toast(`Aeva's answer stopped before the end of "${d.name}". Continue, in the Work tab, asks for the rest.`, 'warn', 7000);
       }
       if (d.text !== base) d.prev = base;
     }
@@ -299,6 +361,7 @@ function workApply(text, key) {
   if (workLocked) { toast('Unlock the vault to let Aeva write in the Work tab.', 'warn', 5000); return []; }
   const done = [];
   for (const it of items) {
+    const askedName = it.name;
     projectFor(it);
     if (it.lang === 'screen' && typeof PaiScreens !== 'undefined') it.name = screenName(it.name);
     let d = findDoc(it.name);
@@ -318,10 +381,11 @@ function workApply(text, key) {
         if (d.liveNew) ws.docs = ws.docs.filter((x) => x !== d); else if (live && d.id in live.base) { d.text = live.base[d.id]; if (specBefore) d.spec = specBefore; }
         continue;
       }
-      if (before && before.trim() && d.lang === 'svg') d.versions = [...(d.versions || []), { text: before, spec: specBefore || undefined, at: Date.now() }].slice(-20);
+      if (before && before.trim() && d.lang === 'svg') keepVersion(d, before, specBefore, 'before Aeva');
       d.prev = before;
       d.prevSpec = specBefore;
       drawScreen(d, spec);
+      delete d.cutOff; delete d.cutRaw;
       d.updated = Date.now();
       d.byAeva = true;
       d.redo = null; d.redoSpec = null;
@@ -336,6 +400,10 @@ function workApply(text, key) {
       if (r.text === before) continue;
       d.prev = before;
       d.text = r.text;
+    } else if (it.mode === 'append' && d.cutOff && d.cutRaw != null) {
+      // The rest of a document whose answer stopped: joined on where it stopped.
+      d.prev = before;
+      d.text = d.lang === 'svg' && /^\s*<svg\b/i.test(it.text) ? it.text : joinCut(d.cutRaw, it.text);
     } else {
       d.prev = before;
       d.text = it.mode === 'append' && before ? `${before.replace(/\s+$/, '')}\n\n${it.text}` : it.text;
@@ -343,8 +411,13 @@ function workApply(text, key) {
       if (d.spec != null) { d.prevSpec = d.spec; delete d.spec; }
     }
     if (it.lang) d.lang = langOf(d.name, it.lang);
+    delete d.cutOff; delete d.cutRaw;
+    // Still not the whole drawing (Continue was cut off too): closed to be shown, Continue again.
+    if (d.lang === 'svg' && /<svg\b/i.test(d.text) && !/<\/svg>\s*$/i.test(d.text)) { d.cutOff = Date.now(); d.cutRaw = d.text; d.text = PaiSvg.repair(d.text) || d.text; }
+    // A drawing the app took out of the chat, cut off there: it can be continued too.
+    if (adoptCut.has(askedName)) { d.cutOff = Date.now(); d.cutRaw = adoptCut.get(askedName); }
     // A drawing keeps its earlier versions (Design shows them to compare and go back to).
-    if (d.lang === 'svg' && before && before.trim() && before !== d.text) d.versions = [...(d.versions || []), { text: before, spec: d.prevSpec || undefined, at: Date.now() }].slice(-20);
+    if (before && before.trim() && before !== d.text) keepVersion(d, before, d.lang === 'svg' ? d.prevSpec : null, 'before Aeva');
     d.updated = Date.now();
     d.byAeva = true;
     d.redo = null; d.redoSpec = null;
@@ -354,6 +427,7 @@ function workApply(text, key) {
   }
   // A document only started while streaming, never finished (the answer stopped): kept as it got.
   for (const d of ws.docs) delete d.liveNew;
+  adoptCut.clear();
   workOutput = null;
   workView = 'edit';
   saveWork();
@@ -365,6 +439,7 @@ function workApply(text, key) {
 // or a long code block in the chat, it becomes a work_doc tag here, so workApply puts it in the
 // Work tab and the chat shows a short line. Short snippets stay in the chat (with "→ Work").
 const ADOPT_LINES = 15;
+const adoptCut = new Map(); // name -> the drawing as Aeva wrote it, when it was cut off in the chat
 function workAdopt(text, question = '') {
   const t = String(text || '');
   if (workLocked || typeof PaiWorkTags === 'undefined' || /<work_doc\b/i.test(t)) return t;
@@ -393,10 +468,12 @@ function workAdopt(text, question = '') {
   // Cut off in the middle (the answer reached its length limit): what was drawn, closed.
   if (!n) {
     out = out.replace(/(?:```(?:svg|xml|html)?[^\n]*\n)?(<svg\b[\s\S]*)$/i, (m, svgText) => {
-      const fixed = typeof PaiSvg !== 'undefined' && PaiSvg.repair ? PaiSvg.repair(svgText) : '';
+      const fixed = typeof PaiSvg !== 'undefined' && PaiSvg.repair ? PaiSvg.repair(svgText.replace(/\s*…\s*$/, '')) : '';
       if (!fixed) return m;
-      toast('Aeva\'s drawing was cut off at the answer\'s length limit: what she drew so far is in the Work tab.', 'warn', 7000);
-      return tag(svgTarget(), 'svg', fixed);
+      toast('Aeva\'s drawing was cut off at the answer\'s length limit: what she drew so far is in the Work tab, where Continue asks for the rest.', 'warn', 7000);
+      const target = svgTarget();
+      adoptCut.set(target, svgText.replace(/```\s*$/, '').replace(/\s*…\s*$/, '')); // the chat's "…" for a stopped answer isn't part of it
+      return tag(target, 'svg', fixed);
     });
   }
   return n ? out : t;
@@ -424,6 +501,58 @@ function workDecorate(bubble) {
     };
     pre.append(b);
   }
+}
+
+// Earlier versions of a document (Aeva's changes, and the ones the user saves): at most 20, and
+// for long documents fewer, so the Work file stays small.
+const VERSION_CHARS = 1000000;
+function keepVersion(d, text, spec, by) {
+  if (!text || !text.trim()) return;
+  const last = (d.versions || [])[(d.versions || []).length - 1];
+  if (last && last.text === text) return;
+  const v = { text, at: Date.now(), by };
+  if (spec) v.spec = spec;
+  let list = [...(d.versions || []), v].slice(-20);
+  while (list.length > 1 && list.reduce((n, x) => n + x.text.length + (x.spec || '').length, 0) > VERSION_CHARS) list = list.slice(1);
+  d.versions = list;
+}
+
+// "Move to…": another folder of this project, or another project (its top level). A name already
+// taken there gets a number, as for a new document.
+function moveDoc(d, to) {
+  const [kind, val] = [to.slice(0, 2), to.slice(2)];
+  const project = kind === 'p:' ? (val || null) : (d.project || null);
+  const folder = kind === 'f:' ? val : '';
+  const taken = new Set(ws.docs.filter((x) => x !== d && (x.project || null) === project && (x.folder || '') === folder).map((x) => x.name.toLowerCase()));
+  let name = d.name;
+  if (taken.has(name.toLowerCase())) {
+    const dot = name.lastIndexOf('.');
+    const base = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    for (let i = 2; ; i++) if (!taken.has(`${base} ${i}${ext}`.toLowerCase())) { name = `${base} ${i}${ext}`; break; }
+  }
+  d.name = name;
+  if (project) d.project = project; else delete d.project;
+  if (folder) d.folder = folder; else delete d.folder;
+  d.updated = Date.now();
+  saveWork();
+  const where = kind === 'p:' ? `the project ${((ws.projects || []).find((p) => p.id === project) || { name: 'General' }).name}` : folder ? `the folder ${folder}` : 'the top of this project';
+  toast(`Moved “${d.name}” to ${where}.`, 'ok', 3000);
+}
+function moveSelect(d, render) {
+  const sel = el('select', 'work-lang work-move');
+  sel.setAttribute('aria-label', 'Move to');
+  sel.title = 'Move this to another folder or project';
+  const opt = (v, t, dis = false) => { const o = el('option', null, t); o.value = v; o.disabled = dis; sel.append(o); };
+  opt('', 'Move to…');
+  const here = d.folder || '';
+  if (here) opt('f:', 'Top of this project');
+  for (const fo of projFolders()) if (fo !== here) opt(`f:${fo}`, `📁 ${fo}`);
+  const others = [{ id: '', name: 'General' }, ...(ws.projects || [])].filter((p) => (p.id || null) !== (d.project || null));
+  for (const p of others) opt(`p:${p.id}`, `Project: ${p.name}`);
+  sel.value = '';
+  sel.onchange = () => { if (!sel.value) return; moveDoc(d, sel.value); render(); };
+  return sel;
 }
 
 // The vault folder for a document: Files › Work (or Drawings) › project › its folders.
@@ -467,6 +596,24 @@ function setWorkSub(sub, render = true) {
   if (workSub === 'design') { const d = activeDoc(); if (!d || d.lang !== 'svg') { const s = projDocs().filter((x) => x.lang === 'svg').pop(); if (s) ws.active = s.id; } }
   designShowVersion = null;
   if (render) renderWork();
+}
+
+// A PNG of a drawing at twice its size (at most 4,096 pixels a side), on the background shown
+// (none for Transparent). A data: URL.
+async function svgToPng(svg, bg) {
+  const img = new Image();
+  img.src = PaiSvg.toDataUrl(svg);
+  await img.decode();
+  const w0 = img.naturalWidth || 512;
+  const h0 = img.naturalHeight || 512;
+  const k = Math.min(2, 4096 / Math.max(w0, h0));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w0 * k));
+  c.height = Math.max(1, Math.round(h0 * k));
+  const g = c.getContext('2d');
+  if (bg) { g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height); }
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png');
 }
 
 const BLANK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">\n  <rect width="400" height="300" fill="#ffffff"/>\n</svg>';
@@ -552,13 +699,13 @@ function renderDesign(tabs, body) {
   bg.setAttribute('aria-label', 'Background');
   for (const [v, t] of [['white', 'White'], ['checker', 'Transparent'], ['dark', 'Dark']]) { const o = el('option', null, t); o.value = v; bg.append(o); }
   bg.value = designBg;
-  bg.onchange = () => { designBg = bg.value; renderWork(); };
+  bg.onchange = () => { designBg = bg.value; remember('aeva.designBg', designBg); renderWork(); };
   const zoom = el('select', 'work-lang');
   zoom.setAttribute('aria-label', 'Size');
   for (const [v, t] of [['fit', 'Fit'], ['1', 'Actual size']]) { const o = el('option', null, t); o.value = v; zoom.append(o); }
   zoom.value = designZoom;
-  zoom.onchange = () => { designZoom = zoom.value; renderWork(); };
-  head.append(name, bg, zoom);
+  zoom.onchange = () => { designZoom = zoom.value; remember('aeva.designZoom', designZoom); renderWork(); };
+  head.append(name, bg, zoom, moveSelect(d, () => { const next = projDocs().filter((x) => x.lang === 'svg').pop(); ws.active = next ? next.id : null; renderWork(); }));
 
   const actions = el('div', 'work-actions');
   const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
@@ -569,7 +716,7 @@ function renderDesign(tabs, body) {
     input.setSelectionRange(input.value.length, input.value.length);
   });
   if (viewing) btn('Use this version', 'Go back to this version (the current one is kept as a version too)', () => {
-    d.versions = [...versions, { text: d.text, spec: d.spec, at: Date.now() }].slice(-20);
+    keepVersion(d, d.text, d.spec, 'before going back');
     d.prev = d.text;
     d.prevSpec = d.spec != null ? d.spec : '';
     d.text = viewing.text;
@@ -584,7 +731,14 @@ function renderDesign(tabs, body) {
     if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
     else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
   });
-  btn('Export…', 'Save a copy where you choose', async () => { const r = await pai.work('export', { name: d.name, text: shownText }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); });
+  btn('Export…', 'Save the SVG where you choose', async () => { const r = await pai.work('export', { name: d.name, text: shownText }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); });
+  btn('PNG…', 'Save it as a picture (PNG, twice the size for sharp screens) where you choose', async () => {
+    try {
+      const png = await svgToPng(closeSvg(shownText) || shownText, designBg === 'dark' ? '#1c1c1e' : designBg === 'white' ? '#ffffff' : null);
+      const r = await pai.work('export', { name: d.name.replace(/\.svg$/i, '.png'), base64: png.split(',')[1] });
+      if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); else if (r && r.error) toast(r.error, 'error');
+    } catch { toast('This drawing couldn\'t be turned into a picture.', 'error', 4000); }
+  });
   btn('Delete', 'Delete this design', () => {
     if (!confirm(`Delete “${d.name}” and its versions?`)) return;
     ws.docs = ws.docs.filter((x) => x !== d);
@@ -593,6 +747,7 @@ function renderDesign(tabs, body) {
     saveWork(); renderWork();
   }, 'danger');
   body.append(head, actions);
+  if (d.cutOff && !viewing) body.append(cutBar(d));
 
   // The canvas: the drawing as a picture (an <img>, so nothing in it runs).
   const canvas = el('div', `design-canvas bg-${designBg}${designZoom === 'fit' ? ' fit' : ''}`);
@@ -636,6 +791,63 @@ function renderDesign(tabs, body) {
   const size = (shownText.match(/viewBox="([^"]+)"/) || [])[1];
   foot.textContent = d.writing ? 'Aeva is drawing…' : viewing ? `Version ${designShowVersion + 1} of ${versions.length + 1} · "Use this version" to go back to it` : `${versions.length + 1} version${versions.length ? 's' : ''}${size ? ` · viewBox ${size}` : ''} · Aeva can see this design while Design is open`;
   body.append(foot);
+}
+
+// Search: every document of every project, by name and text. Results replace the document.
+function searchDocs(q) {
+  const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const out = [];
+  for (const d of ws.docs) {
+    const body = d.spec != null ? d.spec : d.lang === 'svg' ? (d.text.match(/>([^<]+)</g) || []).map((x) => x.slice(1, -1)).join(' ') : d.text;
+    const hay = `${d.name}\n${body}`.toLowerCase();
+    if (!words.every((w) => hay.includes(w))) continue;
+    const at = body.toLowerCase().indexOf(words[0]);
+    const snip = at < 0 ? '' : `${at > 50 ? '…' : ''}${body.slice(Math.max(0, at - 50), at + 90).replace(/\s+/g, ' ')}`;
+    const score = (d.name.toLowerCase().includes(words[0]) ? 2 : 0) + (d.project === ws.project ? 1 : 0);
+    out.push({ d, snip, score });
+  }
+  return out.sort((a, b) => b.score - a.score || (b.d.updated || 0) - (a.d.updated || 0)).slice(0, 50);
+}
+// Text with the searched words marked (built from text nodes, so nothing in a document runs).
+function markWords(text, words) {
+  const span = el('span', 'snip');
+  const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  for (const part of String(text).split(re)) {
+    if (!part) continue;
+    if (words.some((w) => w === part.toLowerCase())) span.append(el('mark', null, part)); else span.append(document.createTextNode(part));
+  }
+  return span;
+}
+function renderSearch() {
+  const body = $('#work-body');
+  const tabs = $('#work-docs');
+  if (!body || !tabs) return;
+  tabs.replaceChildren();
+  body.replaceChildren();
+  const words = workSearch.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = searchDocs(workSearch);
+  const head = el('p', 'work-foot', found.length ? `${found.length === 50 ? 'The first 50' : found.length} document${found.length === 1 ? '' : 's'} with “${workSearch.trim()}”, in every project` : `No document has “${workSearch.trim()}”.`);
+  head.setAttribute('role', 'status');
+  const list = el('div', 'work-results');
+  for (const { d, snip } of found) {
+    const b = el('button', 'work-result');
+    b.type = 'button';
+    const p = (ws.projects || []).find((x) => x.id === d.project);
+    b.append(el('b', null, d.name), el('span', 'where', [p ? p.name : 'General', d.folder || ''].filter(Boolean).join(' › ')));
+    if (snip) b.append(markWords(snip, words));
+    b.onclick = () => {
+      ws.project = d.project || null;
+      workFolder = '';
+      ws.active = d.id;
+      workSearch = '';
+      docShowVersion = null;
+      setWorkSub(d.lang === 'svg' && workSub === 'design' ? 'design' : 'docs', false);
+      saveWork(); renderWork();
+    };
+    list.append(b);
+  }
+  body.append(head, list);
 }
 
 // The project bar (top of the Work tab) and, for documents, the folder chips.
@@ -691,6 +903,23 @@ function renderProjects() {
       saveWork(); renderWork();
     }, 'danger');
   }
+  const search = el('input', 'work-search');
+  search.type = 'search';
+  search.placeholder = 'Search all documents';
+  search.setAttribute('aria-label', 'Search all documents');
+  search.value = workSearch;
+  let searchTimer = null;
+  search.oninput = () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      const had = Boolean(workSearch.trim());
+      workSearch = search.value;
+      if (workSearch.trim()) renderSearch();
+      else if (had) { renderWork(); const s2 = $('#work-projects .work-search'); if (s2) s2.focus(); }
+    }, 150);
+  };
+  search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; workSearch = ''; renderWork(); const s2 = $('#work-projects .work-search'); if (s2) s2.focus(); } };
+  row.append(search);
   bar.append(row);
   if (workSub === 'design') return;
   // Folders of this project: All, each folder, + Folder (new documents go into the one shown).
@@ -749,6 +978,7 @@ function renderWork() {
   const pane = $('#work-pane');
   if (!pane || !workMode) return;
   renderProjects();
+  if (workSearch.trim() && !workLocked) { $('#work-docs').classList.remove('design'); renderSearch(); return; }
   if (workSub === 'design' && !workLocked) {
     $('#work-docs').replaceChildren();
     $('#work-body').replaceChildren();
@@ -770,7 +1000,7 @@ function renderWork() {
     const t = el('button', `work-tab${d.id === (activeDoc() || {}).id ? ' on' : ''}`, shown);
     t.type = 'button';
     t.title = docPath(d);
-    t.onclick = () => { ws.active = d.id; workOutput = null; workView = 'edit'; saveWork(); renderWork(); };
+    t.onclick = () => { ws.active = d.id; workOutput = null; workView = 'edit'; docShowVersion = null; saveWork(); renderWork(); };
     tabs.append(t);
   }
   const addNote = el('button', 'work-add', '+ Note');
@@ -806,7 +1036,19 @@ function renderWork() {
   for (const [id, label] of WORK_LANGS) { const o = el('option', null, label); o.value = id; lang.append(o); }
   lang.value = d.lang;
   lang.onchange = () => { d.lang = lang.value; saveWork(); renderWork(); };
-  head.append(name, lang);
+  const versions = (d.versions || []);
+  const viewing = docShowVersion != null && versions[docShowVersion] ? versions[docShowVersion] : null;
+  if (!viewing) docShowVersion = null;
+  const vs = el('select', 'work-lang work-versions');
+  vs.setAttribute('aria-label', 'Versions');
+  vs.title = 'Earlier versions of this document';
+  const vo = (v, t) => { const o = el('option', null, t); o.value = v; vs.append(o); };
+  vo('', versions.length ? `Now (${versions.length} earlier)` : 'No earlier versions');
+  versions.forEach((v, i) => vo(String(i), `${i + 1} · ${new Date(v.at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}${v.by ? ` · ${v.by}` : ''}`));
+  vs.value = viewing ? String(docShowVersion) : '';
+  vs.disabled = !versions.length;
+  vs.onchange = () => { docShowVersion = vs.value === '' ? null : Number(vs.value); workView = 'edit'; renderWork(); };
+  head.append(name, lang, vs, moveSelect(d, () => { ws.active = (projDocs().filter(inFolder).slice(-1)[0] || {}).id || null; renderWork(); }));
 
   const actions = el('div', 'work-actions');
   const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
@@ -820,6 +1062,18 @@ function renderWork() {
     input.focus();
     input.select();
   });
+  if (viewing) btn('Use this version', 'Go back to this version (the current one is kept as a version too)', () => {
+    keepVersion(d, d.text, d.spec, 'before going back');
+    d.text = viewing.text;
+    if (viewing.spec != null) d.spec = viewing.spec; else delete d.spec;
+    d.prev = null; d.prevSpec = null; d.redo = null; d.redoSpec = null;
+    delete d.cutOff; delete d.cutRaw;
+    d.updated = Date.now();
+    docShowVersion = null;
+    saveWork(); renderWork();
+    toast('That version is the document again.', 'ok', 2000);
+  });
+  else btn('Save version', 'Keep a copy of the document as it is now, to come back to', () => { keepVersion(d, d.text, d.spec, 'saved'); saveWork(); renderWork(); toast('Version saved.', 'ok', 1500); });
   if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { undoAeva(d); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
   else if (d.redo != null) btn('Redo Aeva', 'Put Aeva\'s change back', () => { redoAeva(d); renderWork(); toast('Aeva\'s change is back.', 'ok', 2000); });
   btn('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
@@ -836,6 +1090,7 @@ function renderWork() {
     saveWork(); renderWork();
   }, 'danger');
   body.append(head, actions);
+  if (d.cutOff) body.append(cutBar(d));
 
   if (workView === 'preview' && d.lang === 'markdown') {
     const pv = el('div', 'work-preview bubble');
@@ -861,9 +1116,10 @@ function renderWork() {
     // A screen (drawn by the app): its description is what is edited; the drawing follows.
     const isScreen = d.spec != null && typeof PaiScreens !== 'undefined';
     const ta = el('textarea', `work-editor${isNote(d.lang) || isScreen ? ' note' : ' code'}`);
-    ta.value = isScreen ? d.spec : d.text;
+    ta.value = viewing ? (viewing.spec != null ? viewing.spec : viewing.text) : isScreen ? d.spec : d.text;
+    if (viewing) { ta.readOnly = true; ta.setAttribute('aria-label', `${d.name}, version ${docShowVersion + 1}`); }
     ta.spellcheck = isNote(d.lang);
-    ta.setAttribute('aria-label', isScreen ? `${d.name}: screen description` : d.name);
+    if (!viewing) ta.setAttribute('aria-label', isScreen ? `${d.name}: screen description` : d.name);
     ta.placeholder = isNote(d.lang) ? 'Write here…' : '// Code here…';
     ta.oninput = () => {
       if (isScreen) { d.spec = ta.value; const r = PaiScreens.render(ta.value); if (r.drawn) d.text = r.svg; } else d.text = ta.value;
@@ -937,6 +1193,7 @@ function ownEdit(d) {
   d.byAeva = false;
   const had = d.prev != null || d.redo != null;
   d.prev = null; d.prevSpec = null; d.redo = null; d.redoSpec = null;
+  if (d.cutOff) { delete d.cutOff; delete d.cutRaw; }
   saveWork();
   return had;
 }
@@ -962,7 +1219,7 @@ pai.onState((s) => {
   const v = s && s.vault;
   if (!v) return;
   if (workLocked && v.unlocked) loadWork();
-  else if (!workLocked && v.exists && !v.unlocked && workLoaded) { workLocked = true; ws = { v: 2, docs: [], active: null, projects: [], project: null, folders: [] }; workFolder = ''; renderWork(); }
+  else if (!workLocked && v.exists && !v.unlocked && workLoaded) { workLocked = true; ws = { v: 2, docs: [], active: null, projects: [], project: null, folders: [] }; workFolder = ''; workSearch = ''; renderWork(); }
 });
 setWorkMode(workMode);
 loadWork();

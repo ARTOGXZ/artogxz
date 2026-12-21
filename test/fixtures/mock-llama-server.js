@@ -199,6 +199,9 @@ http.createServer((req, res) => {
       if (/put a cast list in a Notes folder/i.test(asked)) text = '<work_doc name="Cast.md" lang="markdown" mode="replace">\n- Anu\n</work_doc>\nDone.';
       if (/redo the login screen but stop early/i.test(asked)) text = 'Updated.\n<work_doc name="Test Bakery login.svg" lang="screen" mode="replace">\ndevice:';
       if (/show me preview of the login/i.test(asked)) text = 'Here it is:\n```svg\n<svg viewBox="0 0 400 800" width="400" height="800">\n<g id="top"><rect width="400" height="100" fill="#123456"/>\n<text x="20" y="55" font-family="system';
+      if (/write a short poem in Work but stop early/i.test(asked)) text = 'Here:\n<work_doc name="Poem.md" lang="markdown" mode="replace">\nRoses are red,\nviolets are';
+      if (/draw a sun but stop early/i.test(asked)) text = '```svg\n<svg viewBox="0 0 100 100" width="100" height="100">\n<circle cx="50" cy="50" r="20" fill="orange"/>\n<line x1="50" y1="5';
+      { const cm = asked.match(/Continue "([^"]+)" in the Work tab from exactly where it stopped/); if (cm) text = cm[1].endsWith('.svg') ? `[[tail: ${/y1="5\n/.test(asked) ? 'yes' : 'no'}]] <work_doc name="${cm[1]}" mode="append"><line x1="50" y1="5" x2="50" y2="20" stroke="orange"/>\n</svg></work_doc>\nDone.` : `<work_doc name="${cm[1]}" mode="append">violets are blue.\n</work_doc>\nDone.`; }
       if (/make the sign in button say Log In/i.test(asked)) text = '<work_doc name="Test Bakery login.svg" mode="edit"><find>button: Sign In</find><replace>button: Log In</replace></work_doc>\nChanged.';
       // A model that forgets the Work tab: a drawing straight in the chat (work-ui.js workAdopt moves it).
       if (/design a logo for a bakery called Test Bakery/i.test(asked)) text = 'Here is the logo:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>\n```\nA simple round mark.';

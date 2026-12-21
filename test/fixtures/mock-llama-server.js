@@ -184,6 +184,9 @@ http.createServer((req, res) => {
       const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');
       const asked = /\[Saved notes[^\]]*relevant\]/.test(q3) ? q3.trim().split('\n\n').pop() : q3.trim();
       let text = `You said: **${asked}** (parts: ${kinds};${live}${notes}${skillName ? ` skill: ${skillName};` : ''} messages: ${r.messages.length}; max_tokens: ${r.max_tokens})`;
+      // The user's documents (lib/library.js) and the offline encyclopedia: what came with the question.
+      if (/\[From documents in the user's Library/.test(said)) text += ` [[library: ${(said.split("[From documents in the user's Library")[1].match(/### ([^\n]+)/g) || []).join(', ')}]]`;
+      if (/\[From the offline encyclopedia/.test(said)) text = `From the encyclopedia: ${(said.match(/It is \d+ metres tall\./) || ['(nothing)'])[0]} [1]`;
       if (process.env.MOCK_SITUATION) text += ` [[${situationText.replace(/\n/g, ' | ')}]] [[aware rule: ${/\[Situation\] note/.test(r.messages[0].content) ? 'yes' : 'no'}]]`;
       if (workOpen) text += ` [[work: ${workOpen[1]} = ${workOpen[2].replace(/\n/g, ' / ')}]]`;
       // A compacted chat (lib/compact.js): the summary is in the instructions.
@@ -282,6 +285,8 @@ http.createServer((req, res) => {
           const none = { action: 'none' };
           let d = { next: 'answer', query: '', action: none };
           if (/capital|price|ceo/i.test(q) && /next="search"/.test(sys)) d = { next: 'search', query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' '), action: none };
+          // The offline encyclopedia (lib/encyclopedia.js): the article is named only when it is offered.
+          if (/how tall is the eiffel tower/i.test(q) && /next="search"/.test(sys)) d = { next: 'search', query: 'Eiffel Tower height', action: none, ...(/wiki: with next="search"/.test(sys) ? { wiki: 'Eiffel Tower' } : {}) };
           const t = q.match(/^set a timer for (\d+) minutes/i);
           if (t && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'timer', minutes: Number(t[1]), label: 'Tea' } };
           if (/^launch youtube/i.test(q) && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'open_app', name: 'YouTube' } };

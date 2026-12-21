@@ -15,7 +15,7 @@ const FactCheck = require('./factcheck');
 const PLANNABLE = ['open_app', 'open_url', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device'];
 
 // skills: [{ id, name, when }] the model may pick one of for the answer (adds a "skill" field).
-function schema({ canAct, canSearch, skills = [] }) {
+function schema({ canAct, canSearch, skills = [], encyclopedia = false }) {
   const next = ['answer'];
   if (canSearch) next.push('search');
   if (canAct) next.push('action');
@@ -58,6 +58,8 @@ function schema({ canAct, canSearch, skills = [] }) {
     required: skills.length ? ['next', 'skill'] : ['next'],
     additionalProperties: false,
   };
+  // The offline encyclopedia (lib/encyclopedia.js): the Wikipedia article that would answer it.
+  if (canSearch && encyclopedia) out.properties.wiki = { type: 'string', maxLength: 100 };
   if (skills.length) out.properties.skill = { type: 'string', enum: [...skills.map((x) => x.id), 'none'] };
   return out;
 }
@@ -73,6 +75,7 @@ function prompt(question, recent = [], ctx = {}) {
   ];
   if (ctx.canSearch) {
     lines.push('next="search": the answer would state facts that could be wrong, out of date or too specific to be sure of from memory (names and roles, numbers, prices, dates, versions, specifications, opening hours, rules, health, money, news, results, products, companies, whether something still exists). When in doubt about a fact, search. query: 2 to 8 search words, never the user\'s own name, address or contacts. For a follow-up ("how old is he?", "and the second one?"), take who or what is meant from the earlier conversation and name it in the query.');
+    if (ctx.encyclopedia) lines.push('wiki: with next="search", when the answer is general knowledge that does not change (history, science, geography, places, buildings, people\'s background, works, definitions, how something works), the exact title of the English Wikipedia article that answers it (for "How tall is Mount Everest?": "Mount Everest"): the app reads it from an offline copy, much faster than the web. Give wiki whenever such an article would hold the answer, also for heights, sizes, dates and founders that do not change. Leave wiki out for anything current or changing (news, prices, who holds an office or job now, scores, weather, schedules, product versions, anything "now", "latest" or "this year").');
   }
   if (ctx.canAct) {
     lines.push('next="action": the user asks Aeva to do something on this computer now that one of these does; fill in "action" and its fields:');
@@ -88,6 +91,7 @@ function prompt(question, recent = [], ctx = {}) {
   // Worked examples: the small model copies a pattern far more reliably than it follows a rule.
   const ex = ['Examples (the fields that matter):', '"Write a short poem about rain." -> {"next":"answer"}'];
   if (ctx.canSearch) ex.push('"Who is the CEO of Nvidia now?" -> {"next":"search","query":"Nvidia CEO"}', 'After "The CEO of Nvidia is Jensen Huang.": "How old is he?" -> {"next":"search","query":"Jensen Huang age"}');
+  if (ctx.canSearch && ctx.encyclopedia) ex.push('"How tall is the Eiffel Tower?" -> {"next":"search","query":"Eiffel Tower height","wiki":"Eiffel Tower"}', '"When did the Mughal Empire begin?" -> {"next":"search","query":"Mughal Empire founded","wiki":"Mughal Empire"}');
   if (ctx.canAct) {
     ex.push('"Set a timer for 10 minutes." -> {"next":"action","action":{"action":"timer","minutes":10}}');
     ex.push('"Timer for 2 minutes called eggs" -> {"next":"action","action":{"action":"timer","minutes":2,"label":"eggs"}}');
@@ -134,7 +138,8 @@ function parse(text, { canAct = true, canSearch = true, skills = [] } = {}) {
   const out = { next: 'answer', query: '', action: null, skill: skills.includes(o.skill) ? o.skill : '' };
   if (o.next === 'search' && canSearch) {
     const q = FactCheck.parseDecision(JSON.stringify({ search: true, query: o.query }));
-    if (q) Object.assign(out, { next: 'search', query: q });
+    const wiki = String(o.wiki || '').replace(/[<>[\]{}|#\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (q || wiki) Object.assign(out, { next: 'search', query: q || wiki }, wiki ? { wiki } : {});
   } else if (o.next === 'action' && canAct) {
     const a = toAction(o.action);
     if (a) Object.assign(out, { next: 'action', action: a });

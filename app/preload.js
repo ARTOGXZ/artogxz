@@ -11,6 +11,12 @@ const ACCOUNT_CALLS = new Set(['get', 'gmailConnect', 'gmailDisconnect', 'gcalCl
 const on = (channel) => (cb) => ipcRenderer.on(channel, (_e, payload) => cb(payload));
 
 contextBridge.exposeInMainWorld('pai', {
+  // The knowledge library (main.js, lib/encyclopedia.js, lib/library.js): Settings → Knowledge library.
+  library: (name, ...args) => (['status', 'editions', 'download', 'stop', 'remove', 'openFolder', 'update'].includes(name) ? ipcRenderer.invoke(`library:${name}`, ...args) : Promise.resolve(null)),
+  onLibrary: on('library:status'),
+  // PDF and Word files in the Library are read here, in the page (renderer/docs.js), for main.js.
+  onLibraryExtract: on('library:extract'),
+  libraryExtracted: (id, result) => ipcRenderer.send('library:extracted', id, result),
   getState: () => ipcRenderer.invoke('state:get'),
   onState: on('state'),
   onMode: on('mode'),

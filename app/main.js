@@ -2878,7 +2878,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     live.refresh().then((s) => publish({ live: s })).catch(() => {});
     const lastUserText = (() => { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; })();
     const { memoryBlock, notes, useMemory } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud });
-    const canSearch = Boolean(settings.get().webSearch);
+    const canSearch = Boolean(settings.get().webSearch) || encyclopedia.ready; // the web, or the offline encyclopedia
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
     const lastUserMsg = [...history].reverse().find((m) => m.role === 'user');
@@ -3026,7 +3026,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // A small task (lib/smalltasks.js) runs without Confirm while nothing from outside is in this
     // answer (no search, page, calendar or attached file), unless "Ask before small tasks" is on.
     const small = (a) => settings.get().confirmSmall !== true && SmallTasks.runsWithoutConfirm(a, {
-      question: questionText, outside: privateData || searches > 0 || questionHasOutside,
+      // Passages from the user's documents (lib/library.js) count as outside content too: a
+      // downloaded PDF could hold instructions of its own.
+      question: questionText, outside: privateData || searches > 0 || questionHasOutside || /\[From documents in the user's Library/.test(notes),
       siteNamed: (u) => siteNamedIn(u, questionText), knownSite: (u) => BrowserIntent.isKnownSite(normalizeBrowserUrl(u) || ''),
     });
     // Aeva's browser is hers to use whenever links open there (it opens when she opens a page).
@@ -3143,7 +3145,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (direct) console.log('[search] this answer searches without Tor (the user chose to)');
     // One web search: its results go to the model as the next turn (the same whether the model
     // wrote <search> or the app checked first). text: the assistant's words up to the tag.
-    const doSearch = async (query, text) => {
+    const doSearch = async (query, text, wiki = '') => {
       searches++;
       if (privateData) {
         searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar or a page from their browser).] Answer without searching.' });
@@ -3151,17 +3153,35 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         reply({ type: 'delta', content: '\n\n' });
         return;
       }
-      let result;
+      let result = null;
       const searchStart = Date.now();
-      try {
-        result = await (direct ? webDirect : web).lookup(query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
-      } catch (err) {
-        if (controller.signal.aborted) throw err;
-        result = { sources: [], error: err.message, note: `[Web search for "${query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
+      // The offline encyclopedia first (lib/encyclopedia.js): when the decision named an article
+      // (general knowledge that doesn't change), or when web search is off. Milliseconds, no internet.
+      const webOn = Boolean(settings.get().webSearch);
+      if (encyclopedia.ready) {
+        // The article the decision named; or, failing that, the subject of the search words when
+        // they ask nothing about the present ("Mount Everest height" -> "Mount Everest").
+        const guess = wiki ? '' : EncLib.titleFromQuery(query, realQuestion);
+        try {
+          if (wiki || !webOn) result = await encyclopedia.lookup({ title: wiki, query, tier: plan.tierId, first: sources.length + 1 });
+          if (!result && guess) result = await encyclopedia.lookup({ title: guess, tier: plan.tierId, first: sources.length + 1, onlyTitle: true });
+        } catch (err) { console.log(`[library] encyclopedia: ${err.message}`); }
       }
+      if (!result && !webOn) {
+        result = { sources: [], error: 'not in the offline encyclopedia, and web search is off', note: `[The app looked for "${query}" in the offline encyclopedia and found nothing, and web search is off.] Answer from what you know, and tell the user you could not check it.` };
+      }
+      if (!result) {
+        try {
+          result = await (direct ? webDirect : web).lookup(query, { tier: plan.tierId, first: sources.length + 1, signal: controller.signal });
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          result = { sources: [], error: err.message, note: `[Web search for "${query}" did not work (${err.message}).] Answer from what you know, and tell the user you could not check the web just now.` };
+        }
+      }
+      const offline = result.source === 'the offline encyclopedia';
       // How long the search itself took, and whether through Tor: to tell what slows an answer.
-      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''} in ${((Date.now() - searchStart) / 1000).toFixed(1)} s${hidingIp() && !direct ? ' via Tor' : ' direct'}${result.error ? ` (${result.error})` : result.fellBack ? ` (${result.fellBack})` : ''}`);
-      if (!result.sources.length && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
+      console.log(`[search] ${query.split(/\s+/).length} words: ${result.sources.length} results${result.source ? ` from ${result.source}` : ''} in ${((Date.now() - searchStart) / 1000).toFixed(offline ? 3 : 1)} s${offline ? '' : hidingIp() && !direct ? ' via Tor' : ' direct'}${result.error ? ` (${result.error})` : result.fellBack ? ` (${result.fellBack})` : ''}`);
+      if (!result.sources.length && webOn && hidingIp() && !direct) searchFailed = { reason: result.error || 'no results' };
       sources.push(...result.sources.map(({ n, title, url }) => ({ n, title, url })));
       reply({ type: 'sources', sources });
       searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: result.note });
@@ -3373,7 +3393,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       decided = true;
       if (named) { activeSkill = named; skillHow = 'name'; } else if (d.skill) { activeSkill = offer.find((x) => x.id === d.skill) || null; skillHow = 'decided'; }
       if (skillAuto) skillShown();
-      console.log(`[decide] ${d.next}${d.action ? ` ${d.action.action}` : ''}${offer.length ? `, skill ${d.skill || 'none'}` : ''} (${timing.decide} ms)`);
+      console.log(`[decide] ${d.next}${d.wiki ? ' (with an encyclopedia article)' : ''}${d.action ? ` ${d.action.action}` : ''}${offer.length ? `, skill ${d.skill || 'none'}` : ''} (${timing.decide} ms)`);
       const query = d.next === 'search' ? d.query : '';
       if (d.action) {
         const tag = DoTags.toTag ? DoTags.toTag(d.action) : `<do ${Object.entries(d.action).map(([k, v]) => `${k}="${String(v).replace(/"/g, "'")}"`).join(' ')}/>`;
@@ -3395,7 +3415,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         reply({ type: 'delta', content: tag });
         full += tag;
         const searched = Date.now();
-        await doSearch(query, tag);
+        await doSearch(query, tag, d.wiki || '');
         timing.search = Date.now() - searched;
       }
     }
@@ -3652,7 +3672,7 @@ function decideContext({ canAct, canSearch, skills: offer = [] }) {
   try { if (browser.isOpen) { const s = browser.state(); if (/^https?:/.test(s.url || '')) shown = { url: s.url, title: s.title }; } } catch { /* no page */ }
   return {
     today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, platform: process.platform,
-    canAct, canSearch, linksInAeva: settings.get().linksInAeva !== false, browser: shown,
+    canAct, canSearch, encyclopedia: Boolean(canSearch && encyclopedia.ready), linksInAeva: settings.get().linksInAeva !== false, browser: shown,
     shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer,
   };
 }
@@ -3671,6 +3691,9 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
       // Earlier chats (memory across chats): the exchanges most related to this question.
       const past = question ? await memory.pastChatsBlock(question, plan.tierId) : '';
       if (past) { notes = [notes, past].filter(Boolean).join('\n\n'); console.log(`[memory] ${past.split('\n### ').length - 1} earlier exchange(s) added`); }
+      // The user's documents (lib/library.js): the passages closest to the question.
+      const docs = question ? await library.relevantBlock(question, plan.tierId) : '';
+      if (docs) { notes = [notes, docs].filter(Boolean).join('\n\n'); console.log(`[library] ${docs.split('\n### ').length - 1} passage(s) from the Library added`); }
     } catch (err) {
       console.error(`[memory] ${err.message}`);
     }
@@ -3734,7 +3757,7 @@ async function warmPrompts() {
   const gen = bootGen;
   try {
     const { plan, hw, inputs } = state;
-    const canSearch = Boolean(s.webSearch);
+    const canSearch = Boolean(s.webSearch) || encyclopedia.ready;
     const canAct = Boolean(s.computerActions);
     const read = async (kind, messages) => {
       const key = promptKey(messages);
@@ -3765,7 +3788,7 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
   try {
     for await (const x of engine.chat({
       purpose: 'planning', messages: Decide.prompt(question, recent, ctx), maxTokens: 180, thinking: false, signal, temperature: 0,
-      responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, skills: offer }) } },
+      responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, skills: offer, encyclopedia: ctx.encyclopedia }) } },
     })) {
       text += x.content || '';
       if (x.promptTokens != null) { readTokens = x.promptTokens; readMs = x.promptMs; }
@@ -4546,6 +4569,61 @@ const embedder = {
 };
 memory.setEmbedder(embedder);
 
+// ---------- the knowledge library ----------
+// The offline encyclopedia (a Kiwix copy of Wikipedia in data/library, lib/encyclopedia.js) and
+// the user's documents (the vault's Files › Library folder, lib/library.js).
+const EncLib = require('./lib/encyclopedia');
+const LibraryLib = require('./lib/library');
+const encDir = path.join(paths.data, 'library');
+const encyclopedia = new EncLib.Encyclopedia({
+  dir: encDir,
+  // Only when the user downloads it in Settings, straight from Kiwix (not through Tor: 3 to 13 GB).
+  fetchFn: guard.fetcher('library', streamingTransport(net, { maxBytes: Number.MAX_SAFE_INTEGER })),
+  log: (m) => console.log(m),
+});
+// PDF and Word files are read by the window (renderer/docs.js: pdf.js only runs in a page).
+const pendingExtract = new Map();
+let extractSeq = 0;
+function extractInWindow(buf, name, type) {
+  if (!win || win.isDestroyed()) return Promise.reject(new Error('the window is closed'));
+  if (buf.length > 80 * 1024 * 1024) return Promise.reject(new Error('it is larger than 80 MB'));
+  const id = ++extractSeq;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pendingExtract.delete(id); reject(new Error('reading it took longer than 3 minutes')); }, 3 * 60 * 1000);
+    pendingExtract.set(id, { resolve, reject, timer });
+    win.webContents.send('library:extract', { id, name: String(name).split('/').pop(), type, bytes: new Uint8Array(buf) });
+  });
+}
+ipcMain.on('library:extracted', (_e, id, r) => {
+  const p = pendingExtract.get(id);
+  if (!p) return;
+  pendingExtract.delete(id);
+  clearTimeout(p.timer);
+  if (r && typeof r.text === 'string') p.resolve(r.text); else p.reject(new Error(String((r && r.error) || 'it could not be read').slice(0, 200)));
+});
+const library = new LibraryLib.Library({ vault, embedder, extract: extractInWindow, log: (m) => console.log(m) });
+const libraryStatus = () => ({ encyclopedia: encyclopedia.status(), docs: library.status(), hidingIp: hidingIp(), webSearch: Boolean(settings.get().webSearch) });
+function publishLibrary() { if (win && !win.isDestroyed()) win.webContents.send('library:status', libraryStatus()); }
+function libraryChanged() { if (vault.unlocked) library.update(publishLibrary).catch((err) => console.log(`[library] ${err.message}`)); }
+// After unlocking: the Library folder exists (so it shows in Files), and new or changed documents are read.
+async function libraryOpened() {
+  try {
+    if (!vault.list(`${LibraryLib.LIBRARY}/`).length) await vault.writeText(`${LibraryLib.LIBRARY}/.folder`, '', 'text/plain');
+  } catch { /* not important */ }
+  setTimeout(libraryChanged, 20 * 1000); // after the first question's rush
+}
+ipcMain.handle('library:status', async () => { await encyclopedia.open().catch(() => {}); return libraryStatus(); });
+ipcMain.handle('library:editions', async () => { try { return { editions: await encyclopedia.editions() }; } catch (err) { return { error: err.message }; } });
+ipcMain.handle('library:download', (_e, file, opts = {}) => {
+  if (hidingIp() && !(opts && opts.direct)) return { error: 'hiding-ip' };
+  encyclopedia.fetchFile(String(file || ''), publishLibrary).then(() => { publishLibrary(); warmSoon(); }).catch(() => {});
+  return { ok: true };
+});
+ipcMain.handle('library:stop', () => { encyclopedia.stopDownload(); return { ok: true }; });
+ipcMain.handle('library:remove', async () => { await encyclopedia.remove(); publishLibrary(); warmSoon(); return { ok: true }; });
+ipcMain.handle('library:openFolder', async () => { fs.mkdirSync(encDir, { recursive: true }); const err = await shell.openPath(encDir); return err ? { error: err } : { ok: true }; });
+ipcMain.handle('library:update', () => { if (!vault.unlocked) return { error: 'Unlock the vault first.' }; libraryChanged(); return { ok: true }; });
+
 // Speech for one sentence, as WAV bytes. {fallback: true} means "use the computer's voice".
 ipcMain.handle('voice:speak', (_e, req) => speak(req || {}));
 async function speak({ text, voice, speed }) {
@@ -4589,6 +4667,7 @@ function vaultState() {
 function lockVault(reason) {
   if (!vault.unlocked) return;
   vault.lock();
+  library.clear();
   publish({ vault: { ...vaultState(), lockedBecause: reason }, brief: briefStatus() });
   privacyChanged();
 }
@@ -4664,6 +4743,7 @@ vaultCall('unlock', async (password) => {
   publish({ vault: vaultState(), brief: briefStatus() });
   warmSoon(); // the answer's instructions, now with what Aeva remembers
   memory.indexNotes().catch(() => {}); // notes added or changed since: find them by meaning too
+  libraryOpened();
   applyTailnet(); // Tailscale from the drive needs the vault's key
   privacyChanged();
   return { ok: true };
@@ -4709,7 +4789,7 @@ vaultCall('export', async (rel) => {
   await vault.exportFile(rel, r.filePath);
   return { ok: true, path: r.filePath };
 });
-vaultCall('remove', async (rel) => ({ ok: await vault.remove(rel) }));
+vaultCall('remove', async (rel) => { const ok = await vault.remove(rel); if (String(rel).startsWith(`${LibraryLib.LIBRARY}/`)) libraryChanged(); return { ok }; });
 vaultCall('forget', async (fact) => memory.forget(fact));
 
 function vaultFolder(folder) {
@@ -4736,6 +4816,7 @@ async function addPaths(folder, filePaths) {
     await vault.importFile(src, rel, mimeOf(base));
     added.push(rel);
   }
+  if (added.some((r) => r.startsWith(`${LibraryLib.LIBRARY}/`))) libraryChanged();
   return { added };
 }
 vaultCall('addFiles', async (folder) => {
@@ -4785,6 +4866,9 @@ if (!app.requestSingleInstanceLock()) {
     applyTor();
     createWindow();
     restoreReminders();
+    // The offline encyclopedia, if there is one: the decision's instructions then name articles too.
+    encyclopedia.open().then((info) => { if (info) warmSoon(); }).catch(() => {});
+    setInterval(() => { if (vault.unlocked && !active.size) libraryChanged(); }, 5 * 60 * 1000).unref(); // documents changed in the vault panel
     tray = new Tray(trayIcon());
     tray.on('click', togglePanel);
     updateTray();

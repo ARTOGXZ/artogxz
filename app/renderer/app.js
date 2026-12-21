@@ -2235,6 +2235,7 @@ function renderPage(name) {
   if (name === 'network') renderNetworkPage();
   if (name === 'browser' && typeof renderBrowserPage === 'function') renderBrowserPage();
   if (name === 'cloud' && typeof renderCloudPage === 'function') renderCloudPage();
+  if (name === 'library' && typeof renderLibraryPage === 'function') renderLibraryPage();
   if (name === 'answers') {
     const f = app.features || {};
     $('#set-thinking').checked = Boolean(settings.thinking);

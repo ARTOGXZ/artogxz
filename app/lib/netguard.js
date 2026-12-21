@@ -26,6 +26,7 @@ const HOSTS = {
   mail: ['imap.gmail.com', 'smtp.gmail.com'],
   news: ['news.google.com'], // headlines for the morning summary (lib/news.js)
   research: ['export.arxiv.org'], // new papers for digest automations (lib/arxiv.js)
+  library: ['lb.download.kiwix.org', 'mirror.download.kiwix.org'], // the offline Wikipedia (lib/encyclopedia.js), only when the user downloads it
   // Online AI (lib/cloud.js): Anthropic's API, and the OpenAI-compatible services offered by name;
   // the address of another service is added when the user sets it up (main.js).
   cloud: ['api.anthropic.com', 'generativelanguage.googleapis.com', 'api.openai.com', 'openrouter.ai'],

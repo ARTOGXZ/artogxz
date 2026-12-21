@@ -159,6 +159,33 @@ function workApply(text, key) {
   return done;
 }
 
+// Writing, designing and planning belong in the Work tab. When an answer still has a drawing (SVG)
+// or a long code block in the chat, it becomes a work_doc tag here, so workApply puts it in the
+// Work tab and the chat shows a short line. Short snippets stay in the chat (with "→ Work").
+const ADOPT_LINES = 15;
+function workAdopt(text, question = '') {
+  const t = String(text || '');
+  if (workLocked || typeof PaiWorkTags === 'undefined' || /<work_doc\b/i.test(t)) return t;
+  const q = String(question);
+  const base = (q.match(/(?:called|named)\s+["“]?([\p{L}\p{N}][\p{L}\p{N} '&-]{1,40})/u) || q.match(/\bfor\s+(?:a |an |the |my )?["“]?([\p{L}\p{N}][\p{L}\p{N} '&-]{1,40})/u) || [])[1];
+  const slug = (base || '').trim().replace(/[^\p{L}\p{N} -]/gu, '').replace(/\s+/g, ' ').slice(0, 40);
+  let n = 0;
+  const tag = (name, lang, body) => { n++; return `\n<work_doc name="${name}" lang="${lang}" mode="replace">\n${body.replace(/\n+$/, '')}\n</work_doc>\n`; };
+  // Code fences: SVG always; other code when long.
+  let out = t.replace(/```([\w+#.-]*)[^\n]*\n([\s\S]*?)\n```/g, (m, lang, body) => {
+    const l = String(lang || '').toLowerCase();
+    const isSvg = l === 'svg' || (/^\s*<svg\b/i.test(body) && /<\/svg>\s*$/i.test(body));
+    if (isSvg) return tag(uniqueName(`${slug || 'Design'}.svg`, null), 'svg', body);
+    if (body.split('\n').length < ADOPT_LINES || !l || /^(text|txt|markdown|md|output|console)$/.test(l)) return m;
+    const lg = langOf('', l);
+    const ext = (WORK_LANGS.find((x) => x[0] === lg) || [, , 'txt'])[2];
+    return tag(uniqueName(`${slug || 'code'}.${ext}`, null), lg, body);
+  });
+  // A bare <svg>…</svg> written straight into the answer.
+  if (!n) out = out.replace(/<svg\b[\s\S]*?<\/svg>/i, (m) => tag(uniqueName(`${slug || 'Design'}.svg`, null), 'svg', m));
+  return n ? out : t;
+}
+
 // Each code block in an answer gets "→ Work": into the Work tab as a new document.
 function workDecorate(bubble) {
   if (!bubble) return;

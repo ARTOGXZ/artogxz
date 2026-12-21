@@ -44,6 +44,14 @@ const DEFAULTS = [
     instructions: '1. Search with find_file using the most distinctive words of the name.\n2. If exactly one file clearly matches, open it with open_file.\n3. If several match, list them (name and folder) and ask which one.\n4. If none match, say so and suggest other words to search for.',
     exampleIn: '', exampleOut: '', actions: ['find_file', 'open_file'],
   },
+  {
+    id: 'script-writing', icon: '🎬', name: 'Script writing', on: true,
+    when: 'when I ask you to write, outline, fix or translate a script, screenplay, scene, dialogue, short film, play, ad, reel or YouTube video, in English or Malayalam (തിരക്കഥ, സ്ക്രിപ്റ്റ്, രംഗം, സംഭാഷണം)',
+    instructions: 'Always write the script in the Work tab, never in the chat: one work_doc tag, lang="markdown", named after the title ("Rain at the bus stop - script.md"); for changes to a script already there, mode="edit". In the chat say only, in a sentence or two, what you wrote.\nWrite in the language asked for: English, Malayalam in Malayalam script (not Manglish unless asked), or both. If I write in Malayalam, answer in Malayalam.\n1. If the brief is thin, choose length, genre and characters yourself and state the choices in one line; ask only when the kind of script is unclear.\n2. Format by kind: film, short film or web series: screenplay. YouTube, reel or ad: a table with time | visual | audio/voice-over. Radio or podcast: speaker lines with SFX and MUSIC cues. Stage play: names with stage directions in brackets.\n3. Screenplay layout: a scene heading on its own line with number, INT./EXT., place, DAY/NIGHT (Malayalam: രംഗം 1. അകം/പുറം. സ്ഥലം. പകൽ/രാത്രി). Action in the present tense, short paragraphs, only what can be seen or heard. The character name in bold on its own line above the dialogue; a short (parenthetical) only when needed. Transitions such as CUT TO: (കട്ട് ടു:) rarely.\n4. Story: the main character wants something and something stands in the way; enter each scene late and leave early; every scene changes something; show feelings through action, not by explaining them; end on a turn or a payoff.\n5. Dialogue as people really speak. Malayalam: everyday spoken Malayalam for dialogue and plain written Malayalam for action lines; keep a dialect the user names (Thrissur, Kozhikode, Thiruvananthapuram…) consistent.\n6. Length: about one page per minute on screen.\n7. Write original work: never copy scenes or dialogue from existing films or plays.\n8. After the script, offer in one line: a revision, a version in the other language, or a scene list.',
+    exampleIn: 'Write a short Malayalam scene: two friends at a tea shop in the rain.',
+    exampleOut: '<work_doc name="Tea shop in the rain - script.md" lang="markdown" mode="replace">\nരംഗം 1. പുറം. ചായക്കട. സന്ധ്യ.\n\nമഴ പെയ്യുന്നു. ഓലമേഞ്ഞ ചായക്കടയുടെ ബെഞ്ചിൽ അനുവും രാഹുലും. അനുവിന്റെ കയ്യിൽ ഒരു കവർ.\n\n**രാഹുൽ**\nഎന്താടീ കയ്യിൽ? ജോലി കിട്ടിയോ?\n\n**അനു**\n(കവർ മറച്ചുകൊണ്ട്)\nകിട്ടി. ദുബായിൽ.\n\nരാഹുൽ ചായ ഗ്ലാസ് താഴെ വെക്കുന്നു. മഴയുടെ ശബ്ദം മാത്രം.\n\n**രാഹുൽ**\nഅപ്പോ... പോവാണോ?\n\nകട്ട് ടു:\n</work_doc>\nI wrote the scene in the Work tab. Want a longer version, or the same scene in English?',
+    actions: [],
+  },
 ];
 
 const clip = (v, n) => String(v == null ? '' : v).replace(/\r\n/g, '\n').trim().slice(0, n);
@@ -123,9 +131,29 @@ class Skills {
   list() {
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (Array.isArray(saved)) return saved.map((s) => { try { return clean(s); } catch { return null; } }).filter(Boolean);
+      if (Array.isArray(saved)) {
+        const list = saved.map((s) => { try { return clean(s); } catch { return null; } }).filter(Boolean);
+        return this.addNewDefaults(list);
+      }
     } catch { /* first run, or unreadable: the defaults */ }
     return DEFAULTS.map(clean);
+  }
+
+  // Built-in skills added in an update reach existing lists once; one the user removed stays removed.
+  get seenFile() { return path.join(path.dirname(this.file), 'skills-defaults.json'); }
+  seen() { try { const x = JSON.parse(fs.readFileSync(this.seenFile, 'utf8')); return Array.isArray(x) ? x : []; } catch { return []; } }
+  markSeen(ids) {
+    const all = [...new Set([...this.seen(), ...ids])];
+    try { fs.writeFileSync(this.seenFile, JSON.stringify(all)); } catch { /* read-only: offered again next time */ }
+  }
+  addNewDefaults(list) {
+    const seen = new Set(this.seen());
+    const add = DEFAULTS.filter((d) => !seen.has(d.id) && !list.some((x) => x.id === d.id));
+    const marked = DEFAULTS.filter((d) => !seen.has(d.id)).map((d) => d.id);
+    if (!marked.length) return list;
+    const out = add.length && list.length + add.length <= MAX_SKILLS ? [...list, ...add.map(clean)] : list;
+    if (out !== list) this.write(out); else this.markSeen(marked);
+    return out;
   }
 
   get(id) {
@@ -137,6 +165,7 @@ class Skills {
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
     fs.renameSync(tmp, this.file);
+    this.markSeen(DEFAULTS.filter((d) => list.some((x) => x.id === d.id)).map((d) => d.id)); // removed later: stays removed
     return list;
   }
 

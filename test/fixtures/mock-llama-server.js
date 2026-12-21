@@ -178,7 +178,7 @@ http.createServer((req, res) => {
       const wantsDraft = /\[If the user asks you to make, create, save or change a template or a skill/.test(said);
       const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '')
         .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '')
-        .replace(/\[The Work tab is open[\s\S]*?Don't repeat the document in the chat\.\]\n*/, '');
+        .replace(/\[The Work tab(?: is open|, next to the chat)[\s\S]*?Don't repeat the document in the chat\.\]\n*/, '');
       // The Work tab (main.js workNote): which document was open, and its text.
       const workOpen = said.match(/\[The Work tab is open[\s\S]*?Open document: "([^"]*)"[^\n]*\n```[\w+#.-]*\n([\s\S]*?)\n```/);
       const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');
@@ -189,6 +189,8 @@ http.createServer((req, res) => {
       if (/\[From the offline encyclopedia/.test(said)) text = `From the encyclopedia: ${(said.match(/It is \d+ metres tall\./) || ['(nothing)'])[0]} [1]`;
       if (process.env.MOCK_SITUATION) text += ` [[${situationText.replace(/\n/g, ' | ')}]] [[aware rule: ${/\[Situation\] note/.test(r.messages[0].content) ? 'yes' : 'no'}]]`;
       if (workOpen) text += ` [[work: ${workOpen[1]} = ${workOpen[2].replace(/\n/g, ' / ')}]]`;
+      // A model that forgets the Work tab: a drawing straight in the chat (work-ui.js workAdopt moves it).
+      if (/design a logo for a bakery called Test Bakery/i.test(asked)) text = 'Here is the logo:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>\n```\nA simple round mark.';
       // A compacted chat (lib/compact.js): the summary is in the instructions.
       const sumIn = String(r.messages[0].content).match(/Summary of the earlier part of this chat \((\d+) older messages\)[\s\S]*?\n([\s\S]*)\]$/);
       if (sumIn) text += ` [[summary of ${sumIn[1]}: ${sumIn[2].slice(0, 80).replace(/\n/g, ' / ')}]]`;

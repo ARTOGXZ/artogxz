@@ -1536,7 +1536,8 @@ pai.onChat((ev) => {
     if (ev.type === 'error') toast(ev.message, 'error');
     if (!history.length) renderWelcome();
   } else {
-    const text = c.text.trim() || '(no answer)';
+    // A drawing or long code the model left in the chat goes to the Work tab anyway (work-ui.js).
+    const text = (typeof workAdopt === 'function' && !c.byWake ? workAdopt(c.text.trim(), (([...history].reverse().find((m) => m.role === 'user') || {}).parts || []).filter((p) => p.type === 'text').map((p) => p.text).join(' ')) : c.text.trim()) || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && !r.pending && r.error !== 'not found');
     const why = (e) => ({ locked: 'Not saved: the vault is locked', 'no vault': 'Not saved: set up the vault first' }[e] || `Couldn't save to the vault: ${e}`);
     const msg = {

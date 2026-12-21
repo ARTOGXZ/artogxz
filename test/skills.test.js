@@ -39,7 +39,7 @@ test('skills: picked by name, by shared words, or by meaning; off skills are nev
   assert.strictEqual(await s.match('Open Safari on this computer'), null); // one shared word is not enough
 
   // By meaning: a stand-in embedding model where similar texts get similar vectors.
-  const concept = (t) => [/week|plan|schedule|monday/i.test(t) ? 1 : 0, /file|document|folder/i.test(t) ? 1 : 0, /explain|mean/i.test(t) ? 1 : 0, 0.1];
+  const concept = (t) => [/week|plan|schedule|monday/i.test(t) ? 1 : 0, /file|document|folder/i.test(t) ? 1 : 0, /explain|mean/i.test(t) ? 1 : 0, /script|screenplay|scene/i.test(t) ? 1 : 0, 0.1];
   const embedder = { model: 'stand-in', ready: () => true, embed: async (texts) => texts.map(concept), queryPrefix: 'q: ', documentPrefix: 'd: ' };
   const m = await s.match('How does my Monday schedule look?', { embedder });
   assert.strictEqual(m.skill.id, 'weekly');
@@ -85,4 +85,17 @@ test('draft tags: parsed, shown as a line, hidden while written, left out of spe
   assert.deepStrictEqual(DraftTags.parse('<new_skill when="x">steps</new_skill><new_template name="A"></new_template>'), []);
   const many = '<new_template name="A">a</new_template>'.repeat(3);
   assert.strictEqual(DraftTags.parse(many).length, 2);
+});
+
+test('skills: a built-in skill added in an update reaches an existing list once', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const { Skills, DEFAULTS } = require('../app/lib/skills');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-skills-'));
+  const mine = { id: 'mine01', name: 'Mine', when: 'when I say mine', instructions: 'Say mine.' };
+  fs.writeFileSync(path.join(dir, 'skills.json'), JSON.stringify([DEFAULTS[0], mine])); // from before the update
+  const s = new Skills(dir);
+  const ids = s.list().map((x) => x.id);
+  assert.ok(ids.includes('script-writing') && ids.includes('mine01') && ids.includes('find-open-file'));
+  s.remove('script-writing');
+  assert.ok(!new Skills(dir).list().some((x) => x.id === 'script-writing'), 'removed stays removed');
 });

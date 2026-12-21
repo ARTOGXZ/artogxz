@@ -155,6 +155,16 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     r = await ask(win, 'what is in the work tab?');
     assert.match(r.text, /\[\[work: snippet\.py/);
     ok('while hidden, the document goes only with a question that names the Work tab');
+
+    // A drawing left in the chat by the model goes to the Work tab anyway.
+    r = await ask(win, 'Design a logo for a bakery called Test Bakery');
+    await win.waitForTimeout(500);
+    const adopted = await win.evaluate(() => ({ docs: ws.docs.map((d) => d.name), shown: workMode && document.body.classList.contains('browser-open') }));
+    assert.ok(adopted.docs.includes('Test Bakery.svg'), adopted.docs.join(', '));
+    assert.ok(adopted.shown, 'the Work tab opened');
+    assert.ok(!/&lt;svg|<svg|<circle/.test(r.html), r.html);
+    assert.match(r.html, /Test Bakery\.svg/);
+    ok('a drawing left in the chat is moved into the Work tab');
     await win.waitForTimeout(1000); // saved
   } finally {
     await app.close();
@@ -164,7 +174,7 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
   try {
     await win.waitForTimeout(800);
     const s = await win.evaluate(() => ws.docs.map((d) => d.name));
-    assert.deepStrictEqual(s, ['code.js', 'Todo.md', 'snippet.py']);
+    assert.deepStrictEqual(s, ['code.js', 'Todo.md', 'snippet.py', 'Test Bakery.svg']);
     ok('the documents are saved and come back after a restart');
   } finally {
     await app.close();

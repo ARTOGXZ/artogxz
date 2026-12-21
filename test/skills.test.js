@@ -39,7 +39,7 @@ test('skills: picked by name, by shared words, or by meaning; off skills are nev
   assert.strictEqual(await s.match('Open Safari on this computer'), null); // one shared word is not enough
 
   // By meaning: a stand-in embedding model where similar texts get similar vectors.
-  const concept = (t) => [/week|plan|schedule|monday/i.test(t) ? 1 : 0, /file|document|folder/i.test(t) ? 1 : 0, /explain|mean/i.test(t) ? 1 : 0, /script|screenplay|scene/i.test(t) ? 1 : 0, /design|logo|icon|draw/i.test(t) ? 1 : 0, 0.1];
+  const concept = (t) => [/week|plan|schedule|monday/i.test(t) ? 1 : 0, /file|document|folder/i.test(t) ? 1 : 0, /explain|mean/i.test(t) ? 1 : 0, /script|screenplay|scene/i.test(t) ? 1 : 0, /design|logo|icon|draw/i.test(t) ? 1 : 0, /font|typeface|type scale/i.test(t) ? 1 : 0, 0.1];
   const embedder = { model: 'stand-in', ready: () => true, embed: async (texts) => texts.map(concept), queryPrefix: 'q: ', documentPrefix: 'd: ' };
   const m = await s.match('How does my Monday schedule look?', { embedder });
   assert.strictEqual(m.skill.id, 'weekly');

@@ -129,6 +129,9 @@ function workNote(work, maxChars) {
   work.name ? (text ? `\`\`\`${lang}\n${text}\n\`\`\`` : '(empty)') : '',
   projectLine,
   others.length ? `${work.name ? 'Other documents' : 'Documents'} in this project: ${others.map((n) => `"${n}"`).join(', ')}.` : '',
+  work.canvas && Number(work.canvas.w) > 0 ? `The design canvas is ${Number(work.canvas.w)} × ${Number(work.canvas.h)} units (the viewBox), with rulers and guides the user can show: ${(Array.isArray(work.canvas.guides) ? work.canvas.guides : []).slice(0, 12).map((g) => String(g).slice(0, 60)).join('; ')}. Place shapes on these: coordinates and sizes in multiples of 8 (4 for fine detail), the main shape centered on the center or optical center, nothing inside the clear space at the edges.` : '',
+  lang !== 'screen' && Array.isArray(work.check) && work.check.length ? `The app's design check of this drawing found: ${work.check.slice(0, 6).map((x, i) => `${i + 1}. ${String(x).slice(0, 220)}`).join(' ')} When asked to improve it, fix these first.` : '',
+  lang === 'screen' && Array.isArray(work.check) && work.check.length ? `The app's design check of this screen (Apple's guidelines) found: ${work.check.slice(0, 8).map((x, i) => `${i + 1}. ${String(x).slice(0, 220)}`).join(' ')} When asked to improve the screen or make it look better, fix these first.` : '',
   lang === 'screen' ? 'The open design is a screen description (drawn by the app). To change it, write the whole description again in a work_doc tag with the same name and lang="screen", or change single lines with mode="edit" and find/replace; never write SVG code for it. A new screen or page: a new name. ' : '',
   lang !== 'screen' && (lang === 'svg' || work.design) ? 'The user is in Work → Design, a space for designing with SVG: the open document is the drawing they see large. When they ask for a design, a drawing or a change to it, write the whole SVG in a work_doc tag with a name ending in .svg (a new name for a new design, the same name to change it; every earlier version is kept for them to compare). '
     + 'Give it a viewBox and width/height, use clear shapes, text with a common font (system-ui, sans-serif), and keep it tidy so it can be changed step by step. For a small change, mode="edit" with find/replace is enough. Say in a sentence what you made or changed.' : '',
@@ -2922,7 +2925,13 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // The weather is refreshed in the background (every 10 minutes); answers never wait for it.
     live.refresh().then((s) => publish({ live: s })).catch(() => {});
     const lastUserText = (() => { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; })();
-    const { memoryBlock, notes, useMemory, guidePages } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud });
+    // Design work (Work → Design open, a screen open, or a question about designing): the design
+    // guides come first, and a short question ("make it look better") is looked up with what is open.
+    const designing = local && ((work && (work.design || work.lang === 'screen')) || DESIGN_WORDS.test(lastUserText));
+    const designQuery = designing && lastUserText.length < 120 && work && work.text
+      ? `${lastUserText}\n(${work.lang === 'screen' ? `${/device:\s*web/i.test(work.text) ? 'website landing page' : 'phone app screen'} design: ${String(work.name || '').replace(/\.svg$/i, '')}; ${(work.text.match(/^(\w+):/gm) || []).slice(0, 12).join(' ')}` : 'graphic design'})`
+      : lastUserText;
+    const { memoryBlock, notes, useMemory, guidePages } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud, designing, guideQuery: designQuery });
     const canSearch = Boolean(settings.get().webSearch) || encyclopedia.ready; // the web, or the offline encyclopedia
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
@@ -3757,7 +3766,8 @@ function decideContext({ canAct, canSearch, skills: offer = [] }) {
 }
 // What Aeva remembers, for the instructions (memoryBlock: the same for every question unless it
 // names a file in the vault) and for this question only (notes). question '': no notes.
-async function memoryFor(question, { plan, local = true, useCloud = false, shareWithCloud = true }) {
+const DESIGN_WORDS = /\b(design|redesign|ui|ux|screen|layout|landing page|website|web ?page|wireframe|mock-?up|logo|icon|onboarding|login page|sign[- ]?in page|look better|prettier|style)\b/i;
+async function memoryFor(question, { plan, local = true, useCloud = false, shareWithCloud = true, designing = false, guideQuery = '' }) {
   const useMemory = Boolean(settings.get().memoryEnabled) && !(local && incognito);
   let memoryBlock = '';
   let notes = '';
@@ -3781,7 +3791,7 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
   // and also when memory is off.
   if (question) {
     try {
-      const guideBlock = await guides.relevantBlock(question, plan.tierId);
+      const guideBlock = await guides.relevantBlock(guideQuery || question, plan.tierId, designing ? { prefer: /^(Design reference|Web design|Apple Human Interface Guidelines)/i } : {});
       if (guideBlock) { notes = [notes, guideBlock].filter(Boolean).join('\n\n'); console.log(`[library] ${(guideBlock.match(/^### .+ › /gm) || []).length} passage(s) from the guides added`); }
     } catch (err) { console.log(`[library] guides: ${err.message}`); }
   }
@@ -4695,8 +4705,28 @@ const library = new LibraryLib.Library({ vault, embedder, extract: extractInWind
 // Public guides (official documentation, Markdown) in data/library/guides: read with no vault.
 const guidesDir = path.join(encDir, 'guides');
 const guides = new LibraryLib.GuideLibrary({ dir: guidesDir, embedder, log: (m) => console.log(m), pauseMs: () => (thermal.level === 'hot' || thermal.level === 'critical' ? 3000 : thermal.level === 'warm' ? 800 : 250) });
+// Guides that come with the app (app/guides: design references written for Aeva) are copied into
+// the guides folder when missing or changed, so updates bring them; they are indexed like the rest.
+function installBundledGuides() {
+  const from = path.join(__dirname, 'guides');
+  let names = [];
+  try { names = fs.readdirSync(from).filter((n) => n.endsWith('.md')); } catch { return; }
+  for (const n of names) {
+    try {
+      const text = fs.readFileSync(path.join(from, n), 'utf8');
+      const to = path.join(guidesDir, n);
+      let now = null;
+      try { now = fs.readFileSync(to, 'utf8'); } catch { /* not there yet */ }
+      if (now === text) continue;
+      fs.mkdirSync(guidesDir, { recursive: true });
+      fs.writeFileSync(to, text);
+      console.log(`[library] guide "${n}" ${now == null ? 'added' : 'updated'} from the app`);
+    } catch (err) { console.log(`[library] guide "${n}": ${err.message}`); }
+  }
+}
 async function guidesChanged() {
   if (thermal.level === 'critical') return;
+  installBundledGuides();
   try {
     guides.load();
     const st = guides.status();

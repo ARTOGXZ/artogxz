@@ -52,22 +52,24 @@ const ok = (m) => console.log(`ok - ${m}`);
     await win.evaluate(() => openPanelAndFocus());
     assert.ok(!(await win.evaluate(() => pai.vault('create', 'correct horse battery'))).error);
 
-    // An SVG in an answer: shown as the picture.
+    // An SVG in an answer goes to Work → Design (designs always happen there); the chat says so.
     await ask('draw a circle');
+    await win.waitForTimeout(600);
     const fig = await win.evaluate(() => {
       const b = [...document.querySelectorAll('.msg .bubble')].pop();
-      const img = b.querySelector('.svg-figure img');
-      return { img: Boolean(img), loaded: img && img.complete && img.naturalWidth > 0, src: img && img.src.slice(0, 26), preHidden: b.querySelector('pre').hidden, bar: [...b.querySelectorAll('.svg-bar button')].map((x) => x.textContent) };
+      const d = activeDoc();
+      return { note: /in the Work tab/.test(b.textContent), noCode: !/<svg/.test(b.textContent), doc: d && d.lang, circle: Boolean(d && /<circle/.test(d.text)), shown: workMode && workSub === 'design', img: Boolean(document.querySelector('#design-canvas img')) };
     });
-    assert.deepStrictEqual(fig, { img: true, loaded: true, src: 'data:image/svg+xml;base64,', preHidden: true, bar: ['Code', 'Save to vault'] }, JSON.stringify(fig));
-    await win.evaluate(() => [...document.querySelectorAll('.svg-bar button')].pop().click());
-    await win.waitForTimeout(600);
+    assert.deepStrictEqual(fig, { note: true, noCode: true, doc: 'svg', circle: true, shown: true, img: true }, JSON.stringify(fig));
+    const name = await win.evaluate(() => activeDoc().name.replace(/\.svg$/i, ''));
+    await win.click('#work-body .work-actions button:has-text("Save to vault")');
+    await win.waitForTimeout(800);
     const files = await win.evaluate(() => pai.vault('overview'));
-    const saved = JSON.stringify(files).match(/Drawings\/Red circle[^"]*\.svg/);
-    assert.ok(saved, `saved in Files/Drawings: ${JSON.stringify(files).slice(0, 300)}`);
-    const viewed = await win.evaluate((rel) => pai.vault('read', rel), `Files/${saved[0]}`);
+    const saved = JSON.stringify(files).match(new RegExp(`[^"]*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^"]*\\.svg`));
+    assert.ok(saved, `saved in the vault: ${JSON.stringify(files).slice(0, 300)}`);
+    const viewed = await win.evaluate((rel) => pai.vault('read', rel), saved[0].startsWith('Files/') ? saved[0] : `Files/${saved[0]}`);
     assert.strictEqual(viewed.kind, 'image', 'the vault shows it as a picture');
-    ok('an SVG in an answer is shown as the picture (code one click away), "Save to vault" keeps it in Files › Drawings, the vault shows it as a picture');
+    ok('an SVG in an answer goes to Work → Design (the chat says where), "Save to vault" keeps it, the vault shows it as a picture');
 
     // An attached SVG: code and picture go to the model; its script never runs.
     await win.evaluate(async (p) => { const r = await fetch(`file://${p}`).catch(() => null); }, svgFile);
@@ -82,6 +84,7 @@ const ok = (m) => console.log(`ok - ${m}`);
     // Design: Aeva draws, redrawn while she writes.
     await win.evaluate(() => pai.browserToggle(true));
     await win.waitForTimeout(600);
+    await win.evaluate(() => { ws.docs = []; ws.active = null; saveWork(); });
     await win.evaluate(() => { document.querySelector('#bw-modes [data-mode=work]').click(); document.querySelector('#work-sub [data-sub=design]').click(); });
     assert.match(await win.evaluate(() => document.querySelector('#work-body').textContent), /A space to design/);
     await win.evaluate(() => { document.querySelector('#input').value = 'design a logo for my bakery'; send(); });
@@ -110,7 +113,7 @@ const ok = (m) => console.log(`ok - ${m}`);
 
     // The model was told it is in Design.
     await ask('what is open?');
-    assert.match(await win.evaluate(() => history[history.length - 1].display.text), /\[\[work: logo\.svg = <svg/);
+    assert.match(await win.evaluate(() => history[history.length - 1].display.text), /\[\[work: logo\.svg = ‹svg/);
     assert.deepStrictEqual(errors, [], 'no script ran, no errors');
     ok('Aeva sees the open design');
   } finally {

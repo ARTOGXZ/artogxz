@@ -75,7 +75,7 @@ async function ask(win, text) {
     const looked = /Looked at your screen/.test(r.userChips);
     r = await ask(win, 'Try again. You know.');
     // What the model got (the stand-in shows it): the note, then the previous question as the last words.
-    assert.match(r.text, /\[The user asked you to try again\.[^\]]*\] What's on my screen\?(\*\*|\]\])/, r.text);
+    assert.match(r.text, /\[The user asked you to try again\.[^\]]*\]\s*What's on my screen\?(\*\*|\]\])/, r.text);
     if (looked) assert.match(r.userChips, /Looked at your screen/, 'looked at the screen again');
     ok(`"Try again. You know." asks the previous question again${looked ? ', and looks at the screen again' : ''}`);
     r = await ask(win, 'try again tomorrow');

@@ -187,7 +187,8 @@ http.createServer((req, res) => {
       const wantsDraft = /\[If the user asks you to make, create, save or change a template or a skill/.test(said);
       const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '')
         .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '')
-        .replace(/\[The Work tab(?: is open|, next to the chat)[\s\S]*?Don't repeat the document in the chat\.\]\n*/, '');
+        .replace(/\[The Work tab(?: is open|, next to the chat)[\s\S]*?Don't repeat the document in the chat\.\]\n*/, '')
+        .replace(/\[How to write an app screen, website or landing page[\s\S]*?our Terms\]\n*/, '');
       // The Work tab (main.js workNote): which document was open, and its text.
       const workOpen = said.match(/\[The Work tab is open[\s\S]*?Open document: "([^"]*)"[^\n]*\n```[\w+#.-]*\n([\s\S]*?)\n```/);
       const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');

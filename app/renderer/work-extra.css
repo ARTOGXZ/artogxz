@@ -17,3 +17,9 @@
 .work-result mark { background: var(--accent-soft); color: var(--accent); border-radius: 3px; padding: 0 1px; }
 .work-move, .work-versions { flex: none; max-width: 150px; }
 .work-editor[readonly] { opacity: 0.85; }
+
+/* Design check under a screen */
+.design-check { margin: 10px 0 0; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, #FF9500 12%, transparent); font-size: 13px; line-height: 1.45; }
+.design-check.ok { background: color-mix(in srgb, #34C759 12%, transparent); }
+.design-check ul { margin: 6px 0 8px 18px; padding: 0; }
+.design-check li { margin: 2px 0; }

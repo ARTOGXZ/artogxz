@@ -55,10 +55,26 @@ const DEFAULTS = [
   {
     id: 'design', icon: '🎨', name: 'Design', on: true,
     when: 'when I ask you to design, draw or lay out a logo, icon, app screen, interface, website page, poster, card, diagram or illustration',
-    instructions: 'Designs go in Work → Design, following Apple\'s Human Interface Guidelines. In the chat say only, in a sentence or two, what you made.\nApp screens, websites and landing pages (login, home, list, settings, form, checkout, a page for a business…): never write SVG for them, and never place shapes yourself. Write a work_doc tag with lang="screen" named after the screen ("Bakery login.svg") holding a screen description in the format given; the app draws it with Apple\'s sizes, spacing and type. Put the parts in a sensible order: identity (logo, title, subtitle), then inputs grouped, then one main button, then other actions, then small print. One main action per screen; a short title; real labels and placeholders. To change a screen, write its whole description again on the same name.\nLogos, icons, posters, cards, diagrams and illustrations: SVG in a work_doc tag named after it ("Bakery logo.svg"); to change it, the same name.\n1. Hierarchy: the most important thing largest and boldest; related things grouped; generous space on an 8-point grid (8, 16, 24, 32).\n2. Type: font-family system-ui, -apple-system, sans-serif; two weights at most; left-aligned text in paragraphs.\n3. Color: one accent color, neutral backgrounds, red only for destructive actions; text contrast at least 4.5:1.\n4. Logos and icons: simple shapes that still read at 16 to 32 pixels and in one color; an app icon is square artwork with no text (the system rounds its corners).\n5. SVG: viewBox plus width and height, parts grouped and named (<g id="mark">), text as real text, centered text with text-anchor="middle" at the true center, no outside images or fonts.\n6. Original work only: never copy Apple\'s or any brand\'s logos, icons or trademarks.\n7. Afterwards offer in one line: variations, a dark version, or another screen.',
+    instructions: 'Designs go in Work → Design; in the chat say only, in a sentence or two, what you made and the main decision.\nScreens, websites, landing pages: never SVG. One work_doc tag, lang="screen", named after it ("Bakery login.svg"), holding a screen description in the given format; the app draws it to Apple\'s sizes. To change it, write the whole description again on the same name.\nLogos, icons, posters, diagrams: SVG in a work_doc tag named after it.\nRules (numbers, not taste):\n1. Brief first: audience, the 1 goal of the screen, 3 brand words, 1 accent color. Real words, never lorem.\n2. Order = importance: identity → content → inputs → 1 main button → other actions → small print. Filled buttons per screen = 1.\n3. Space s ∈ {4, 8, 16, 24, 32, 48, 80}: gap inside a group < gap between items < gap between groups < gap between sections.\n4. Type size = 17 × 1.25^n (n = -2…4 → 11, 14, 17, 21, 27, 33, 42); at most 4 sizes and 2 weights; headline ≥ 2 steps above body.\n5. Contrast(text, bg) ≥ 4.5 (≥ 3 for text ≥ 24 px or icons). Colors: 60% neutral, 30% surfaces, 10% accent; red only for delete.\n6. Line length 45 ≤ chars ≤ 75. Tap target ≥ 44 pt. Tabs 2…5. Button label ≤ 3 words, verb first.\n7. Phone: 1 screen = 1 task, ≤ 14 parts. Web: nav (Name | 3-5 links | button), hero, 2-4 sections of ≤ 6 cards, closing button, footer.\n8. Canvas guides (rulers in viewBox units): center W/2, H/2; thirds W/3, 2W/3; optical center y = 0.47 H; clear space ≈ 0.094 × side (48 on 512); screens: margins, safe areas, 12 web columns. Put edges and centers on them; numbers in multiples of 8.\n9. Before presenting, fix everything the app\'s design check lists. When asked to make it better, name the 2-3 things improved.\n10. Original work only: never copy any brand\'s logos or trademarks.',
+    exampleIn: '', exampleOut: '', actions: [],
+  },
+  {
+    id: 'logo-design', icon: '✒️', name: 'Logo design', on: true,
+    when: 'when I ask you to design, draw, improve or give ideas for a logo, brand mark, monogram, wordmark, emblem or app icon',
+    instructions: 'Draw the logo as SVG in Work → Design: one work_doc tag named after it ("Kayal Homestay logo.svg"); for changes, the same name. In the chat, one sentence per idea: what it shows and why it fits.\nRules:\n1. Brief: name, business, 3 personality words, where it is used. Pick a type: lettermark (1-3 initials, for long names), wordmark (short names), pictorial (1 object = the benefit), or combination.\n2. Grid: mark viewBox="0 0 512 512" width="512" height="512"; mark + name viewBox="0 0 1200 400". Coordinates in multiples of 16; clear space ≥ 48 at every edge of a 512 mark.\n3. Shapes: 2 ≤ shapes ≤ 5, from circle, rect rx, ellipse and paths with ≤ 8 points; stroke widths all equal (≥ 24 at 512 so it survives at 16 px = 512/32). Optical center: y ≈ 0.47 × height.\n4. Lettermark: <rect x="32" y="32" width="448" height="448" rx="112" fill="ACCENT"/> + <text x="256" y="326" font-size="200" font-weight="800" text-anchor="middle" fill="#FFFFFF">AB</text> for 2 letters (baseline y = 256 + 0.35 × font-size); 3 letters: font-size 160, y = 312.\n5. Color: ≤ 2 colors (accent + #1D1D1F or #FFFFFF); contrast of letters on accent ≥ 4.5; no gradients, shadows, filters, images or web fonts.\n6. Type: font-family="system-ui, -apple-system, sans-serif" (modern, friendly) or "Georgia, serif" (heritage, luxury); weight 600-800.\n7. Group parts: <g id="mark">, <g id="wordmark">. Every shape inside the viewBox.\n8. Test in your head at 16 px and in 1 color: if the idea is lost, remove detail.\n9. Offer: a one-color version, the mark alone, or 2 more ideas.\n10. Original only: never copy or imitate another brand\'s logo.',
+    exampleIn: '', exampleOut: '', actions: [],
+  },
+  {
+    id: 'typography', icon: '🔤', name: 'Typography', on: true,
+    when: 'when I ask about fonts, typefaces, font pairing, font sizes, a type scale, text styles, line spacing or making text look better',
+    instructions: 'Answer with numbers the user can apply; when a document or design is open, apply them there.\nRules:\n1. Scale: size(n) = base × r^n. Interfaces: base 17, r = 1.2 (17, 20, 24, 29, 35) or Apple\'s styles 34/28/22/20/17/15/13/12. Web: base 18, r = 1.25 (14, 18, 22, 28, 35, 44, 55). Posters: r = 1.5. Use ≤ 4-5 sizes; headline ≥ base × r^2.\n2. Line height = size × k: k = 1.5 for body (1.4-1.6), 1.2 for headlines (1.1-1.25).\n3. Line length: 45 ≤ characters ≤ 75; width ≈ 0.5 × size × characters (18 px × 66 chars ≈ 600 px).\n4. Letter spacing: -0.02 em at ≥ 40 px, 0 for body, +0.05 em for small capitals and labels.\n5. Weights ≤ 2-3: 400 body, 600 labels and buttons, 700-800 titles.\n6. Contrast ≥ 4.5:1 (≥ 3:1 at ≥ 24 px or 19 px bold); body ≥ 16 px web, ≥ 17 pt iPhone, never < 11.\n7. Pairing: 1 family in 2 weights, or a serif headline + sans body. Never 2 similar sans faces.\n8. Faces by feel: system-ui / SF Pro (neutral, apps), Georgia or New York (classic, warm), rounded sans (friendly), monospace (technical).\n9. Space: heading-to-its-text gap < gap above the heading; paragraph gap ≈ 1 line.\n10. Left-align paragraphs; center only short headings and buttons; no justified text on screens.\nGive the result as a small table: role, size, weight, line height.',
     exampleIn: '', exampleOut: '', actions: [],
   },
 ];
+
+// Earlier built-in instruction texts (sha-256, first 16 hex digits), from the git history.
+const textHash = (t) => crypto.createHash('sha256').update(String(t).trim()).digest('hex').slice(0, 16);
+const OLD_DEFAULT_TEXTS = new Set(['ada6e1af4d534f87', 'fbcd96811ab43a74', 'bbda21ab3ad1e060', '72ffe4b99710b522', 'e871e8cfccd52bff', 'db82f02b1274f608']);
 
 const clip = (v, n) => String(v == null ? '' : v).replace(/\r\n/g, '\n').trim().slice(0, n);
 
@@ -153,6 +169,16 @@ class Skills {
     try { fs.writeFileSync(this.seenFile, JSON.stringify(all)); } catch { /* read-only: offered again next time */ }
   }
   addNewDefaults(list) {
+    // A built-in skill still holding an earlier built-in text (the user never changed it) gets the
+    // new text; one the user edited stays as it is.
+    let changed = false;
+    list = list.map((x) => {
+      const d = DEFAULTS.find((y) => y.id === x.id);
+      if (!d || x.instructions === d.instructions || !OLD_DEFAULT_TEXTS.has(textHash(x.instructions))) return x;
+      changed = true;
+      return clean({ ...d, on: x.on });
+    });
+    if (changed) this.write(list);
     const seen = new Set(this.seen());
     const add = DEFAULTS.filter((d) => !seen.has(d.id) && !list.some((x) => x.id === d.id));
     const marked = DEFAULTS.filter((d) => !seen.has(d.id)).map((d) => d.id);

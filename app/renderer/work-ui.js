@@ -34,6 +34,7 @@ let workView = 'edit'; // 'edit' | 'preview'
 let workSub = 'docs'; // 'docs' | 'design' (SVG drawings shown large, with their versions)
 let designBg = 'white'; // 'white' | 'checker' | 'dark'
 let designZoom = 'fit'; // 'fit' | '1'
+let designGuides = 'off'; // 'off' | 'rulers' | 'grid' | 'layout': rulers and guides over the canvas
 let designShowVersion = null; // index into the drawing's versions being looked at, or null for the current one
 let workSearch = ''; // words searched for in every document of every project ('' = no search)
 let docShowVersion = null; // the same for a text document in Documents
@@ -48,6 +49,8 @@ try {
   const bgSaved = localStorage.getItem('aeva.designBg');
   if (['white', 'checker', 'dark'].includes(bgSaved)) designBg = bgSaved;
   if (localStorage.getItem('aeva.designZoom') === '1') designZoom = '1';
+  const gSaved = localStorage.getItem('aeva.designGuides');
+  if (['off', 'rulers', 'grid', 'layout'].includes(gSaved)) designGuides = gSaved;
 } catch { /* storage off */ }
 const remember = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage off */ } };
 
@@ -163,8 +166,14 @@ function workContext(question = '') {
   const d = activeDoc();
   const others = projDocs().filter((x) => x !== d).map(docPath).slice(0, 40);
   if (!d || (design && d.lang !== 'svg')) return { name: '', lang: design ? 'svg' : '', text: '', others, shown, design, ...proj };
-  if (d.spec != null) return { name: docPath(d), lang: 'screen', text: d.spec, others, shown, design, ...proj };
-  return { name: docPath(d), lang: d.lang, text: d.cutOff && d.cutRaw != null ? d.cutRaw : d.text, others, shown, design, ...proj };
+  if (d.spec != null) {
+    const check = typeof PaiScreens !== 'undefined' && PaiScreens.review ? PaiScreens.review(d.spec).map((x) => x.text) : [];
+    return { name: docPath(d), lang: 'screen', text: d.spec, check, others, shown, design, ...proj };
+  }
+  const svgCheck = d.lang === 'svg' && design ? svgReview(d.text).map((x) => x.text) : [];
+  const box = d.lang === 'svg' && design ? svgBox(d.text) : null;
+  const guides = box ? guideLines(box, null).filter((l) => l.label).map((l) => `${l.label} at ${l.k === 'v' ? 'x' : 'y'} = ${Math.round(l.at * 10) / 10}`) : [];
+  return { name: docPath(d), lang: d.lang, text: d.cutOff && d.cutRaw != null ? d.cutRaw : d.text, ...(svgCheck.length ? { check: svgCheck } : {}), ...(box ? { canvas: { w: box.w, h: box.h, guides } } : {}), others, shown, design, ...proj };
 }
 
 // Answers have a length limit (Gemma on 16 GB: 1,500 tokens). A document Aeva was writing when her
@@ -178,6 +187,170 @@ function joinCut(raw, more) {
   else if (last.trim() && m.startsWith(last.trim())) m = m.slice(last.trim().length);
   return raw + m;
 }
+// The design check of a screen (screens.js review): what a designer following Apple's guidelines
+// would point out, with a button that asks Aeva to fix it.
+function designCheck(d) {
+  const found = d.spec != null ? PaiScreens.review(d.spec) : svgReview(d.text);
+  const box = el('div', `design-check${found.length ? '' : ' ok'}`);
+  box.id = 'design-check';
+  box.setAttribute('role', 'status');
+  if (!found.length) {
+    box.append(el('b', null, 'Design check: nothing to fix'), el('span', null, d.spec != null ? ' (one main action, clear title, short button names, tab count, contrast, fits the screen).' : ' (on the 4-point grid, inside the canvas, few colors, fonts the app has).'));
+    return box;
+  }
+  box.append(el('b', null, `Design check: ${found.length} thing${found.length === 1 ? '' : 's'} to improve`));
+  const ul = el('ul');
+  for (const f of found) ul.append(el('li', null, f.text));
+  const fix = el('button', 'btn small', 'Ask Aeva to fix these');
+  fix.type = 'button';
+  fix.onclick = () => {
+    if (typeof send !== 'function') return;
+    if (typeof current !== 'undefined' && current) { toast('Wait for Aeva to finish first.', 'warn', 3000); return; }
+    input.value = `Improve the ${d.spec != null ? 'screen' : 'design'} "${docPath(d)}" in the Work tab: fix what the design check found, and keep everything else.`;
+    send();
+  };
+  box.append(ul, fix);
+  return box;
+}
+
+// The drawing's size from its viewBox (or width and height).
+function svgBox(svg) {
+  const vb = (String(svg).match(/<svg\b[^>]*\bviewBox\s*=\s*["']\s*([-\d.eE]+)[\s,]+([-\d.eE]+)[\s,]+([\d.eE]+)[\s,]+([\d.eE]+)/i) || []).slice(1).map(Number);
+  if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) return { x: vb[0], y: vb[1], w: vb[2], h: vb[3], viewBox: true };
+  const w = Number((String(svg).match(/<svg\b[^>]*\bwidth\s*=\s*["']([\d.]+)/i) || [])[1]);
+  const h = Number((String(svg).match(/<svg\b[^>]*\bheight\s*=\s*["']([\d.]+)/i) || [])[1]);
+  return w > 0 && h > 0 ? { x: 0, y: 0, w, h, viewBox: false } : null;
+}
+// Guide lines for a drawing, in its own units: margins, columns, safe areas for screens; the
+// center, thirds, optical center and clear space for other drawings. [{ k: 'v'|'h', at, label }]
+function guideLines(box, spec) {
+  const { x, y, w, h } = box;
+  const out = [];
+  const v = (at, label, kind = 'guide') => out.push({ k: 'v', at: x + at, label, kind });
+  const hz = (at, label, kind = 'guide') => out.push({ k: 'h', at: y + at, label, kind });
+  if (spec != null && typeof PaiScreens !== 'undefined') {
+    const dn = ((spec.match(/^\s*device\s*:\s*(\w+)/im) || [])[1] || 'iphone').toLowerCase();
+    const dev = PaiScreens.DEVICES[dn] || PaiScreens.DEVICES.iphone;
+    if (dn === 'web') {
+      const c = Math.min(dev.col, w - 2 * dev.m);
+      const x0 = (w - c) / 2;
+      const g = 24;
+      const cw = (c - g * 11) / 12;
+      for (let i = 0; i < 12; i++) out.push({ k: 'col', at: x + x0 + i * (cw + g), size: cw, kind: 'column' });
+      v(x0, `content ${Math.round(c)}`, 'margin'); v(x0 + c, '', 'margin');
+    } else {
+      v(dev.m, `margin ${dev.m}`, 'margin'); v(w - dev.m, '', 'margin');
+      if (dev.status) hz(dev.status, `safe area ${dev.status}`, 'safe');
+      if (dev.home) hz(h - dev.home, `safe area ${dev.home}`, 'safe');
+      if (dn === 'iphone') hz(h * 0.5, 'thumb zone below', 'guide');
+    }
+    v(w / 2, 'center');
+    return out;
+  }
+  const clear = Math.round(Math.min(w, h) * 0.094); // 48 on a 512 mark
+  v(clear, `clear space ${clear}`, 'margin'); v(w - clear, '', 'margin'); hz(clear, '', 'margin'); hz(h - clear, '', 'margin');
+  v(w / 2, 'center'); hz(h / 2, 'center');
+  v(w / 3, 'third', 'third'); v(2 * w / 3, '', 'third'); hz(h / 3, 'third', 'third'); hz(2 * h / 3, '', 'third');
+  hz(h * 0.47, 'optical center', 'optical');
+  return out;
+}
+// The drawing with rulers (and the grid or layout guides) around and over it, as one SVG, so
+// they line up at any zoom. mode: 'rulers' | 'grid' | 'layout'.
+function guidedSvg(svg, mode, spec) {
+  const box = svgBox(svg);
+  if (!box) return '';
+  let inner;
+  try {
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) return '';
+    root.setAttribute('x', box.x); root.setAttribute('y', box.y); root.setAttribute('width', box.w); root.setAttribute('height', box.h);
+    if (!box.viewBox) root.setAttribute('viewBox', `0 0 ${box.w} ${box.h}`);
+    inner = new XMLSerializer().serializeToString(root);
+  } catch { return ''; }
+  const { x, y, w, h } = box;
+  const big = Math.max(w, h);
+  const R = Math.round(big * 0.045); // ruler width
+  const fs = Math.max(4, R * 0.42);
+  const sw = big / 900; // a hairline at fit size
+  const nice = [1, 2, 4, 5, 8, 10, 16, 20, 25, 32, 40, 50, 64, 100, 128, 200, 250, 256, 500, 512, 1000, 2000];
+  const step = nice.find((n) => big / n <= 12) || 5000;
+  const minor = step / (step % 8 === 0 ? 8 : step % 5 === 0 ? 5 : 4);
+  const parts = [];
+  if (mode === 'grid') {
+    let g = 8;
+    while (big / g > 120) g *= 2;
+    const lines = [];
+    for (let i = Math.ceil(x / g) * g; i <= x + w; i += g) lines.push(`M${i} ${y}V${y + h}`);
+    for (let j = Math.ceil(y / g) * g; j <= y + h; j += g) lines.push(`M${x} ${j}H${x + w}`);
+    parts.push(`<path d="${lines.join('')}" stroke="#00A3FF" stroke-opacity="0.22" stroke-width="${sw}" fill="none"/>`);
+    parts.push(`<text x="${x + w - fs * 0.4}" y="${y + h - fs * 0.5}" font-size="${fs}" fill="#00A3FF" text-anchor="end" font-family="system-ui, sans-serif">grid ${g}</text>`);
+  }
+  if (mode === 'layout') {
+    const col = { guide: '#FF2D95', margin: '#FF2D95', safe: '#FF9500', third: '#AF52DE', optical: '#34C759', column: '#FF2D95' };
+    for (const l of guideLines(box, spec)) {
+      if (l.k === 'col') { parts.push(`<rect x="${l.at}" y="${y}" width="${l.size}" height="${h}" fill="#FF2D95" fill-opacity="0.07"/>`); continue; }
+      const c = col[l.kind] || '#FF2D95';
+      const dash = l.kind === 'third' || l.kind === 'optical' ? ` stroke-dasharray="${sw * 8} ${sw * 6}"` : '';
+      parts.push(l.k === 'v' ? `<line x1="${l.at}" y1="${y}" x2="${l.at}" y2="${y + h}" stroke="${c}" stroke-width="${sw * 1.5}"${dash}/>` : `<line x1="${x}" y1="${l.at}" x2="${x + w}" y2="${l.at}" stroke="${c}" stroke-width="${sw * 1.5}"${dash}/>`);
+      if (l.label) parts.push(`<text x="${l.k === 'v' ? l.at + fs * 0.3 : x + fs * 0.3}" y="${l.k === 'v' ? y + fs * 1.2 : l.at - fs * 0.3}" font-size="${fs * 0.85}" fill="${c}" font-family="system-ui, sans-serif">${l.label}</text>`);
+    }
+  }
+  // Rulers: top and left, numbered in the drawing's own units.
+  const ticks = [];
+  const labels = [];
+  for (let i = Math.ceil(x / minor) * minor; i <= x + w + 1e-6; i += minor) {
+    const major = Math.abs(i / step - Math.round(i / step)) < 1e-6;
+    ticks.push(`M${i} ${y - (major ? R * 0.6 : R * 0.25)}V${y}`);
+    if (major) labels.push(`<text x="${i + fs * 0.2}" y="${y - R * 0.55}" font-size="${fs}">${Math.round(i)}</text>`);
+  }
+  for (let j = Math.ceil(y / minor) * minor; j <= y + h + 1e-6; j += minor) {
+    const major = Math.abs(j / step - Math.round(j / step)) < 1e-6;
+    ticks.push(`M${x - (major ? R * 0.6 : R * 0.25)} ${j}H${x}`);
+    if (major) labels.push(`<text x="${x - R * 0.55}" y="${j + fs * 0.2}" font-size="${fs}" transform="rotate(-90 ${x - R * 0.55} ${j + fs * 0.2})" text-anchor="end">${Math.round(j)}</text>`);
+  }
+  const rulers = `<g id="rulers"><rect x="${x - R}" y="${y - R}" width="${w + R}" height="${R}" fill="#F2F2F7"/><rect x="${x - R}" y="${y}" width="${R}" height="${h}" fill="#F2F2F7"/>`
+    + `<path d="${ticks.join('')}" stroke="#6C6C70" stroke-width="${sw}"/><g fill="#6C6C70" font-family="system-ui, sans-serif">${labels.join('')}</g>`
+    + `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#C6C6C8" stroke-width="${sw}"/></g>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x - R} ${y - R} ${w + R} ${h + R}" width="${w + R}" height="${h + R}">${inner}<g id="guides">${parts.join('')}</g>${rulers}</svg>`;
+}
+// The design check of a drawing that is not a screen (a logo, icon, poster): what a designer
+// would point out, from its code. [{ rule, text }]
+function svgReview(svg) {
+  const out = [];
+  const add = (rule, text) => out.push({ rule, text });
+  const box = svgBox(svg);
+  if (!box) { add('size', 'No viewBox: give the drawing viewBox="0 0 W H" with width and height, so it scales and can be measured.'); return out; }
+  let doc;
+  try { doc = new DOMParser().parseFromString(svg, 'image/svg+xml'); if (doc.querySelector('parsererror')) return out; } catch { return out; }
+  const { x, y, w, h } = box;
+  const nums = [];
+  const outside = [];
+  for (const e of doc.querySelectorAll('rect, circle, ellipse, line, text, image, use')) {
+    const n = (a) => (e.hasAttribute(a) ? Number(e.getAttribute(a)) : null);
+    for (const a of ['x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2']) { const v2 = n(a); if (v2 != null && Number.isFinite(v2)) nums.push(v2); }
+    if (e.closest('defs, clipPath, mask, pattern, symbol') || e.closest('[transform]')) continue;
+    const r = n('r') || 0;
+    const ex = n('x') != null ? n('x') : n('cx') != null ? n('cx') - r : n('x1');
+    const ey = n('y') != null ? n('y') : n('cy') != null ? n('cy') - r : n('y1');
+    const ew = n('width') || (r ? 2 * r : 0);
+    const eh = n('height') || (r ? 2 * r : 0);
+    if (ex == null || ey == null) continue;
+    if (ex + ew < x - 1 || ey + eh < y - 1 || ex > x + w + 1 || ey > y + h + 1 || ex < x - w * 0.02 || ey < y - h * 0.02 || ex + ew > x + w * 1.02 || ey + eh > y + h * 1.02) outside.push(e.getAttribute('id') || e.nodeName);
+  }
+  const off = nums.filter((v2) => Math.abs(v2 * 2 - Math.round(v2 * 2)) > 1e-6 || (Math.round(v2) % 4 !== 0 && Math.abs(v2) > 4)).length;
+  if (nums.length >= 6 && off / nums.length > 0.4) add('grid', `${off} of ${nums.length} positions and sizes are off the 4-point grid: round them to multiples of 4 or 8 (16 on a 512 logo), so edges line up.`);
+  if (outside.length) add('canvas', `${outside.length} part${outside.length === 1 ? '' : 's'} (${[...new Set(outside)].slice(0, 3).join(', ')}) reach${outside.length === 1 ? 'es' : ''} outside the canvas (viewBox ${w} × ${h}): move or shrink them inside.`);
+  const colors = new Set((svg.match(/(?:fill|stroke|stop-color)\s*[=:]\s*["']?\s*(#[0-9a-f]{3,8}|rgb[a]?\([^)]*\)|[a-z]{3,20})/gi) || []).map((m) => m.replace(/^.*[=:]\s*["']?\s*/, '').toLowerCase()).filter((c) => !['none', 'transparent', 'currentcolor', 'url', 'inherit'].includes(c)));
+  if (colors.size > 6) add('color', `${colors.size} different colors: keep one accent, its tints and shades, and neutrals (a logo 2 colors at most).`);
+  const fonts = new Set((svg.match(/font-family\s*[=:]\s*["']?([^"';>]+)/gi) || []).map((m) => m.replace(/^font-family\s*[=:]\s*["']?/i, '').trim()));
+  const outsideFonts = [...fonts].filter((f) => !/(system-ui|-apple-system|sans-serif|serif|monospace|georgia|helvetica|arial|sf pro|new york|menlo|courier)/i.test(f));
+  if (outsideFonts.length) add('font', `The font ${outsideFonts[0]} may not be on this computer: use system-ui, sans-serif (or Georgia, serif) so it draws as meant.`);
+  if (/<image\b[^>]*href\s*=\s*["']https?:/i.test(svg)) add('image', 'A picture from the internet won\'t show (drawings can\'t load outside files): draw it or describe it.');
+  if (/<(filter|feGaussianBlur|feDropShadow)\b/i.test(svg) && Math.abs(w - h) < 1) add('effects', 'Filters and shadows blur when small: a logo or icon should work as flat shapes.');
+  return out.slice(0, 6);
+}
+
 function cutBar(d) {
   const bar = el('div', 'work-cut');
   bar.setAttribute('role', 'status');
@@ -430,6 +603,9 @@ function workApply(text, key) {
   adoptCut.clear();
   workOutput = null;
   workView = 'edit';
+  // The document shown is the one just written: a drawing in Design, text in Documents.
+  const shownDoc = activeDoc();
+  if (shownDoc && done.length) setWorkSub(shownDoc.lang === 'svg' ? 'design' : 'docs', false);
   saveWork();
   openWork();
   return done;
@@ -705,7 +881,13 @@ function renderDesign(tabs, body) {
   for (const [v, t] of [['fit', 'Fit'], ['1', 'Actual size']]) { const o = el('option', null, t); o.value = v; zoom.append(o); }
   zoom.value = designZoom;
   zoom.onchange = () => { designZoom = zoom.value; remember('aeva.designZoom', designZoom); renderWork(); };
-  head.append(name, bg, zoom, moveSelect(d, () => { const next = projDocs().filter((x) => x.lang === 'svg').pop(); ws.active = next ? next.id : null; renderWork(); }));
+  const guidesSel = el('select', 'work-lang');
+  guidesSel.setAttribute('aria-label', 'Rulers and guides');
+  guidesSel.title = 'Rulers along the edges, the 8-point grid, or layout guides (margins, columns, safe areas, center and thirds)';
+  for (const [v, t] of [['off', 'No guides'], ['rulers', 'Rulers'], ['grid', 'Rulers + grid'], ['layout', 'Rulers + layout']]) { const o = el('option', null, t); o.value = v; guidesSel.append(o); }
+  guidesSel.value = designGuides;
+  guidesSel.onchange = () => { designGuides = guidesSel.value; remember('aeva.designGuides', designGuides); renderWork(); };
+  head.append(name, bg, zoom, guidesSel, moveSelect(d, () => { const next = projDocs().filter((x) => x.lang === 'svg').pop(); ws.active = next ? next.id : null; renderWork(); }));
 
   const actions = el('div', 'work-actions');
   const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
@@ -755,7 +937,8 @@ function renderDesign(tabs, body) {
   const img = el('img');
   img.alt = d.name;
   const t = closeSvg(shownText);
-  img.src = PaiSvg.toDataUrl(t || BLANK_SVG);
+  const withGuides = designGuides !== 'off' && t ? guidedSvg(t, designGuides, d.spec != null ? d.spec : null) : '';
+  img.src = PaiSvg.toDataUrl(withGuides || t || BLANK_SVG);
   img.onerror = () => { if (designLastGood) img.src = designLastGood; else canvas.replaceChildren(el('p', 'work-empty', 'This SVG has a mistake and can\'t be drawn. Ask Aeva to fix it, or open Code.')); };
   img.onload = () => { if (!viewing) designLastGood = img.src; };
   canvas.append(img);
@@ -786,6 +969,7 @@ function renderDesign(tabs, body) {
     strip.append(cur);
     body.append(strip);
   }
+  if (!viewing && !d.writing && (d.spec != null ? typeof PaiScreens !== 'undefined' && PaiScreens.review : d.text)) body.append(designCheck(d));
   const foot = el('div', 'work-foot');
   foot.id = 'design-foot';
   const size = (shownText.match(/viewBox="([^"]+)"/) || [])[1];

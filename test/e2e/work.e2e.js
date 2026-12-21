@@ -368,6 +368,43 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     await win.selectOption('#work-body select[aria-label="Background"]', 'white');
     ok('a drawing becomes a PNG at twice its size; Design\'s background choice is remembered');
 
+    // A screen shows the design check under it; its button asks Aeva to fix what it found.
+    p = await win.evaluate(() => {
+      ws.docs.push({ id: 'checktest', name: 'Check test.svg', lang: 'svg', spec: 'device: iphone\naccent: #B45309\ntitle: Hi\nbutton: Submit\nbutton: Go', text: '', project: ws.project || null, folder: '', updated: Date.now() });
+      const d = ws.docs[ws.docs.length - 1]; d.text = PaiScreens.render(d.spec).svg;
+      ws.active = 'checktest'; setWorkSub('design', false); renderWork();
+      const box = $('#design-check');
+      return { items: box ? box.querySelectorAll('li').length : -1, btn: Boolean(box && [...box.querySelectorAll('button')].some((x) => x.textContent === 'Ask Aeva to fix these')), ctx: (workContext('make it look better').check || []).length };
+    });
+    assert.deepStrictEqual(p, { items: 3, btn: true, ctx: 3 });
+    await win.evaluate(() => { ws.docs = ws.docs.filter((x) => x.id !== 'checktest'); });
+    ok('a screen shows the design check (Apple\'s rules) with "Ask Aeva to fix these", and Aeva is told what it found');
+
+    // Rulers and guides over a drawing; a drawing's own design check; Aeva is told the guides.
+    p = await win.evaluate(() => {
+      ws.docs.push({ id: 'guidetest', name: 'Guide test.svg', lang: 'svg', text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"><rect x="33.5" y="37" width="447" height="441" rx="111" fill="#0F766E"/><circle cx="257" cy="249" r="61" fill="#fff"/><rect x="490" y="10" width="70" height="30" fill="#f00"/><text x="256" y="420" font-family="Papyrus" fill="#fff">K</text></svg>', project: ws.project || null, folder: '', updated: Date.now() });
+      ws.active = 'guidetest'; setWorkSub('design', false); renderWork();
+      const c = workContext('make it better');
+      return { sel: Boolean($('#work-body select[aria-label="Rulers and guides"]')), rules: svgReview(findDoc('Guide test.svg').text).map((x) => x.rule), canvas: c.canvas && c.canvas.w, guides: (c.canvas && c.canvas.guides || []).join('; '), check: (c.check || []).length };
+    });
+    assert.deepStrictEqual([p.sel, p.rules, p.canvas, p.check], [true, ['grid', 'canvas', 'font'], 512, 3]);
+    assert.match(p.guides, /center at x = 256; .*optical center at y = 240.6/);
+    for (const mode of ['rulers', 'grid', 'layout']) {
+      await win.selectOption('#work-body select[aria-label="Rulers and guides"]', mode);
+      const shown = await win.evaluate(() => (() => { const u = $('#design-canvas img').src; const b = u.split(',')[1] || ''; return /;base64,/.test(u) ? decodeURIComponent(escape(atob(b))) : decodeURIComponent(b); })());
+      assert.match(shown, /id="rulers"/);
+      if (mode === 'grid') assert.match(shown, />grid 8</);
+      if (mode === 'layout') assert.match(shown, />optical center</);
+      if (process.env.SHOTS) await win.screenshot({ path: `${process.env.SHOTS}/guides-${mode}.png` });
+    }
+    assert.strictEqual(await win.evaluate(() => localStorage.getItem('aeva.designGuides')), 'layout');
+    await win.evaluate(() => { ws.docs = ws.docs.filter((x) => x.id !== 'guidetest'); ws.docs.push({ id: 'webguide', name: 'Web guide.svg', lang: 'svg', spec: 'device: web\naccent: #0F766E\nnav: Kayal | Rooms, Contact | Book\nhero: Wake up | A homestay | Book a Stay\nsection: Rooms\ncard: A | b | c\ncard: D | e | f\ncard: G | h | i', text: '', project: ws.project || null, folder: '', updated: Date.now() }); const d = findDoc('Web guide.svg'); d.text = PaiScreens.render(d.spec).svg; ws.active = 'webguide'; renderWork(); });
+    assert.match(await win.evaluate(() => (() => { const u = $('#design-canvas img').src; const b = u.split(',')[1] || ''; return /;base64,/.test(u) ? decodeURIComponent(escape(atob(b))) : decodeURIComponent(b); })()), />content 1120</);
+    if (process.env.SHOTS) await win.screenshot({ path: `${process.env.SHOTS}/guides-web.png` });
+    await win.selectOption('#work-body select[aria-label="Rulers and guides"]', 'off');
+    await win.evaluate(() => { ws.docs = ws.docs.filter((x) => x.id !== 'webguide'); });
+    ok('rulers, the 8-point grid and layout guides show over a design and are remembered; drawings get their own design check; Aeva is told the canvas guides');
+
     // A big drawing open: a request over the model's room is sent again, shorter, instead of failing.
     await win.evaluate(() => {
       const big = `<svg viewBox="0 0 1440 3000" width="1440" height="3000">\n${Array.from({ length: 700 }, (_, i) => `<rect x="${i % 40}" y="${i * 4}" width="120" height="40" rx="8" fill="#f2f2f7"/>`).join('\n')}\n</svg>`;

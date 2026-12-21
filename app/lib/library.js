@@ -366,7 +366,8 @@ class GuideLibrary {
   }
 
   // The guide passages closest in meaning to the question, as a block for the model, or ''.
-  async relevantBlock(question, tierId) {
+  // prefer: a pattern of guide file names to rank first (design guides while designing).
+  async relevantBlock(question, tierId, { prefer = null } = {}) {
     this.load();
     if (!this.rows.length || !this.embedder || !this.embedder.ready() || !String(question || '').trim()) return '';
     let qv;
@@ -385,6 +386,7 @@ class GuideLibrary {
       if (sim < minSim - 0.08) continue;
       const tw = words(this.rows[r][2]);
       if (tw.some((w) => qw.has(w))) sim += 0.03; // the page is about what was asked
+      if (prefer && prefer.test(this.rows[r][0])) sim += /^Design reference/i.test(this.rows[r][0]) ? 0.06 : 0.03;
       if (sim >= minSim) scores.push([sim, r]);
     }
     if (!scores.length) { this.log(`[library] guides: nothing close enough (best ${best.toFixed(3)}, needs ${minSim.toFixed(3)})`); return ''; }

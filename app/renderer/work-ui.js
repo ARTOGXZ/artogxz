@@ -206,7 +206,7 @@ function workStream(text, key) {
   if (!d) { const sp = splitPath(p.name); if (sp.folder) addFolder(sp.folder); d = newDoc(isNote(langOf(sp.name, p.lang)) ? 'note' : 'code', sp.name, p.lang, '', sp.folder); d.liveNew = true; }
   if (!(d.id in workLive.base)) { workLive.base[d.id] = d.text; (workLive.spec = workLive.spec || {})[d.id] = d.spec || ''; }
   const base = workLive.base[d.id];
-  if (screenItem(p, d)) drawScreen(d, p.text); // drawn as the lines come
+  if (screenItem(p, d)) { if (PaiScreens.render(p.text).drawn) drawScreen(d, p.text); } // drawn as the lines come, once there is something to draw
   else {
     d.text = p.mode === 'append' && base ? `${base.replace(/\s+$/, '')}\n\n${p.text}` : p.text;
     if (p.lang) d.lang = langOf(d.name, p.lang);
@@ -234,7 +234,25 @@ function workApply(text, key) {
   for (const d of ws.docs) d.writing = false;
   if (live) {
     // Stopped while writing: what was written stays, and Undo goes back to before.
-    for (const [id, base] of Object.entries(live.base)) { const d = ws.docs.find((x) => x.id === id); if (d && d.text !== base) d.prev = base; }
+    for (const [id, base] of Object.entries(live.base)) {
+      const d = ws.docs.find((x) => x.id === id);
+      if (!d) continue;
+      // A design the answer stopped in the middle of: an SVG is closed so it still shows; a screen or
+      // drawing with nothing drawn yet goes back to how it was (a new one is removed).
+      const finished = items.some((it) => findDoc(it.name) === d);
+      if (!finished && d.lang === 'svg') {
+        const empty = d.spec != null ? !PaiScreens.render(d.spec).drawn : !/<(rect|circle|path|text|ellipse|line|polygon|image)\b/i.test(d.text);
+        if (empty) {
+          if (d.liveNew) ws.docs = ws.docs.filter((x) => x !== d);
+          else { d.text = base; if (live.spec && live.spec[id]) d.spec = live.spec[id]; else if (d.spec != null && !live.spec?.[id]) delete d.spec; }
+          toast(`Aeva's answer stopped before "${d.name}" had anything in it, so ${d.liveNew ? 'it was not added' : 'it was left as it was'}. Ask again, or for a shorter design.`, 'warn', 8000);
+          continue;
+        }
+        if (d.spec == null) d.text = PaiSvg && PaiSvg.repair ? PaiSvg.repair(d.text) : d.text;
+        toast(`Aeva's answer stopped before the end of "${d.name}": what she drew so far is shown.`, 'warn', 6000);
+      }
+      if (d.text !== base) d.prev = base;
+    }
   }
   if (!items.length) { if (live) { saveWork(); renderWork(); } return []; }
   if (workLocked) { toast('Unlock the vault to let Aeva write in the Work tab.', 'warn', 5000); return []; }
@@ -253,6 +271,11 @@ function workApply(text, key) {
         const r = PaiWorkTags.applyEdits(specBefore, it.edits);
         if (r.missed.length) toast(`${r.missed.length} of Aeva's changes to ${d.name} didn't match the screen and were left out.`, 'warn', 6000);
         spec = r.text;
+      }
+      if (!PaiScreens.render(spec).drawn) {
+        toast(`Aeva's description of "${d.name}" had nothing the app could draw, so the design was left as it was.`, 'warn', 7000);
+        if (d.liveNew) ws.docs = ws.docs.filter((x) => x !== d); else if (live && d.id in live.base) { d.text = live.base[d.id]; if (specBefore) d.spec = specBefore; }
+        continue;
       }
       if (before && before.trim() && d.lang === 'svg') d.versions = [...(d.versions || []), { text: before, spec: specBefore || undefined, at: Date.now() }].slice(-20);
       d.prev = before;
@@ -274,6 +297,8 @@ function workApply(text, key) {
     } else {
       d.prev = before;
       d.text = it.mode === 'append' && before ? `${before.replace(/\s+$/, '')}\n\n${it.text}` : it.text;
+      // Drawn by hand now: the screen description no longer matches (Undo brings it back).
+      if (d.spec != null) { d.prevSpec = d.spec; delete d.spec; }
     }
     if (it.lang) d.lang = langOf(d.name, it.lang);
     // A drawing keeps its earlier versions (Design shows them to compare and go back to).
@@ -304,19 +329,32 @@ function workAdopt(text, question = '') {
   const base = (q.match(/(?:called|named)\s+["“]?([\p{L}\p{N}][\p{L}\p{N} '&-]{1,40})/u) || q.match(/\bfor\s+(?:a |an |the |my )?["“]?([\p{L}\p{N}][\p{L}\p{N} '&-]{1,40})/u) || [])[1];
   const slug = (base || '').trim().replace(/[^\p{L}\p{N} -]/gu, '').replace(/\s+/g, ' ').slice(0, 40);
   let n = 0;
+  // With a design open in Work → Design and no new one asked for, a drawing in the chat updates it.
+  const open = activeDoc();
+  const svgTarget = () => (workSub === 'design' && open && open.lang === 'svg' && !/\b(new|another|second|separate)\b/i.test(q)
+    ? docPath(open) : uniqueName(`${slug || 'Design'}.svg`, null));
   const tag = (name, lang, body) => { n++; return `\n<work_doc name="${name}" lang="${lang}" mode="replace">\n${body.replace(/\n+$/, '')}\n</work_doc>\n`; };
   // Code fences: SVG always; other code when long.
   let out = t.replace(/```([\w+#.-]*)[^\n]*\n([\s\S]*?)\n```/g, (m, lang, body) => {
     const l = String(lang || '').toLowerCase();
     const isSvg = l === 'svg' || (/^\s*<svg\b/i.test(body) && /<\/svg>\s*$/i.test(body));
-    if (isSvg) return tag(uniqueName(`${slug || 'Design'}.svg`, null), 'svg', body);
+    if (isSvg) return tag(svgTarget(), 'svg', body);
     if (body.split('\n').length < ADOPT_LINES || !l || /^(text|txt|markdown|md|output|console)$/.test(l)) return m;
     const lg = langOf('', l);
     const ext = (WORK_LANGS.find((x) => x[0] === lg) || [, , 'txt'])[2];
     return tag(uniqueName(`${slug || 'code'}.${ext}`, null), lg, body);
   });
   // A bare <svg>…</svg> written straight into the answer.
-  if (!n) out = out.replace(/<svg\b[\s\S]*?<\/svg>/i, (m) => tag(uniqueName(`${slug || 'Design'}.svg`, null), 'svg', m));
+  if (!n) out = out.replace(/<svg\b[\s\S]*?<\/svg>/i, (m) => tag(svgTarget(), 'svg', m));
+  // Cut off in the middle (the answer reached its length limit): what was drawn, closed.
+  if (!n) {
+    out = out.replace(/(?:```(?:svg|xml|html)?[^\n]*\n)?(<svg\b[\s\S]*)$/i, (m, svgText) => {
+      const fixed = typeof PaiSvg !== 'undefined' && PaiSvg.repair ? PaiSvg.repair(svgText) : '';
+      if (!fixed) return m;
+      toast('Aeva\'s drawing was cut off at the answer\'s length limit: what she drew so far is in the Work tab.', 'warn', 7000);
+      return tag(svgTarget(), 'svg', fixed);
+    });
+  }
   return n ? out : t;
 }
 

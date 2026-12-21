@@ -117,9 +117,19 @@
 
   // Earlier answers, as the model reads them again: a document it wrote is a short line (the
   // current text is in the Work tab note), so it doesn't fill the context.
+  // SVG drawing code left in the chat (a code block, or bare) is a short line too: a model with a
+  // small context would otherwise read every earlier drawing again before each answer.
+  function shortenText(t) {
+    let s = String(t);
+    if (/<work_doc\b/i.test(s)) s = s.replace(TAG, (x, attrs) => `[Wrote "${readAttrs(attrs).name || 'a document'}" in the Work tab.]`);
+    s = s.replace(/<work_doc\b([^>]*)>(?![\s\S]*<\/work_doc\s*>)[\s\S]*$/i, (x, attrs) => `[Started "${readAttrs(attrs).name || 'a document'}" in the Work tab; the answer was cut off there.]`);
+    s = s.replace(/```(?:svg|xml|html)?[^\n]*\n\s*<svg\b[\s\S]*?(?:```|$)/gi, (x) => `[An SVG drawing (${x.split('\n').length} lines) was here; the current design is in the Work tab.]`);
+    s = s.replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/gi, (x) => (x.length > 300 ? `[An SVG drawing (${x.split('\n').length} lines) was here.]` : x));
+    return s;
+  }
   function forModel(history) {
     return history.map((m) => (m.role !== 'assistant' || !Array.isArray(m.parts) ? m : {
-      ...m, parts: m.parts.map((p) => (p.type === 'text' && /<work_doc\b/i.test(p.text) ? { ...p, text: p.text.replace(TAG, (x, attrs) => `[Wrote "${readAttrs(attrs).name || 'a document'}" in the Work tab.]`) } : p)),
+      ...m, parts: m.parts.map((p) => (p.type === 'text' && /<work_doc\b|<svg\b/i.test(p.text) ? { ...p, text: shortenText(p.text) } : p)),
     }));
   }
 

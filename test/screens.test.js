@@ -40,3 +40,17 @@ test('screens: lists, toggles, navigation and tab bars; other devices; lines not
   assert.match(ipad.svg, /<rect x="140" y="\d+" width="540" height="50"/, 'a readable column, centered');
   assert.match(S.render('title: <b>&"x"').svg, />&lt;b&gt;&amp;&quot;x&quot;</, 'text is escaped');
 });
+
+test('screens: web and landing page parts; other names for parts; labelled lines never vanish; long pages grow', () => {
+  const page = 'device: web\nnav: Home Stay\nhero: Stay by the river | Rooms and home food | Book a stay\nsection: Rooms\ncard: Garden Room | Garden view | ₹2,400\ncard: River Room | Balcony | ₹3,200\ngallery: Veranda, Canoe, Lunch\nfooter: © Home Stay';
+  const r = S.render(page);
+  assert.deepStrictEqual([r.width, r.unknown, r.drawn], [1440, [], 6]);
+  assert.match(r.svg, /<g id="hero">[\s\S]*>Stay by the river<[\s\S]*>Book a stay</);
+  assert.match(r.svg, /<g id="cards">[\s\S]*Garden Room[\s\S]*River Room/);
+  assert.match(r.svg, /<g id="gallery">/);
+  assert.deepStrictEqual(S.parse('headline: Hi\ncta: Go\nmood board: calm').parts, [{ kind: 'title', value: 'Hi' }, { kind: 'button', value: 'Go' }, { kind: 'text', value: 'calm' }]);
+  assert.strictEqual(S.render('device:').drawn, 0, 'a cut-off description draws nothing');
+  const tall = S.render(`device: iphone\n${'card: Room | Nice | ₹1\n'.repeat(12)}`);
+  assert.ok(tall.height > 852 && !tall.overflow, `a long page grows: ${tall.height}`);
+  assert.doesNotMatch(S.FORMAT, /\*Orders|Thrissur/, 'no example values the model could copy');
+});

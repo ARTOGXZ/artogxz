@@ -217,6 +217,25 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     assert.match(p.spec, /button: Log In/);
     ok('an app screen is written as a description and drawn with Apple\'s sizes; changes go through the description');
 
+    // An answer cut off inside the tag (the answer limit): the design stays as it was, never blank.
+    const before = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return { text: d.text, spec: d.spec }; });
+    r = await ask(win, 'redo the login screen but stop early');
+    p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return { text: d.text, spec: d.spec }; });
+    assert.deepStrictEqual(p, before);
+    ok('a screen cut off before anything was drawn leaves the design as it was');
+
+    // Design open: a drawing in the chat, cut off, goes into the open design, closed.
+    await win.evaluate(() => { ws.active = findDoc('Test Bakery login.svg').id; setWorkSub('design', false); renderWork(); });
+    const n0 = await win.evaluate(() => projDocs().length);
+    r = await ask(win, 'show me preview of the login');
+    p = await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); return { n: projDocs().length, svg: d.text, spec: d.spec, versions: (d.versions || []).length }; });
+    assert.strictEqual(p.n, n0, 'no new document');
+    assert.match(p.svg, /<rect width="400" height="100" fill="#123456"\/><\/g>\n<\/svg>$/);
+    assert.strictEqual(p.spec, undefined, 'now a drawing, not a description');
+    assert.ok(!/&lt;svg|<svg|font-family/.test(r.html), r.html);
+    await win.evaluate(() => { const d = findDoc('Test Bakery login.svg'); d.text = d.prev; d.spec = 'device: iphone\naccent: #B45309\ntitle: Test Bakery\nfield: Phone number\nbutton: Log In'; d.prev = null; saveWork(); });
+    ok('with Design open, a drawing Aeva leaves in the chat (cut off at the limit) updates the open design, closed so it shows');
+
     r = await ask(win, 'continue the kitchen project with a shopping list');
     p = await win.evaluate(() => ({ project: (curProject() || {}).name, doc: docPath(activeDoc()) }));
     assert.deepStrictEqual(p, { project: 'Kitchen', doc: 'Shopping.md' });

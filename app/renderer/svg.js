@@ -4,6 +4,26 @@
 // the SVG can run (no scripts, no links, no outside files). toDataUrl/toRaster are also used for
 // SVG attachments and previews.
 (function (root) {
+  // An SVG cut off part-way (an answer that reached its length limit): the last unfinished element
+  // dropped and open groups closed, so what was drawn so far shows. '' if there is no <svg> start.
+  function repair(text) {
+    let t = String(text || '').replace(/```\s*$/, '').trim();
+    const at = t.search(/<svg\b/i);
+    if (at < 0) return '';
+    t = t.slice(at);
+    if (/<\/svg>\s*$/i.test(t)) return t;
+    const lastClose = t.lastIndexOf('>');
+    t = t.slice(0, lastClose + 1);
+    if (!/<svg\b[^>]*>/i.test(t)) return '';
+    // Close any text or group still open.
+    const stack = [];
+    for (const m of t.matchAll(/<(\/?)([a-zA-Z][\w:-]*)\b[^>]*?(\/?)>/g)) {
+      if (m[3] === '/') continue;
+      if (m[1]) { const k = stack.lastIndexOf(m[2]); if (k >= 0) stack.length = k; } else stack.push(m[2]);
+    }
+    return `${t}${stack.slice(1).reverse().map((n) => `</${n}>`).join('')}\n</svg>`;
+  }
+
   const looksLikeSvg = (t) => /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(String(t || ''));
 
   function toDataUrl(svg) {
@@ -71,7 +91,7 @@
     }
   }
 
-  const api = { looksLikeSvg, toDataUrl, toRaster, decorate };
+  const api = { looksLikeSvg, toDataUrl, toRaster, decorate, repair };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiSvg = api;
 })(typeof self !== 'undefined' ? self : this);

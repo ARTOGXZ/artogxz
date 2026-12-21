@@ -28,17 +28,25 @@
     iphone: { w: 393, h: 852, m: 16, status: 54, home: 34, col: 393 },
     ipad: { w: 820, h: 1180, m: 20, status: 24, home: 20, col: 540 },
     mac: { w: 1280, h: 800, m: 20, status: 28, home: 0, col: 480 },
-    web: { w: 1440, h: 900, m: 24, status: 0, home: 0, col: 480 },
+    web: { w: 1440, h: 1400, m: 24, status: 0, home: 0, col: 1120 },
   };
   const LIGHT = { bg: '#FFFFFF', grouped: '#F2F2F7', card: '#FFFFFF', label: '#000000', secondary: '#6C6C70', placeholder: '#A3A3A8', separator: '#C6C6C8', fill: '#E5E5EA', bar: '#F9F9F9' };
   const DARK = { bg: '#000000', grouped: '#000000', card: '#1C1C1E', label: '#FFFFFF', secondary: '#98989F', placeholder: '#6B6B70', separator: '#38383A', fill: '#2C2C2E', bar: '#121212' };
   const FONT = 'system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
-  const KINDS = ['device', 'appearance', 'accent', 'nav', 'back', 'logo', 'title', 'subtitle', 'heading', 'field', 'secure', 'search', 'button', 'button2', 'apple', 'link', 'text', 'note', 'row', 'toggle', 'divider', 'spacer', 'image', 'tabs'];
+  const KINDS = ['device', 'appearance', 'accent', 'nav', 'back', 'logo', 'title', 'subtitle', 'heading', 'field', 'secure', 'search', 'button', 'button2', 'apple', 'link', 'text', 'note', 'row', 'toggle', 'divider', 'spacer', 'image', 'tabs',
+    'hero', 'section', 'card', 'gallery', 'footer'];
+  // Names a model uses for the same parts.
+  const ALIAS = { header: 'nav', navbar: 'nav', navigation: 'nav', menu: 'nav', h1: 'title', headline: 'title', name: 'title', tagline: 'subtitle', h2: 'heading', h3: 'heading', label: 'heading',
+    input: 'field', email: 'field', phone: 'field', password: 'secure', cta: 'button', primary: 'button', secondary: 'button2', 'sign in with apple': 'apple',
+    paragraph: 'text', body: 'text', description: 'text', caption: 'note', small: 'note', terms: 'note', photo: 'image', picture: 'image', banner: 'hero', feature: 'card', item: 'card', listing: 'card',
+    room: 'card', review: 'card', price: 'row', amenity: 'row', images: 'gallery', photos: 'gallery', tabbar: 'tabs', 'tab bar': 'tabs', copyright: 'footer', space: 'spacer', separator: 'divider', toggleon: 'toggle' };
   const FORMAT = 'A screen description, one part per line as "kind: text": device: iphone|ipad|mac|web; appearance: light|dark; accent: #hex (one accent color); '
     + 'nav: title of a navigation bar (back: label adds a back button); logo: 1 to 3 letters (the app\'s mark); title: large title; subtitle: one line under it; '
     + 'field: Label | placeholder and secure: Password (fields next to each other form one group); search: placeholder; button: main action (filled); button2: second action (tinted); '
     + 'apple: Sign in with Apple; link: small text action; heading: a section title; row: Label | value (rows next to each other form a list); toggle: Label | on|off; '
-    + 'text: a paragraph; note: small grey text; image: what the picture shows; divider: or; spacer: points; tabs: Home, Menu, *Orders, Profile (the starred one is shown). '
+    + 'text: a paragraph; note: small grey text; image: what the picture shows; divider: a word such as or; spacer: points; tabs: the tab names, commas between, the current one starred. '
+    + 'Web and landing pages: hero: Big headline | one line under it | button text (a picture with the headline on it); section: a section title; card: Title | one line | detail (cards next to each other sit side by side on a wide page); '
+    + 'gallery: what the pictures show (three in a row); footer: small text at the bottom. Write your own words for the user\'s app, never these examples. '
     + 'Parts are drawn top to bottom in that order, with Apple\'s sizes and spacing; write nothing else.';
 
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -78,9 +86,16 @@
       const line = raw.replace(/^\s*[-*•]\s*/, '').trim();
       if (!line || /^```/.test(line) || /^#/.test(line)) continue;
       const m = line.match(/^([a-z0-9]+)\s*:\s*(.*)$/i);
-      const kind = m ? m[1].toLowerCase() : '';
-      if (!m || !KINDS.includes(kind)) { unknown.push(line.slice(0, 80)); continue; }
-      parts.push({ kind, value: m[2].trim().slice(0, 200) });
+      const m2 = m || line.match(/^([a-z][a-z0-9 ]{0,20}?)\s*:\s*(.*)$/i);
+      let kind = m2 ? m2[1].toLowerCase().trim() : '';
+      if (ALIAS[kind]) kind = ALIAS[kind];
+      if (!m2 || !KINDS.includes(kind)) {
+        unknown.push(line.slice(0, 80));
+        // A labelled line not in the format is still shown, as text, so nothing silently vanishes.
+        if (m2 && m2[2].trim()) parts.push({ kind: 'text', value: m2[2].trim().slice(0, 200) });
+        continue;
+      }
+      parts.push({ kind, value: m2[2].trim().slice(0, 200) });
     }
     return { parts, unknown };
   }
@@ -93,16 +108,18 @@
     const C = dark ? DARK : LIGHT;
     const accent = hex(get('accent'), dark ? '#0A84FF' : '#007AFF');
     const W = dev.w;
-    const H = dev.h;
+    // A long page (a landing page, more parts than one screen holds) grows downward, as it scrolls.
+    const MAXH = dev.h * 4;
+    let H = dev.h;
     const col = Math.min(dev.col, W) - (dev.col >= W ? 2 * dev.m : 0);
     const x0 = Math.round((W - col) / 2);
     const grouped = parts.some((p) => ['field', 'secure', 'row', 'toggle'].includes(p.kind));
     const out = [];
     const tabs = parts.find((p) => p.kind === 'tabs');
-    const bottom = H - dev.home - (tabs ? 49 : 0);
+    const bottom = MAXH - dev.home - (tabs ? 49 : 0);
     let y = dev.status;
 
-    out.push(`<rect width="${W}" height="${H}" fill="${grouped ? C.grouped : C.bg}"/>`);
+    out.push('@@BG@@');
     // Status bar (iPhone and iPad) or a window title bar (Mac).
     if (dev === DEVICES.iphone || dev === DEVICES.ipad) {
       const sy = dev === DEVICES.iphone ? 33 : 16;
@@ -126,9 +143,12 @@
     const group = (kinds) => { const g = []; while (i < parts.length && kinds.includes(parts[i].kind)) g.push(parts[i++]); return g; };
     const card = (h) => `<rect x="${x0}" y="${y}" width="${col}" height="${h}" rx="12" fill="${C.card}"/>`;
     const centered = (s, size, fill, weight = 400) => `<text x="${x0 + col / 2}" y="${y}" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="middle">${esc(clip(s, size, col, weight >= 600))}</text>`;
+    // Lines of text wrapped to a width.
+    const wrapW = (s, size, max, bold) => { const words = String(s).split(/\s+/).filter(Boolean); const lines = []; let cur = ''; for (const w of words) { const t = cur ? `${cur} ${w}` : w; if (textW(t, size, bold) > max && cur) { lines.push(cur); cur = w; } else cur = t; } if (cur) lines.push(cur); return lines; };
     // Lines of a paragraph, wrapped to the column.
     const wrap = (s, size) => { const words = String(s).split(/\s+/); const lines = []; let cur = ''; for (const w of words) { const t = cur ? `${cur} ${w}` : w; if (textW(t, size) > col && cur) { lines.push(cur); cur = w; } else cur = t; } if (cur) lines.push(cur); return lines.slice(0, 8); };
     const SKIP = ['device', 'appearance', 'accent', 'nav', 'back', 'tabs'];
+    const wide = col >= 600;
     while (i < parts.length && y < bottom - 20) {
       const p = parts[i];
       if (SKIP.includes(p.kind)) { i++; continue; }
@@ -144,6 +164,25 @@
         });
         out.push('</g>');
         y += 50 * g.length + 16;
+        continue;
+      }
+      if (p.kind === 'card') {
+        const g = group(['card']);
+        const per = wide ? Math.min(3, g.length) : 1;
+        const cw = (col - 16 * (per - 1)) / per;
+        out.push('<g id="cards">');
+        g.forEach((c, k) => {
+          const [t1, t2, t3] = c.value.split('|').map((s) => s.trim());
+          const cx = x0 + (k % per) * (cw + 16);
+          const cy = y + Math.floor(k / per) * 128;
+          const lines = wrapW(t2 || '', 15, cw - 32).slice(0, 2);
+          out.push(`<rect x="${cx}" y="${cy}" width="${cw}" height="112" rx="12" fill="${C.card}" stroke="${C.separator}" stroke-width="0.5"/>`
+            + `<text x="${cx + 16}" y="${cy + 30}" font-family="${FONT}" font-size="17" font-weight="600" fill="${C.label}">${esc(clip(t1 || '', 17, cw - 32, true))}</text>`
+            + lines.map((l, j) => `<text x="${cx + 16}" y="${cy + 54 + j * 20}" font-family="${FONT}" font-size="15" fill="${C.secondary}">${esc(l)}</text>`).join('')
+            + (t3 ? `<text x="${cx + 16}" y="${cy + 98}" font-family="${FONT}" font-size="15" font-weight="600" fill="${readable(accent, C.card)}">${esc(clip(t3, 15, cw - 32, true))}</text>` : ''));
+        });
+        out.push('</g>');
+        y += Math.ceil(g.length / per) * 128;
         continue;
       }
       if (['row', 'toggle'].includes(p.kind)) {
@@ -182,6 +221,35 @@
           y += h + 16;
           break;
         }
+        case 'hero': {
+          const [h1, h2, btn] = v.split('|').map((s) => s.trim());
+          const h = wide ? 420 : 280;
+          const hx = wide ? 0 : x0;
+          const hw = wide ? W : col;
+          const big = wide ? 48 : 28;
+          const lines = wrapW(h1 || '', big, hw - 64, true).slice(0, 3);
+          out.push(`<g id="hero"><rect x="${hx}" y="${y}" width="${hw}" height="${h}" rx="${wide ? 0 : 16}" fill="${accent}"/><rect x="${hx}" y="${y}" width="${hw}" height="${h}" rx="${wide ? 0 : 16}" fill="#000000" opacity="0.28"/>`);
+          let hy = y + h / 2 - (lines.length * (big + 8)) / 2 - (h2 ? 14 : 0) - (btn ? 24 : 0) + big;
+          for (const l of lines) { out.push(`<text x="${hx + hw / 2}" y="${hy}" font-family="${FONT}" font-size="${big}" font-weight="700" fill="#FFFFFF" text-anchor="middle">${esc(l)}</text>`); hy += big + 8; }
+          if (h2) { out.push(`<text x="${hx + hw / 2}" y="${hy + 6}" font-family="${FONT}" font-size="${wide ? 21 : 17}" fill="#FFFFFF" opacity="0.9" text-anchor="middle">${esc(clip(h2, wide ? 21 : 17, hw - 64))}</text>`); hy += 34; }
+          if (btn) { const bw = Math.max(140, textW(btn, 17, true) + 48); out.push(`<rect x="${hx + (hw - bw) / 2}" y="${hy}" width="${bw}" height="50" rx="25" fill="#FFFFFF"/><text x="${hx + hw / 2}" y="${hy + 31}" font-family="${FONT}" font-size="17" font-weight="600" fill="${readable(accent, '#FFFFFF')}" text-anchor="middle">${esc(clip(btn, 17, bw - 24, true))}</text>`); }
+          out.push('</g>');
+          y += h + 24;
+          break;
+        }
+        case 'section': y += 28; out.push(`<text x="${x0}" y="${y}" font-family="${FONT}" font-size="${wide ? 28 : 22}" font-weight="700" fill="${C.label}">${esc(clip(v, wide ? 28 : 22, col, true))}</text>`); y += 16; break;
+        case 'gallery': {
+          const n = wide ? 3 : 2;
+          const gw = (col - 12 * (n - 1)) / n;
+          const gh = Math.round(gw * 0.75);
+          const what = v.split(/[,|]/).map((s) => s.trim()).filter(Boolean);
+          out.push('<g id="gallery">');
+          for (let k = 0; k < n; k++) out.push(`<rect x="${x0 + k * (gw + 12)}" y="${y}" width="${gw}" height="${gh}" rx="12" fill="${C.fill}"/><text x="${x0 + k * (gw + 12) + gw / 2}" y="${y + gh / 2 + 5}" font-family="${FONT}" font-size="13" fill="${C.secondary}" text-anchor="middle">${esc(clip(what[k] || what[0] || 'Photo', 13, gw - 16))}</text>`);
+          out.push('</g>');
+          y += gh + 16;
+          break;
+        }
+        case 'footer': y += 24; out.push(`<line x1="${x0}" y1="${y}" x2="${x0 + col}" y2="${y}" stroke="${C.separator}" stroke-width="0.5"/>`); y += 24; out.push(centered(v, 13, C.secondary)); y += 12; break;
         case 'title': y += 34; out.push(`<text id="title" x="${x0 + col / 2}" y="${y}" font-family="${FONT}" font-size="34" font-weight="700" fill="${C.label}" text-anchor="middle">${esc(clip(v, 34, col, true))}</text>`); y += 12; break;
         case 'subtitle': y += 20; out.push(centered(v, 17, C.secondary)); y += 24; break;
         case 'heading': y += 18; out.push(`<text x="${x0 + 16}" y="${y}" font-family="${FONT}" font-size="13" fill="${C.secondary}">${esc(clip(v.toUpperCase(), 13, col - 32))}</text>`); y += 8; break;
@@ -207,6 +275,8 @@
         default: break;
       }
     }
+    H = Math.max(dev.h, Math.ceil((y + 24 + dev.home + (tabs ? 49 : 0)) / 8) * 8);
+    out[0] = `<rect width="${W}" height="${H}" fill="${grouped ? C.grouped : C.bg}"/>`;
     // Tab bar.
     if (tabs) {
       const items = tabs.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5);
@@ -224,7 +294,8 @@
     // Home indicator.
     if (dev.home) out.push(`<rect id="home-indicator" x="${(W - 134) / 2}" y="${H - 13}" width="134" height="5" rx="2.5" fill="${C.label}"/>`);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">\n${out.join('\n')}\n</svg>`;
-    return { svg, width: W, height: H, unknown, overflow: y >= bottom - 20 && i < parts.length };
+    const drawn = parts.filter((p) => !SKIP.includes(p.kind)).length;
+    return { svg, width: W, height: H, unknown, drawn, overflow: y >= bottom - 20 && i < parts.length };
   }
 
   const api = { render, parse, readable, ratio, FORMAT, KINDS, DEVICES };

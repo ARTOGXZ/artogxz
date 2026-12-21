@@ -106,7 +106,7 @@ const INCOGNITO_NOTE = '[Incognito mode is on: nothing from this chat is saved, 
 // shown, cut to what the model can read (maxChars), with how to write into it (renderer/worktags.js).
 // App screens drawn by the window (renderer/screens.js) from what Aeva says is on them.
 const Screens = require('./renderer/screens.js');
-const SCREEN_NOTE = `[How to write an app screen in the Work tab: <work_doc name="Screen name.svg" lang="screen" mode="replace">…</work_doc> with ${Screens.FORMAT} Example:\ndevice: iphone\naccent: #B45309\nlogo: TB\ntitle: Thrissur Bites\nsubtitle: Fresh bakes, delivered\nfield: Phone number\nsecure: Password\nbutton: Sign In\nlink: Forgot password?\ndivider: or\napple: Sign in with Apple\nbutton2: Create an account\nnote: By continuing you agree to our Terms]`;
+const SCREEN_NOTE = `[How to write an app screen, website or landing page in the Work tab (never as SVG code, which is too long for one answer): <work_doc name="Screen name.svg" lang="screen" mode="replace">…</work_doc> with ${Screens.FORMAT} An example for a different app, to show the form only:\ndevice: iphone\naccent: #B45309\nlogo: TB\ntitle: Thrissur Bites\nsubtitle: Fresh bakes, delivered\nfield: Phone number\nsecure: Password\nbutton: Sign In\nlink: Forgot password?\ndivider: or\napple: Sign in with Apple\nbutton2: Create an account\nnote: By continuing you agree to our Terms]`;
 
 function workNote(work, maxChars) {
   if (!work || typeof work !== 'object') return '';
@@ -129,7 +129,8 @@ function workNote(work, maxChars) {
   work.name ? (text ? `\`\`\`${lang}\n${text}\n\`\`\`` : '(empty)') : '',
   projectLine,
   others.length ? `${work.name ? 'Other documents' : 'Documents'} in this project: ${others.map((n) => `"${n}"`).join(', ')}.` : '',
-  lang === 'svg' || work.design ? 'The user is in Work → Design, a space for designing with SVG: the open document is the drawing they see large. When they ask for a design, a drawing or a change to it, write the whole SVG in a work_doc tag with a name ending in .svg (a new name for a new design, the same name to change it; every earlier version is kept for them to compare). '
+  lang === 'screen' ? 'The open design is a screen description (drawn by the app). To change it, write the whole description again in a work_doc tag with the same name and lang="screen", or change single lines with mode="edit" and find/replace; never write SVG code for it. A new screen or page: a new name. ' : '',
+  lang !== 'screen' && (lang === 'svg' || work.design) ? 'The user is in Work → Design, a space for designing with SVG: the open document is the drawing they see large. When they ask for a design, a drawing or a change to it, write the whole SVG in a work_doc tag with a name ending in .svg (a new name for a new design, the same name to change it; every earlier version is kept for them to compare). '
     + 'Give it a viewBox and width/height, use clear shapes, text with a common font (system-ui, sans-serif), and keep it tidy so it can be changed step by step. For a small change, mode="edit" with find/replace is enough. Say in a sentence what you made or changed.' : '',
   'To write or change a document in the Work tab, use this tag (the app puts it there at once, and the user can undo it):',
   '<work_doc name="file name with extension" lang="python|javascript|html|markdown|…" mode="replace">the whole new text</work_doc>',

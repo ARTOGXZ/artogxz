@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, renderGit, gitDirty, gitSave, history, placeBrowserView, input, autoSize, send, current, askAeva */
+/* global workCards, refreshWorkCards, pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, renderGit, gitDirty, gitSave, history, placeBrowserView, input, autoSize, send, current, askAeva */
 // The Work tab: next to the chat, in the browser pane ("Web | Work"), notes and code for this
 // session. Aeva sees the open document while the tab is shown (main.js workNote) and writes into
 // it with <work_doc> tags (worktags.js), which can be undone. JavaScript runs in a sandboxed page
@@ -118,7 +118,7 @@ function useProject(name) {
 function saveWork() {
   if (workLocked || !workLoaded) return;
   clearTimeout(workSaveTimer);
-  workSaveTimer = setTimeout(() => pai.work('save', ws).catch(() => {}), 600);
+  workSaveTimer = setTimeout(() => { pai.work('save', ws).catch(() => {}); if (typeof refreshWorkCards === 'function') refreshWorkCards(); }, 600);
 }
 
 async function loadWork() {
@@ -132,6 +132,7 @@ async function loadWork() {
   }
   workLoaded = true;
   renderWork();
+  if (typeof refreshWorkCards === 'function') refreshWorkCards();
 }
 
 function newDoc(kind, name, lang, text = '', folder = null) {
@@ -191,13 +192,10 @@ function joinCut(raw, more) {
 // would point out, with a button that asks Aeva to fix it.
 function designCheck(d) {
   const found = d.spec != null ? PaiScreens.review(d.spec) : svgReview(d.text);
-  const box = el('div', `design-check${found.length ? '' : ' ok'}`);
+  if (!found.length) return null; // nothing to fix: the line at the bottom says so
+  const box = el('div', 'design-check');
   box.id = 'design-check';
   box.setAttribute('role', 'status');
-  if (!found.length) {
-    box.append(el('b', null, 'Design check: nothing to fix'), el('span', null, d.spec != null ? ' (one main action, clear title, short button names, tab count, contrast, fits the screen).' : ' (on the 4-point grid, inside the canvas, few colors, fonts the app has).'));
-    return box;
-  }
   box.append(el('b', null, `Design check: ${found.length} thing${found.length === 1 ? '' : 's'} to improve`));
   const ul = el('ul');
   for (const f of found) ul.append(el('li', null, f.text));
@@ -658,6 +656,7 @@ function workAdopt(text, question = '') {
 // Each code block in an answer gets "→ Work": into the Work tab as a new document.
 function workDecorate(bubble) {
   if (!bubble) return;
+  if (typeof workCards === 'function') workCards(bubble); // "Wrote …" becomes a card (ui-extras.js)
   for (const pre of bubble.querySelectorAll('pre')) {
     if (pre.querySelector('.work-send')) continue;
     const code = pre.querySelector('code');
@@ -1054,11 +1053,14 @@ function renderDesign(tabs, body) {
     strip.append(cur);
     body.append(strip);
   }
-  if (!viewing && !d.writing && (d.spec != null ? typeof PaiScreens !== 'undefined' && PaiScreens.review : d.text)) body.append(designCheck(d));
+  const checks = !viewing && !d.writing && Boolean(d.spec != null ? typeof PaiScreens !== 'undefined' && PaiScreens.review : d.text);
+  const check = checks ? designCheck(d) : null;
+  if (check) body.append(check);
   const foot = el('div', 'work-foot');
   foot.id = 'design-foot';
   const size = (shownText.match(/viewBox="([^"]+)"/) || [])[1];
   foot.textContent = d.writing ? 'Aeva is drawing…' : viewing ? `Version ${designShowVersion + 1} of ${versions.length + 1} · "Use this version" to go back to it` : `${versions.length + 1} version${versions.length ? 's' : ''}${size ? ` · viewBox ${size}` : ''} · Aeva can see this design while Design is open`;
+  if (checks && !check) foot.textContent = `✓ Design check: nothing to fix · ${foot.textContent}`;
   body.append(foot);
 }
 
@@ -1089,6 +1091,7 @@ function markWords(text, words) {
   return span;
 }
 function renderSearch() {
+  docsHome();
   const body = $('#work-body');
   const tabs = $('#work-docs');
   if (!body || !tabs) return;
@@ -1124,8 +1127,9 @@ function renderProjects(addingFolder = false) {
   let bar = $('#work-projects');
   if (!bar) { bar = el('div', 'work-projects'); bar.id = 'work-projects'; $('#work-docs').before(bar); }
   bar.replaceChildren();
+  $('#work-bar').replaceChildren();
   if (workLocked) return;
-  const row = el('div', 'work-proj-row');
+  const row = el('div', 'work-proj-row'); // in the bar at the top, beside Documents | Design
   const sel = el('select', 'work-lang work-proj');
   sel.setAttribute('aria-label', 'Project');
   const add = (v, t) => { const o = el('option', null, t); o.value = v; sel.append(o); };
@@ -1186,12 +1190,12 @@ function renderProjects(addingFolder = false) {
       const had = Boolean(workSearch.trim());
       workSearch = search.value;
       if (workSearch.trim()) renderSearch();
-      else if (had) { renderWork(); const s2 = $('#work-projects .work-search'); if (s2) s2.focus(); }
+      else if (had) { renderWork(); const s2 = $('#work-bar .work-search'); if (s2) s2.focus(); }
     }, 150);
   };
-  search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; workSearch = ''; renderWork(); const s2 = $('#work-projects .work-search'); if (s2) s2.focus(); } };
+  search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; workSearch = ''; renderWork(); const s2 = $('#work-bar .work-search'); if (s2) s2.focus(); } };
   row.append(search);
-  bar.append(row);
+  $('#work-bar').append(row);
   if (typeof renderGit === 'function') renderGit(bar, row); // git-ui.js
   if (workSub === 'design') { if (!p) more.wrap.remove(); return; }
   if (!projFolders().length && !addingFolder) return; // no folders: no row for them (… > New folder)
@@ -1244,9 +1248,34 @@ function renderProjects(addingFolder = false) {
   if (addingFolder) nf.click();
 }
 
+// One row of controls when there is room: the open documents sit in front of the name and buttons.
+// Narrower than this they have a row of their own (#work-docs above #work-body).
+const ONE_ROW = 940;
+function docsHome() {
+  const docs = $('#work-docs');
+  const body = $('#work-body');
+  if (docs && body && docs.parentElement !== body.parentElement) body.before(docs);
+}
+function placeDocs() {
+  const docs = $('#work-docs');
+  const pane = $('#work-pane');
+  if (!docs || !pane || pane.hidden) return;
+  const head = $('#work-body > .work-head');
+  const into = head && pane.clientWidth >= ONE_ROW ? head : null;
+  if (into ? docs.parentElement === into : docs.parentElement === pane) return;
+  const had = docs.contains(document.activeElement) ? document.activeElement : null;
+  if (into) into.prepend(docs); else docsHome();
+  const strip = docs.querySelector('.work-tabs');
+  if (strip) showActiveTab(strip);
+  if (had) had.focus({ preventScroll: true });
+}
+new ResizeObserver(() => placeDocs()).observe($('#work-pane'));
+
 function renderWork() {
   const pane = $('#work-pane');
   if (!pane || !workMode) return;
+  docsHome();
+  queueMicrotask(placeDocs);
   const none = !workLocked && !workSearch.trim() && (workSub === 'design' ? (activeDoc() || {}).lang !== 'svg' && !projDocs().some((x) => x.lang === 'svg') : !activeDoc());
   $('#work-docs').classList.toggle('none', none); // the empty screen has its own New buttons
   // Everything here is drawn again: the button the keyboard was on gets the focus back.

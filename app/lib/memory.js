@@ -254,7 +254,7 @@ class Memory {
 
   async promptBlock(tierId) {
     if (!this.available) {
-      return 'Memory: the user\'s private vault (where you keep memories and notes) is locked, so you cannot remember or save anything right now. If the user asks you to remember or save something, tell them to unlock the vault with the lock button at the top of the chat first.';
+      return 'Memory: the user\'s private vault (where you keep memories and notes) is locked, so you cannot remember or save anything right now. If the user asks you to remember or save something, tell them to unlock the vault with the … menu at the top, then Private vault of the chat first.';
     }
     const lim = LIMITS[tierId] || LIMITS.standard;
     let about = '';

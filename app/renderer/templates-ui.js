@@ -116,6 +116,7 @@ $('#btn-template').onclick = () => {
   if (!m.hidden) { closeTemplateMenu(); return; }
   menuIndex = 0;
   openTemplateMenu('');
+  $('#input').focus(); // the arrow keys, Enter and Escape for the list are listened for there
 };
 
 // ---------- Settings → Templates ----------
@@ -159,7 +160,7 @@ async function renderTemplatesPage() {
   };
   g2.append(add, reset);
   body.append(g2);
-  body.append(el('p', 'footnote', 'Type / in the message box, or use the template button, to pick one for your next question, typed or spoken. '
+  body.append(el('p', 'footnote', 'Type / in the message box, or use + → Template, to pick one for your next question, typed or spoken. '
     + 'Short instructions and one example work best with a small model. Templates are saved on the drive without encryption.'));
 }
 

@@ -119,7 +119,7 @@ const ok = (m) => console.log(`ok - ${m}`);
     await win.evaluate(() => { newDoc('code', 'greet.js', 'javascript', 'console.log("Hello");\nconsole.log("bye");'); renderWork(); });
     r = await ask('change the greeting');
     assert.strictEqual(await win.evaluate(() => activeDoc().text), 'console.log("Welcome");\nconsole.log("bye");');
-    assert.match(r.html, /Changed “greet\.js” in the Work tab/);
+    assert.match(r.html, /greet\.js[\s\S]*Changed in the Work tab/);
     await win.evaluate(() => [...document.querySelectorAll('.work-actions button')].find((b) => b.textContent === 'Undo Aeva').click());
     assert.match(await win.evaluate(() => activeDoc().text), /Hello/);
     ok('mode="edit" changes only part of a document (and can be undone)');

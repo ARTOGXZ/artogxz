@@ -37,15 +37,18 @@ Operating systems no longer allow programs to start automatically when a USB dri
 
 - **Ctrl+Shift+Space** (Cmd+Shift+Space on a Mac) shows or hides the assistant. **Esc** shrinks it back to the orb. Switching between the orb and the panel, the page is hidden while the window changes size and shown again once it is drawn at the new size, so neither a blown-up orb nor a squeezed panel flashes (checked in the test machine: every size change happened while the page was hidden; the jump seen on the Mac couldn't be reproduced there, so check it on the Mac).
 - **Ctrl+Shift+S** takes a screenshot and asks about it.
-- The paperclip attaches images, videos, audio clips and text or code files. You can also paste or drag them in.
+- **+** next to the message box adds your screen, a file or a template. The file choice attaches images, videos, audio clips and text or code files. You can also paste or drag them in.
 - **Alt+Space** (Option+Space on a Mac) is push-to-talk, from any app: press it, ask, and the question is sent when you stop talking (or press it again). The microphone button does the same. A question can be up to 30 s.
 - The screen icon in the header shows what was detected and lets you pick another model.
+- **…** at the top has the morning summary and the private vault; the squares next to it send Aeva behind your other windows. Settings has a search box, and **Show the tour again**.
 
 ### Start screen (widgets)
 
 Before a chat starts, the window shows the date, a large clock and tiles in the style of Apple's widgets. From the top, all visible without scrolling:
 
-- **Calendar:** today's date and the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Not connected: a link to Settings → Mail & Calendar.
+- **Under the greeting:** the next event or reminder today.
+- **Finish setting up:** one card with what isn't set up yet (Mail & Calendar, the vault); "Not now" hides it for good.
+- **Calendar:** the next two events still to come (Google Calendar, read when the start screen opens, at most every 5 minutes). Click to ask about your day. Shown once Google Calendar is connected.
 - **Reminders:** the timers and reminders that are running. **+** adds one (text, day within the next week, time); the circle marks it done and removes it. Timers count down.
 - **Quick buttons:** Screen, Voice, Document and Write (only the ones this mode supports).
 - **Weather**, small: one line with the temperature, place, conditions, today's high and low, and the next 3 days. Click it to ask about tomorrow. The arrow opens the full tile (and closes it again); the choice is remembered on this computer.
@@ -203,7 +206,7 @@ Each step costs one more short round of the model (a few seconds on a Mac mini).
 
 ### Templates
 
-Saved prompts you pick for a question: type **/** in the message box, or use the template button next to it, and the chosen one shows as a chip. It applies to the next question, typed or spoken. A template has short instructions, an optional example (what you give it and the answer you want; small models follow an example better than a list of rules), an answer length, and whether to take a screenshot when chosen. Five starter templates are included; **Settings → Templates** adds, edits and deletes them. The template's text goes in front of that one question, so the system prompt stays the same and the engine keeps its cache. Stored in `data/templates.json` on the drive (not encrypted). There is no per-template model choice: changing the model means loading another file from the drive, which takes long enough to cancel out the gain.
+Saved prompts you pick for a question: type **/** in the message box, or use **+ → Template** next to it, and the chosen one shows as a chip. It applies to the next question, typed or spoken. A template has short instructions, an optional example (what you give it and the answer you want; small models follow an example better than a list of rules), an answer length, and whether to take a screenshot when chosen. Five starter templates are included; **Settings → Templates** adds, edits and deletes them. The template's text goes in front of that one question, so the system prompt stays the same and the engine keeps its cache. Stored in `data/templates.json` on the drive (not encrypted). There is no per-template model choice: changing the model means loading another file from the drive, which takes long enough to cancel out the gain.
 
 ### Skills (Settings → Skills)
 
@@ -436,7 +439,7 @@ To use Aeva while away from home, with the computer (for example a Mac mini) lef
 
 ### Mail & Calendar (Settings → Mail & Calendar)
 
-A **morning summary** of your Gmail and today's Google Calendar, ready at a time you choose (7:00 by default). The summary is laid out as widgets: small tiles at the top (the weather and a count for each section; a tap jumps to it), then a card per section. Each card has a **×** to close it once read, and **Clear all** closes them all; closed cards stay hidden until the next summary is made, and "Show closed widgets" brings them back (remembered in this window only). The start screen shows a card for it (Set up, Making…, the counts with Open, or Make now), and the sunrise button at the top opens it at any time; a blue dot on it means a new one is ready, and a notification says so (counts only, never mail content, since it can show on a locked screen). With the calendar connected, the start screen suggests "What's on my calendar today?". Settings shows what is connected on the Mail & Calendar row.
+A **morning summary** of your Gmail and today's Google Calendar, ready at a time you choose (7:00 by default). The summary is laid out as widgets: small tiles at the top (the weather and a count for each section; a tap jumps to it), then a card per section. Each card has a **×** to close it once read, and **Clear all** closes them all; closed cards stay hidden until the next summary is made, and "Show closed widgets" brings them back (remembered in this window only). The start screen shows a card for it (Set up, Making…, the counts with Open, or Make now), and **… → Morning summary** at the top opens it at any time; a blue dot on it means a new one is ready, and a notification says so (counts only, never mail content, since it can show on a locked screen). With the calendar connected, the start screen suggests "What's on my calendar today?". Settings shows what is connected on the Mail & Calendar row.
 
 | Section | What goes there |
 |---|---|

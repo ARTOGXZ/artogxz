@@ -85,7 +85,7 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     // Aeva sees it with a question and fixes it in place.
     let r = await ask(win, 'fix my code');
     assert.match(r.text, /<work_doc name="code\.js"/);
-    assert.match(r.html, /Wrote “code\.js” in the Work tab/);
+    assert.match(r.html, /code\.js[\s\S]*Made in the Work tab/);
     assert.ok(!/retrun/.test(r.html), 'the document is not shown in the chat');
     s = await W(win);
     assert.strictEqual(s.docs[0].text, '// fixed by Aeva\nfunction add(a, b) {\n  return a + b;\n}', 'code fence taken off, replaced');
@@ -171,14 +171,14 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     assert.match(r.text, /\[\[project: General\]\]/, 'Aeva is told the project even with the tab closed or open');
     await win.evaluate(() => document.querySelector('#bw-modes [data-mode=work]').click());
     await win.evaluate(() => setWorkSub('docs'));
-    const sel = '#work-projects select';
+    const sel = '#work-bar select';
     await win.selectOption(sel, '+');
-    await win.fill('#work-projects input', 'Kitchen');
-    await win.press('#work-projects input', 'Enter');
-    let p = await win.evaluate(() => ({ name: (curProject() || {}).name, docs: projDocs().length, label: document.querySelector('#work-projects select').selectedOptions[0].textContent }));
+    await win.fill('#work-bar input', 'Kitchen');
+    await win.press('#work-bar input', 'Enter');
+    let p = await win.evaluate(() => ({ name: (curProject() || {}).name, docs: projDocs().length, label: document.querySelector('#work-bar select').selectedOptions[0].textContent }));
     assert.deepStrictEqual(p, { name: 'Kitchen', docs: 0, label: 'Kitchen' });
-    await win.click('#work-projects .work-more-btn');
-    await win.click('#work-projects .work-menu button:has-text("New folder")');
+    await win.click('#work-bar .work-more-btn');
+    await win.click('#work-bar .work-menu button:has-text("New folder")');
     await win.fill('#work-projects .work-folders input', 'Recipes');
     await win.press('#work-projects .work-folders input', 'Enter');
     await win.click('#work-body .work-start .btn'); // New note, into Recipes
@@ -241,7 +241,7 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     r = await ask(win, 'continue the kitchen project with a shopping list');
     p = await win.evaluate(() => ({ project: (curProject() || {}).name, doc: docPath(activeDoc()) }));
     assert.deepStrictEqual(p, { project: 'Kitchen', doc: 'Shopping.md' });
-    await win.selectOption('#work-projects select', { label: 'Rain' });
+    await win.selectOption('#work-bar select', { label: 'Rain' });
     r = await ask(win, 'continue the Rain project: scene 2');
     p = await win.evaluate(() => ({ project: (curProject() || {}).name, doc: docPath(activeDoc()) }));
     assert.deepStrictEqual(p, { project: 'Rain', doc: 'Scenes/Scene 2.md' });
@@ -352,13 +352,13 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     ok('text documents keep versions (before Aeva\'s changes, and saved ones); an earlier one can be read and used again');
 
     // Search every project; a result opens its document in its project.
-    await win.fill('#work-projects .work-search', 'violets blue');
+    await win.fill('#work-bar .work-search', 'violets blue');
     await win.waitForSelector('#work-body .work-result');
     p = await win.evaluate(() => ({ n: document.querySelectorAll('#work-body .work-result').length, first: $('#work-body .work-result b').textContent, where: $('#work-body .work-result .where').textContent, mark: $('#work-body .work-result mark').textContent }));
     assert.deepStrictEqual(p, { n: 1, first: 'Poem.md', where: 'Kitchen', mark: 'violets' });
     if (process.env.SHOTS) await win.screenshot({ path: `${process.env.SHOTS}/work-search.png` });
     await win.click('#work-body .work-result');
-    p = await win.evaluate(() => ({ project: curProject().name, doc: docPath(activeDoc()), search: workSearch, box: $('#work-projects .work-search').value }));
+    p = await win.evaluate(() => ({ project: curProject().name, doc: docPath(activeDoc()), search: workSearch, box: $('#work-bar .work-search').value }));
     assert.deepStrictEqual(p, { project: 'Kitchen', doc: 'Poem.md', search: '', box: '' });
     ok('search finds words in every project\'s documents; a result opens the document in its project');
 

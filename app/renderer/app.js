@@ -1,5 +1,5 @@
 'use strict';
-/* global PaiMood, PaiFileTags, workStream, PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
+/* global aevaExplains, explainError, clearSettingsSearch, PaiMood, PaiFileTags, workStream, PaiCompact, workContext, workApply, workDecorate, PaiWorkTags, enrollNoSpeech, renderSpeakerBox, enrollPiece, PaiMessageTags, messageCards, renderActivityPage, renderAutomationsPage, PaiIncognito, PaiVoiceConfirm, renderBrowserPage, PaiMath, pai, calendarCards, draftCards, renderSkillsPage, renderSelfTestPage, renderBackupPage, renderDevicesPage, PaiDraftTags, renderAccountsPage, renderNetworkPage, briefState, PaiMedia, PaiPoints, PaiMemTags, PaiSearchTags, PaiSpeech, speaker, marked, DOMPurify,
    openVault, openVaultItem, closeViewer, renderVault, vaultDrop */
 
 const $ = (sel) => document.querySelector(sel);
@@ -154,6 +154,8 @@ function showPointsOnScreen(screen, points) {
 
 // ---------- toasts: short, transient messages that keep the chat clean ----------
 function toast(text, kind = 'info', ms) {
+  // Something she can explain: she says what to do about it instead (ui-extras.js).
+  if (kind === 'error' && typeof aevaExplains === 'function' && aevaExplains(text)) return;
   const t = el('div', `toast ${kind}`);
   t.innerHTML = `<svg class="t-ico" viewBox="0 0 24 24">${ICONS[{ error: 'warn', warn: 'warn', ok: 'check' }[kind] || 'info']}</svg>`;
   t.append(el('span', null, text));
@@ -223,6 +225,8 @@ function renderTorSetting() {
   else if (t.state === 'starting') status = `Connecting to Tor… ${t.progress || 0}%. Searches wait until it is connected.`;
   else if (t.state === 'error') status = `Tor isn't working: ${t.error} Searches and weather are refused until it is.`;
   else status = 'Tor starts when web search or weather is on.';
+  // What it is doing now shows without opening the note: a refusal or a problem must not be hidden.
+  $('#tor-lead').textContent = t.forced || settings.hideIp === true ? `Hide my IP address: ${status}` : 'Hide my IP address is off: sites see this computer\'s address.';
   $('#tor-note').textContent = `${status} With it on, searches, the pages Aeva reads and the weather go through Tor, so those sites don't see your IP address; it adds a few seconds, and some sites refuse Tor. Your location isn't found from the IP address then: set your city in Location & weather. Mail and Calendar don't use Tor.`;
 }
 
@@ -273,6 +277,7 @@ function applyState(s) {
   $('#error-text').hidden = !err;
   $('#error-actions').hidden = !err;
   $('#error-text').textContent = s.error || '';
+  if (err && typeof explainError === 'function') { const x = explainError(s.error || ''); if (x) $('#loading-sub').textContent = x.say; }
 
   const f = s.features || {};
   const ready = s.phase === 'ready';
@@ -338,6 +343,7 @@ function updateVaultButton() {
   const v = app.vault || {};
   const b = $('#btn-vault');
   b.classList.toggle('open', Boolean(v.unlocked));
+  $('#menu-vault').textContent = !v.exists ? 'Set up' : v.unlocked ? 'Unlocked' : 'Locked';
   b.title = !v.exists ? 'Private vault: not set up' : v.unlocked ? 'Private vault: unlocked' : 'Private vault: locked';
 }
 
@@ -380,18 +386,13 @@ const calendarOn = () => Boolean(app.accounts && app.accounts.calendar && settin
 
 // The start screen's morning summary card: set up, being made, ready, or coming.
 function briefCard() {
-  const acc = app.accounts || {};
   const b = app.brief || {};
   const card = el('div', 'brief-card');
   const ico = el('span', 'ico');
   ico.innerHTML = svg('sunrise');
   const text = el('div', 'txt');
   let button = null;
-  if (!acc.gmail && !acc.calendar) {
-    text.append(el('strong', null, 'Morning summary'), el('span', null, 'Your important mail, jobs, deliveries and calendar, ready each morning.'));
-    button = el('button', 'btn ghost', 'Set up');
-    button.onclick = () => openSettings('accounts');
-  } else if (b.running) {
+  if (b.running) {
     text.append(el('strong', null, 'Making your morning summary…'), el('span', null, b.progress || ''));
   } else if (b.locked) {
     // Mail and calendar: only with the vault unlocked.
@@ -417,6 +418,46 @@ function briefCard() {
   card.append(ico, text);
   if (button) card.append(button);
   return card;
+}
+
+// What is left to set up, in one card at the end of the start screen (nothing left, or "Not now": no card).
+function setupCard() {
+  try { if (localStorage.getItem('aeva.setupHidden') === '1') return null; } catch { /* storage off */ }
+  const acc = app.accounts || {};
+  const todo = [];
+  if (!acc.gmail && !acc.calendar) todo.push(['mail', 'Mail & Calendar', 'Your day and a morning summary', () => openSettings('accounts')]);
+  if (!(app.vault || {}).exists) todo.push(['lock', 'Private vault', 'Memories and files, encrypted', () => openVault()]);
+  if (!todo.length) return null;
+  const card = el('div', 'setup-card');
+  const head = el('div', 'setup-head');
+  const later = el('button', 'linkish', 'Not now');
+  later.title = 'Hide this. Everything is also in Settings.';
+  later.onclick = () => { try { localStorage.setItem('aeva.setupHidden', '1'); } catch { /* storage off */ } card.remove(); };
+  head.append(el('strong', null, 'Finish setting up'), later);
+  card.append(head);
+  for (const [icon, name, why, run] of todo) {
+    const b = el('button', 'setup-row');
+    const ico = el('span', 'n-ico');
+    ico.innerHTML = svg(icon);
+    const t = el('span', 'txt');
+    t.append(el('b', null, name), el('span', null, why));
+    b.append(ico, t, el('span', 'go', 'Set up'));
+    b.onclick = run;
+    card.append(b);
+  }
+  return card;
+}
+
+// Under the greeting: the next event or reminder today, or where Aeva runs when there is none.
+function nextUp() {
+  const now = Date.now();
+  const list = [];
+  for (const t of app.timers || []) if (t.kind !== 'timer' && t.due) list.push({ at: t.due, what: t.text || 'Reminder' });
+  const events = (calendarOn() && calToday.data && calToday.data.events) || [];
+  for (const e of events) if (!e.allDay) list.push({ at: new Date(e.start).getTime(), what: e.title });
+  const next = list.filter((x) => x.at > now && dayKey(new Date(x.at)) === dayKey(new Date())).sort((x, y) => x.at - y.at)[0];
+  if (next) return `Next: ${next.what}, ${fmt({ hour: 'numeric', minute: '2-digit' }, new Date(next.at))}`;
+  return `Running privately on this ${app.hw ? app.hw.identity.name : 'computer'}`;
 }
 
 // ---------- start screen: widgets ----------
@@ -631,10 +672,11 @@ async function loadCalendar(force) {
 }
 
 function calendarWidget() {
-  const now = new Date();
   const w = el('button', 'widget w-cal');
   const head = el('div', 'w-cal-head');
-  head.append(el('div', 'w-dow', fmt({ weekday: 'long' }, now).toUpperCase()), el('div', 'w-date', fmt({ day: 'numeric' }, now)));
+  const ico = el('span', 'w-rem-ico w-cal-ico'); // the date is in the greeting above
+  ico.innerHTML = svg('calendar');
+  head.append(ico, el('span', 'w-title', 'Today'));
   w.append(head);
   const list = el('div', 'w-events');
   if (!calendarOn()) {
@@ -792,6 +834,8 @@ function refreshWidgets(force) {
   if (date) date.textContent = fmt({ weekday: 'long', day: 'numeric', month: 'long' }, now);
   const hi = $('#w-greeting');
   if (hi) hi.textContent = greeting();
+  const up = $('#w-next');
+  if (up) { up.textContent = nextUp(); up.title = up.textContent; }
   const minute = Math.floor(Date.now() / 60000);
   const parts = {
     weather: [weatherWidget, [app.live && app.live.internet, app.live && app.live.location, app.live && app.live.weather]],
@@ -821,9 +865,10 @@ function renderWelcome() {
 
   const hello = el('div', 'hello');
   const left = el('div', 'hello-l');
-  left.append(el('div', 'today', ''), el('h3', null, greeting()), el('div', 'sub', `Running privately on this ${app.hw.identity.name}`));
+  left.append(el('div', 'today', ''), el('h3', null, greeting()), el('div', 'sub', ''));
   left.firstChild.id = 'w-today';
   left.children[1].id = 'w-greeting';
+  left.children[2].id = 'w-next';
   const clockEl = el('div', 'big-clock');
   clockEl.id = 'w-clock';
   hello.append(left, clockEl);
@@ -833,26 +878,32 @@ function renderWelcome() {
   grid.id = 'widgets';
   // Calendar and reminders first, then the quick buttons, then a small weather tile:
   // all visible without scrolling.
-  for (const id of ['cal', 'rem', 'weather']) {
+  // The calendar has a tile once it is connected; until then it is in "Finish setting up".
+  const hasCal = Boolean(app.accounts && app.accounts.calendar);
+  grid.classList.toggle('no-cal', !hasCal);
+  for (const id of hasCal ? ['cal', 'rem', 'weather'] : ['rem', 'weather']) {
     if (id === 'weather') grid.append(quickActions(f));
     const slot = el('div', `slot slot-${id}`);
     slot.dataset.slot = id;
     grid.append(slot);
   }
   w.append(grid);
-  w.append(briefCard());
+  const acc = app.accounts || {};
+  if (acc.gmail || acc.calendar) w.append(briefCard());
 
   const v = app.vault || {};
-  if (!v.exists || !v.unlocked) {
+  if (v.exists && !v.unlocked) {
     const row = el('div', 'notice-row');
     const ico = el('span', 'n-ico');
     ico.innerHTML = svg('lock');
-    row.append(ico, el('span', null, v.exists ? 'Your private vault is locked. Unlock it to use memories and see your last chat.' : 'Keep memories, notes and private files in an encrypted vault.'));
-    const b = el('button', 'btn ghost', v.exists ? 'Unlock' : 'Set up');
+    row.append(ico, el('span', null, 'Your private vault is locked. Unlock it to use memories and see your last chat.'));
+    const b = el('button', 'btn ghost', 'Unlock');
     b.onclick = () => openVault();
     row.append(b);
     w.append(row);
   }
+  const setup = setupCard();
+  if (setup) w.append(setup);
   const hk = app.hotkeys && app.hotkeys.toggle;
   if (hk && hk.ok) {
     const hint = el('div', 'hint');
@@ -915,6 +966,7 @@ function renderMessage(m, animate = false) {
     if (r.points.length && m.screen) pointsByLink.set(wrap, { points: r.points, screen: m.screen });
     if (m.memory) memoryByLink.set(wrap, m.memory);
     svgDecorate(b);
+    if (typeof workDecorate === 'function') workDecorate(b);
     wrap.append(b);
     addMeta(wrap, m);
   }
@@ -2173,6 +2225,7 @@ async function openSettings(page) {
   }
   $('#sheet-settings').classList.toggle('limited', locked);
   navStack.length = 1;
+  if (typeof clearSettingsSearch === 'function') clearSettingsSearch();
   if (page && page !== 'root') navStack.push(page);
   refreshSettings();
   showPage(navStack[navStack.length - 1]);

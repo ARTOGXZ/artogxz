@@ -14,8 +14,9 @@
   --separator: rgba(84, 84, 88, 0.6);
   --hairline: rgba(255, 255, 255, 0.08);
   --text: #ffffff;
-  --text-2: rgba(235, 235, 245, 0.6);
-  --text-3: rgba(235, 235, 245, 0.3);
+  --text-2: rgba(235, 235, 245, 0.72);
+  --text-3: rgba(235, 235, 245, 0.58); /* still text: at least 4.5:1 on every surface */
+  --mark: rgba(235, 235, 245, 0.3); /* chevrons, dots, empty circles */
   --accent: #0a84ff;
   --accent-soft: rgba(10, 132, 255, 0.18);
   --on-accent: #ffffff;
@@ -57,8 +58,9 @@
     --separator: rgba(60, 60, 67, 0.29);
     --hairline: rgba(0, 0, 0, 0.08);
     --text: #000000;
-    --text-2: rgba(60, 60, 67, 0.6);
-    --text-3: rgba(60, 60, 67, 0.3);
+    --text-2: rgba(60, 60, 67, 0.86);
+    --text-3: rgba(60, 60, 67, 0.78);
+    --mark: rgba(60, 60, 67, 0.3);
     --accent: #007aff;
     --accent-soft: rgba(0, 122, 255, 0.12);
     --green: #34c759;
@@ -372,7 +374,7 @@ body:not(.motion-off) .msg.enter { animation: msg-in var(--t-med) var(--ease-out
 .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: var(--fill-2); color: var(--text-2); }
 .thinking { font-size: 12px; color: var(--text-2); border-left: 2px solid var(--fill); padding-left: 8px; margin-bottom: 6px; white-space: pre-wrap; max-height: 110px; overflow: auto; }
 .typing { display: inline-flex; gap: 4px; padding: 8px 2px; }
-.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+.typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--mark); }
 body:not(.motion-off) .typing i { animation: typing 1.1s ease-in-out infinite; }
 .typing i:nth-child(2) { animation-delay: 0.15s; }
 .typing i:nth-child(3) { animation-delay: 0.3s; }
@@ -561,7 +563,7 @@ body.calm [class*="fx-"] { animation-play-state: paused; } /* app.js calmDown */
 .w-rem-row { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; border-top: 0.5px solid var(--separator); transition: opacity var(--t-med); }
 .w-rem-row:first-child { border-top: 0; }
 .w-rem-row.done { opacity: 0.35; }
-.w-check { width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--text-3); background: none; padding: 0; cursor: pointer; flex: none; }
+.w-check { width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--mark); background: none; padding: 0; cursor: pointer; flex: none; }
 .w-check:hover { border-color: var(--orange); }
 .w-rem-row.done .w-check { background: var(--orange); border-color: var(--orange); box-shadow: inset 0 0 0 2.5px var(--widget-solid); }
 .w-rem-txt { min-width: 0; }
@@ -716,8 +718,8 @@ body:not(.motion-off) .page.pop { animation: page-pop var(--t-slow) var(--ease) 
 
 /* grouped lists, like iOS Settings */
 .group { background: var(--cell); border-radius: var(--r-group); overflow: hidden; margin: 0 0 18px; }
-.group-title { margin: 0 0 6px 14px; font-size: 11.5px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.02em; }
-.footnote { margin: -12px 14px 18px; font-size: 11.5px; color: var(--text-2); line-height: 1.4; }
+.group-title { margin: 0 0 6px 14px; font-size: 12px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.02em; }
+.footnote { margin: -12px 14px 18px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
 .footnote:empty { display: none; }
 .cell {
   position: relative; display: flex; align-items: center; gap: 11px; width: 100%; min-height: 44px; padding: 8px 14px;
@@ -729,7 +731,7 @@ body:not(.motion-off) .page.pop { animation: page-pop var(--t-slow) var(--ease) 
 .cell .label { flex: 1; min-width: 0; }
 .cell .value { color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
 .cell.link { cursor: pointer; }
-.cell.link::after { content: ""; width: 6px; height: 6px; border-right: 2px solid var(--text-3); border-top: 2px solid var(--text-3); transform: rotate(45deg); margin: 0 3px 0 2px; flex: none; }
+.cell.link::after { content: ""; width: 6px; height: 6px; border-right: 2px solid var(--mark); border-top: 2px solid var(--mark); transform: rotate(45deg); margin: 0 3px 0 2px; flex: none; }
 .cell.link:hover, button.cell:hover { background: var(--cell-press); }
 button.cell { cursor: pointer; }
 .cell.accent .label { color: var(--accent); }
@@ -971,7 +973,7 @@ button.bs-refresh.spin svg { animation: bs-spin 1s linear infinite; }
 .bs-fold-head { display: flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; user-select: none; margin-bottom: 7px; }
 .bs-fold-head::-webkit-details-marker { display: none; }
 .bs-fold-head .bs-title { margin-bottom: 0; }
-.bs-fold-head::after { content: ''; width: 6px; height: 6px; border-right: 2px solid var(--text-3); border-bottom: 2px solid var(--text-3); transform: rotate(-45deg); transition: transform var(--t-fast); margin-left: 2px; }
+.bs-fold-head::after { content: ''; width: 6px; height: 6px; border-right: 2px solid var(--mark); border-bottom: 2px solid var(--mark); transform: rotate(-45deg); transition: transform var(--t-fast); margin-left: 2px; }
 .bs-fold[open] > .bs-fold-head::after { transform: rotate(45deg); }
 .bs-fold-kinds { flex: 1; min-width: 0; text-align: right; font-size: 12px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Widgets: each section is a rounded card with its title inside. */
@@ -1233,7 +1235,7 @@ html.swapping *, html.swapping *::before, html.swapping *::after { transition: n
 .bw-modes { display: flex; flex: none; background: var(--fill-2); border-radius: 8px; padding: 2px; gap: 2px; margin-right: 4px; }
 .bw-modes button { border: 0; background: transparent; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; font-weight: 500; color: var(--text); cursor: pointer; }
 .bw-modes button.on { background: var(--elevated); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 0 0 0.5px var(--hairline); font-weight: 600; }
-body.work-mode #browser-bar > :not(#bw-modes):not(#work-sub):not(#bw-close) { display: none; }
+body.work-mode #browser-bar > :not(#bw-modes):not(#work-sub):not(#work-bar):not(#bw-close) { display: none; }
 body.work-mode #bw-close { margin-left: auto; }
 body.work-mode #browser-view, body.work-mode #bw-bookmarks, body.work-mode #bw-downloads, body.work-mode #bw-working { display: none !important; }
 #work-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0 6px 6px; }

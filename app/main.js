@@ -2933,7 +2933,7 @@ ipcMain.handle('work:toVault', async (_e, { name, text, folder } = {}) => {
   const f = String(folder || 'Work').replace(/\\/g, '/');
   const top = /^Drawings(\/|$)/.test(f) ? f : /^Work(\/|$)/.test(f) ? f : 'Work';
   const path0 = FileTags.cleanPath(`${top}/${String(name || 'Untitled.txt')}`);
-  if (!vault.exists()) return { ok: false, message: 'Set up the vault first (the lock button at the top).' };
+  if (!vault.exists()) return { ok: false, message: 'Set up the vault first (the … menu at the top, then Private vault).' };
   if (!vault.unlocked) return { ok: false, message: 'Unlock the vault first.' };
   const r = await vaultFiles.apply({ op: 'file', path: path0, text: String(text || '') });
   if (r.ok) publish({ vault: vaultState(), brief: briefStatus() });
@@ -3476,7 +3476,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (local && !template && isMailCheck(questionText)) {
       const say = (t) => { reply({ type: 'delta', content: t }); reply({ type: 'done', memory: [], sources: [], actions: [], drafts: [], waitMs: Date.now() - startedAt }); };
       if (!accounts.get('gmail')) { say('Gmail isn\'t connected, so I can\'t check it. Connect it in Settings → Mail & Calendar (it takes an app password), and "check mail" will show your inbox here.'); return; }
-      if (briefLocked()) { say('Your mail is private, so I check it only while your vault is unlocked. Unlock it (the lock button at the top), then ask again.'); return; }
+      if (briefLocked()) { say('Your mail is private, so I check it only while your vault is unlocked. Unlock it (the … menu at the top, then Private vault), then ask again.'); return; }
       try {
         const mails = await mailbox.recent(8);
         mailboxUids.clear();
@@ -3948,7 +3948,7 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
   let memoryBlock = '';
   let notes = '';
   if (useMemory && !vault.exists()) {
-    memoryBlock = 'Memory: the user has not set up their private vault yet, so you cannot remember or save anything. If they ask you to remember or save something, tell them to set up the vault with the lock button at the top of the chat.';
+    memoryBlock = 'Memory: the user has not set up their private vault yet, so you cannot remember or save anything. If they ask you to remember or save something, tell them to set up the vault with the … menu at the top, then Private vault of the chat.';
   } else if (useMemory) {
     try {
       memoryBlock = await memory.promptBlock(plan.tierId);
@@ -3988,7 +3988,7 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
   // the vault may be shared with this AI) what is there, with the text of files the question names.
   if (!(local && incognito) && vault.exists()) {
     if (!vault.unlocked) {
-      memoryBlock = [memoryBlock, 'Files in the vault: the vault is locked, so you can\'t save or change files there now. If the user asks you to save or change a file, tell them to unlock the vault (the lock button at the top) and ask again.'].filter(Boolean).join('\n');
+      memoryBlock = [memoryBlock, 'Files in the vault: the vault is locked, so you can\'t save or change files there now. If the user asks you to save or change a file, tell them to unlock the vault (the … menu at the top, then Private vault) and ask again.'].filter(Boolean).join('\n');
     } else {
       try {
         const small = !useCloud && plan.tier.contextTokens < 8192;

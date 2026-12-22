@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'">
   <title>Aeva</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="ui-extras.css">
 </head>
 <body class="mode-orb motion-reduced">
   <!-- Collapsed: a small orb that stays on top of everything -->
@@ -78,6 +79,7 @@
       </form>
       <button class="icon" id="bw-view" aria-label="Show as on a phone" title="Show as on a phone" aria-pressed="false"><svg class="i-desktop" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="1.5"/><path d="M9 19.5h6M12 16v3.5"/></svg><svg class="i-phone" viewBox="0 0 24 24"><rect x="7.5" y="3.5" width="9" height="17" rx="2"/><path d="M11 17.5h2"/></svg></button>
       <button class="icon" id="bw-dl" aria-label="Downloads" title="Downloads" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg><span id="bw-dl-badge" hidden></span></button>
+      <div id="work-bar"></div>
       <button class="icon" id="bw-close" aria-label="Close this pane" title="Close this pane"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
     </div>
     <div id="bw-bookmarks" hidden aria-label="Bookmarks"></div>
@@ -101,10 +103,15 @@
         </div>
       </div>
       <div class="actions">
-        <button class="icon" id="btn-brief" aria-label="Morning summary" title="Morning summary"><svg viewBox="0 0 24 24"><path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/></svg><span class="brief-dot" id="brief-badge" hidden></span></button>
-        <button class="icon" id="btn-vault" aria-label="Private vault"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path class="shackle" d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></button>
         <button class="icon" id="btn-new" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12.5 4.5H7a2.5 2.5 0 0 0-2.5 2.5v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-5.5"/><path d="M17.8 3.7a1.6 1.6 0 0 1 2.3 2.3L12.6 13.5 9.5 14.5l1-3.1z"/></svg></button>
         <button class="icon" id="btn-settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+        <div class="pop-wrap">
+          <button class="icon" id="btn-more" aria-label="More: morning summary, private vault" title="More" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></g></svg></button>
+          <div class="pop-menu" id="more-menu" role="menu" aria-label="More" hidden>
+            <button class="mi" role="menuitem" id="btn-brief" aria-label="Morning summary" title="Morning summary"><svg viewBox="0 0 24 24"><path d="M2.5 16.5h19M7 20.5h10"/><path d="M5.8 16.5a6.2 6.2 0 0 1 12.4 0"/><path d="M12 3v3M4.9 6.4l1.8 1.8M19.1 6.4l-1.8 1.8"/></svg><span class="brief-dot" id="brief-badge" hidden></span><span class="mi-label">Morning summary</span></button>
+            <button class="mi" role="menuitem" id="btn-vault" aria-label="Private vault"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path class="shackle" d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg><span class="mi-label">Private vault</span><span class="mi-value" id="menu-vault"></span></button>
+          </div>
+        </div>
         <button class="icon" id="btn-back" aria-label="Send to back" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="10" height="10" rx="2" stroke-dasharray="2.4 2.2"/><rect x="9" y="9" width="11" height="11" rx="2" fill="currentColor" fill-opacity="0.25"/></svg></button>
         <button class="icon" id="btn-collapse" aria-label="Minimise (Esc)"><svg viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
       </div>
@@ -112,6 +119,8 @@
     <div id="incognito-bar" hidden><span>🕶️ Incognito: nothing is saved, remembered or learned</span><button class="btn ghost" id="incognito-exit">Exit</button></div>
 
     <div id="liveline" hidden></div>
+    <!-- What Aeva says herself: the tour, and what to do when something goes wrong (ui-extras.js) -->
+    <div id="aeva-says" role="status" hidden></div>
     <main id="messages" aria-live="polite"></main>
     <div id="toasts" aria-live="polite"></div>
 
@@ -132,9 +141,14 @@
       <div id="tpl-menu" role="listbox" aria-label="Templates" hidden></div>
       <div id="attachments"></div>
       <div id="composer">
-        <button class="icon tool" id="btn-screen" aria-label="Ask about my screen"><svg viewBox="0 0 24 24"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="2.6"/></svg></button>
-        <button class="icon tool" id="btn-template" aria-label="Templates" title="Templates (or type / )"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg></button>
-        <button class="icon tool" id="btn-attach" aria-label="Attach a file"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <div class="pop-wrap">
+          <button class="icon tool" id="btn-plus" aria-label="Add your screen, a file or a template" title="Add your screen, a file or a template" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+          <div class="pop-menu up" id="plus-menu" role="menu" aria-label="Add" hidden>
+            <button class="mi" role="menuitem" id="btn-screen" aria-label="Ask about my screen"><svg viewBox="0 0 24 24"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><circle cx="12" cy="12" r="2.6"/></svg><span class="mi-label">My screen</span></button>
+            <button class="mi" role="menuitem" id="btn-attach" aria-label="Attach a file"><svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/></svg><span class="mi-label">File</span></button>
+            <button class="mi" role="menuitem" id="btn-template" aria-label="Templates" title="Templates (or type / )"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg><span class="mi-label">Template</span><span class="mi-value">/</span></button>
+          </div>
+        </div>
         <button class="icon tool" id="btn-cloud" aria-pressed="false" aria-label="Ask the online AI" hidden><svg viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.2A3.5 3.5 0 0 0 7 18.5z"/></svg></button>
         <button class="icon tool" id="btn-speak" aria-pressed="false" aria-label="Speak answers"><svg class="i-on" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="i-off" viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
         <div class="field-wrap">
@@ -165,32 +179,46 @@
             <button class="cell accent" id="btn-unlock-settings"><span class="label">Unlock all settings…</span></button>
             <button class="cell danger" id="btn-quit-limited"><span class="label">Quit Aeva</span></button>
           </div>
+          <input type="search" id="set-search" class="field" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false">
+          <div id="set-results" hidden></div>
+          <div id="set-list">
+          <p class="group-title">Aeva</p>
+          <div class="group">
+            <button class="cell link" data-goto="voice"><span class="tile t-pink"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg></span><span class="label">Voice</span><span class="value" id="v-voice"></span></button>
+            <button class="cell link" data-goto="answers"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M4.5 6.5h15M4.5 12h10M4.5 17.5h12"/></svg></span><span class="label">Answers</span><span class="value" id="v-answers"></span></button>
+            <button class="cell link" data-goto="skills"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M9 4.5h6v3a3 3 0 0 1-6 0z"/><path d="M12 10.5V14M7.5 19.5h9M9 14h6l1.5 5.5h-9z"/></svg></span><span class="label">Skills</span><span class="value" id="v-skills"></span></button>
+            <button class="cell link" data-goto="templates"><span class="tile t-orange"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg></span><span class="label">Templates</span><span class="value" id="v-templates"></span></button>
+            <button class="cell link" data-goto="appearance"><span class="tile t-teal"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v15a7.5 7.5 0 0 0 0-15z" fill="currentColor"/></svg></span><span class="label">Appearance</span><span class="value" id="v-appearance"></span></button>
+          </div>
+          <p class="group-title">Privacy</p>
+          <div class="group">
+            <button class="cell link" id="row-vault"><span class="tile t-green"><svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg></span><span class="label">Private vault</span><span class="value" id="v-vault"></span></button>
+            <button class="cell link" data-goto="backup"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 17v2.5h14V17"/></svg></span><span class="label">Vault backup</span><span class="value" id="v-backup"></span></button>
+            <button class="cell link" data-goto="activity"><span class="tile t-gray"><svg viewBox="0 0 24 24"><path d="M4 12h4l2.5-6 3 12 2.5-6h4"/></svg></span><span class="label">Activity</span><span class="value" id="v-activity"></span></button>
+          </div>
+          <p class="group-title">Connections</p>
+          <div class="group">
+            <button class="cell link" data-goto="accounts"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></svg></span><span class="label">Mail &amp; Calendar</span><span class="value" id="v-accounts"></span></button>
+            <button class="cell link" data-goto="remote"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/></svg></span><span class="label">Phone &amp; iPad</span><span class="value" id="v-remote"></span></button>
+            <button class="cell link" data-goto="devices"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="11" rx="1.8"/><path d="M8.5 19.5h7M12 16.5v3"/></svg></span><span class="label">Devices</span><span class="value" id="v-devices"></span></button>
+            <button class="cell link" data-goto="cloud"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.2A3.5 3.5 0 0 0 7 18.5z"/></svg></span><span class="label">Online AI</span><span class="value" id="v-cloud"></span></button>
+            <button class="cell link" data-goto="browser"><span class="tile t-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span><span class="label">Browser</span><span class="value" id="v-browser"></span></button>
+            <button class="cell link" data-goto="location"><span class="tile t-orange"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="label">Location &amp; weather</span><span class="value" id="v-location"></span></button>
+          </div>
+          <p class="group-title">Tools</p>
+          <div class="group">
+            <button class="cell link" data-goto="automations"><span class="tile t-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9 3.5h6"/></svg></span><span class="label">Automations</span><span class="value" id="v-automations"></span></button>
+            <button class="cell link" data-goto="library"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M5 4.5h4v15H5zM10 4.5h4v15h-4zM15.2 5.2l3.8-1 3.6 13.8-3.8 1z"/></svg></span><span class="label">Knowledge library</span><span class="value" id="v-library"></span></button>
+            <button class="cell link" data-goto="shortcuts"><span class="tile t-gray"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17 10.5h.01M8 14h8"/></svg></span><span class="label">Keyboard shortcuts</span><span class="value" id="v-shortcuts"></span></button>
+          </div>
+          <p class="group-title">This computer</p>
           <div class="group">
             <button class="cell link" data-goto="device"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6"/></svg></span><span class="label">This device</span><span class="value" id="v-device"></span></button>
             <button class="cell link" data-goto="selftest"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span class="label">Check everything</span><span class="value" id="v-selftest"></span></button>
-            <button class="cell link" id="row-vault"><span class="tile t-green"><svg viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg></span><span class="label">Private vault</span><span class="value" id="v-vault"></span></button>
-            <button class="cell link" data-goto="backup"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 17v2.5h14V17"/></svg></span><span class="label">Vault backup</span><span class="value" id="v-backup"></span></button>
-          </div>
-          <div class="group">
-            <button class="cell link" data-goto="remote"><span class="tile t-blue"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.2"/><path d="M11 18h2"/></svg></span><span class="label">Phone &amp; iPad</span><span class="value" id="v-remote"></span></button>
-            <button class="cell link" data-goto="devices"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="11" rx="1.8"/><path d="M8.5 19.5h7M12 16.5v3"/></svg></span><span class="label">Devices</span><span class="value" id="v-devices"></span></button>
-            <button class="cell link" data-goto="accounts"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/></svg></span><span class="label">Mail &amp; Calendar</span><span class="value" id="v-accounts"></span></button>
-            <button class="cell link" data-goto="voice"><span class="tile t-pink"><svg viewBox="0 0 24 24"><path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2"/></svg></span><span class="label">Voice</span><span class="value" id="v-voice"></span></button>
-            <button class="cell link" data-goto="location"><span class="tile t-orange"><svg viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg></span><span class="label">Location &amp; weather</span><span class="value" id="v-location"></span></button>
-            <button class="cell link" data-goto="templates"><span class="tile t-orange"><svg viewBox="0 0 24 24"><rect x="4.5" y="4" width="15" height="16" rx="2.5"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></svg></span><span class="label">Templates</span><span class="value" id="v-templates"></span></button>
-            <button class="cell link" data-goto="activity"><span class="tile t-gray"><svg viewBox="0 0 24 24"><path d="M4 12h4l2.5-6 3 12 2.5-6h4"/></svg></span><span class="label">Activity</span><span class="value" id="v-activity"></span></button>
-            <button class="cell link" data-goto="automations"><span class="tile t-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9 3.5h6"/></svg></span><span class="label">Automations</span><span class="value" id="v-automations"></span></button>
-            <button class="cell link" data-goto="skills"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M9 4.5h6v3a3 3 0 0 1-6 0z"/><path d="M12 10.5V14M7.5 19.5h9M9 14h6l1.5 5.5h-9z"/></svg></span><span class="label">Skills</span><span class="value" id="v-skills"></span></button>
-            <button class="cell link" data-goto="browser"><span class="tile t-blue"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></span><span class="label">Browser</span><span class="value" id="v-browser"></span></button>
-            <button class="cell link" data-goto="cloud"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M7 18.5h10a4 4 0 0 0 .5-8 5.5 5.5 0 0 0-10.6 1.2A3.5 3.5 0 0 0 7 18.5z"/></svg></span><span class="label">Online AI</span><span class="value" id="v-cloud"></span></button>
-            <button class="cell link" data-goto="library"><span class="tile t-green"><svg viewBox="0 0 24 24"><path d="M5 4.5h4v15H5zM10 4.5h4v15h-4zM15.2 5.2l3.8-1 3.6 13.8-3.8 1z"/></svg></span><span class="label">Knowledge library</span><span class="value" id="v-library"></span></button>
-            <button class="cell link" data-goto="answers"><span class="tile t-indigo"><svg viewBox="0 0 24 24"><path d="M4.5 6.5h15M4.5 12h10M4.5 17.5h12"/></svg></span><span class="label">Answers</span><span class="value" id="v-answers"></span></button>
-            <button class="cell link" data-goto="shortcuts"><span class="tile t-gray"><svg viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="11" rx="2"/><path d="M7 10.5h.01M10.5 10.5h.01M14 10.5h.01M17 10.5h.01M8 14h8"/></svg></span><span class="label">Keyboard shortcuts</span><span class="value" id="v-shortcuts"></span></button>
-            <button class="cell link" data-goto="appearance"><span class="tile t-teal"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5v15a7.5 7.5 0 0 0 0-15z" fill="currentColor"/></svg></span><span class="label">Appearance</span><span class="value" id="v-appearance"></span></button>
-          </div>
-          <div class="group">
+            <button class="cell" id="btn-tour"><span class="label">Show the tour again</span></button>
             <button class="cell" id="btn-open-logs"><span class="label">Open logs</span></button>
             <button class="cell danger" id="btn-quit"><span class="label">Quit Aeva</span></button>
+          </div>
           </div>
           <p class="footnote">Everything you set here, and your chats, stay on the drive. Nothing is saved on this computer.</p>
         </div>
@@ -267,7 +295,7 @@
           <div class="group">
             <label class="cell"><span class="label">Use Aeva from my phone or iPad</span><input id="set-remote" type="checkbox" class="switch"></label>
           </div>
-          <p class="footnote">Your phone uses the AI on this computer, over your Wi-Fi or from anywhere with Tailscale (its settings show here once this is on). This computer has to be on and awake, with the drive plugged in.</p>
+          <details class="footnote more"><summary>Your phone uses the AI on this computer, which has to be on and awake. <span class="learn">Learn more</span></summary><p>Your phone uses the AI on this computer, over your Wi-Fi or from anywhere with Tailscale (its settings show here once this is on). This computer has to be on and awake, with the drive plugged in.</p></details>
           <div id="remote-body"></div>
         </div>
 
@@ -286,7 +314,7 @@
           <div class="segmented basic" id="set-unit" role="radiogroup">
             <button data-value="auto">Automatic</button><button data-value="C">°C</button><button data-value="F">°F</button>
           </div>
-          <p class="footnote">The time always comes from this computer. With internet on, your approximate city is looked up from your internet address (geojs.io or ipapi.co) and the weather comes from Open-Meteo. Your questions and chats are never sent anywhere.</p>
+          <details class="footnote more"><summary>Your approximate city is looked up from your internet address. Your chats are not part of that. <span class="learn">Learn more</span></summary><p>The time always comes from this computer. With internet on, your approximate city is looked up from your internet address (geojs.io or ipapi.co) and the weather comes from Open-Meteo. Your questions and chats are never sent anywhere.</p></details>
         </div>
 
         <div class="page" data-page="answers" data-title="Answers">
@@ -299,25 +327,25 @@
             <label class="cell"><span class="label">Check the web before answering facts</span><input id="set-factcheck" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Hide my IP address (Tor)</span><input id="set-hideip" type="checkbox" class="switch"></label>
           </div>
+          <details class="footnote more"><summary>For a web search, only the search words are sent. Your chats, files and memories stay on the drive. <span class="learn">Learn more</span></summary><p>For news, prices and other current facts, the AI can look things up. Only the search words go to DuckDuckGo (or Wikipedia), and the top pages are opened to read them. Your chats, files and memories stay on the drive. Each search is shown in the answer, with its sources. With &ldquo;Check the web before answering facts&rdquo;, a question about names, numbers, prices, dates, news or anything that may have changed is checked on the web before Aeva answers, instead of trusting the model&rsquo;s memory (a few seconds more; a spoken answer says &ldquo;Let me check.&rdquo;).</p></details>
+          <details class="footnote more"><summary><span id="tor-lead">Hide my IP address sends searches through Tor.</span> <span class="learn">Learn more</span></summary><p id="tor-note"></p></details>
           <div class="group">
             <label class="cell"><span class="label">Summarize long chats</span><input id="set-compact-chats" type="checkbox" class="switch"></label>
           </div>
-          <p class="footnote">When a chat gets longer than the AI answering can read at once, that AI summarizes the older part and reads the summary instead, so names, decisions and open tasks aren&rsquo;t forgotten. The point depends on the AI: sooner with the model on this computer, much later with an online AI. You still see every message; a line marks where the summary begins. Off: the oldest messages are left out.</p>
-          <p class="footnote" id="tor-note"></p>
+          <details class="footnote more"><summary>Older messages in a long chat are read as a summary, so nothing important is forgotten. <span class="learn">Learn more</span></summary><p>When a chat gets longer than the AI answering can read at once, that AI summarizes the older part and reads the summary instead, so names, decisions and open tasks aren&rsquo;t forgotten. The point depends on the AI: sooner with the model on this computer, much later with an online AI. You still see every message; a line marks where the summary begins. Off: the oldest messages are left out.</p></details>
           <div class="group">
             <label class="cell"><span class="label">Let Aeva do things on this computer</span><input id="set-actions" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Open links in Aeva&rsquo;s browser</span><input id="set-links-aeva" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Ask before small tasks</span><input id="set-confirm-small" type="checkbox" class="switch"></label>
           </div>
+          <details class="footnote more"><summary>Aeva can open things, set reminders and control music. She can&rsquo;t delete or change your files. <span class="learn">Learn more</span></summary><p>Open apps, web pages and files in your home folder, find files by name, set timers and reminders, play or pause music and change the volume. Web pages and the links in the chat open in Aeva&rsquo;s browser next to the chat; switch that off to use your default browser. Nothing else: Aeva can't run other commands, delete or change files, or send anything. Each action is shown in the answer. Timers last while Aeva is running.</p></details>
+          <details class="footnote more"><summary>Small tasks run at once. Turn on &ldquo;Ask before small tasks&rdquo; to confirm every one. <span class="learn">Learn more</span></summary><p>Small tasks you ask for run at once: opening an app, a file, a site you named or a well-known one, a Shortcut you named, setting up a digest. Aeva still asks first for calendar changes, scheduled mails to other people, apps like Terminal, and anything while a web page, search result, attached file or mail is part of the answer (an instruction hidden in it could otherwise make her act). Turn this on to confirm every one.</p></details>
           <div class="group">
             <label class="cell"><span class="label">Know what I&rsquo;m doing</span><input id="set-awareness" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Heads-ups</span><input id="set-headsup" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Offer my usual</span><input id="set-suggest" type="checkbox" class="switch"></label>
           </div>
-          <p class="footnote">With &ldquo;Know what I&rsquo;m doing&rdquo;, every answer knows the app you&rsquo;re in (Mac: the app&rsquo;s name only, never what&rsquo;s in it), what Aeva did for you in the last half hour, when your next calendar event starts, the battery, and when you&rsquo;ve just come back to the computer. So &ldquo;close it&rdquo;, &ldquo;open that again&rdquo; or &ldquo;how do I do this&rdquo; just work. Ask &ldquo;what&rsquo;s on my screen?&rdquo; or &ldquo;what does this error mean?&rdquo; and she looks at the screen herself; say &ldquo;translate what I copied&rdquo; and she reads the clipboard. Nothing of this is saved. Heads-ups: Aeva tells you by herself 10 minutes before a calendar event and when the battery drops to 20% and 10%, and when you come back after an hour or more away she gives a short briefing (weather, what&rsquo;s left on your calendar, reminders), out loud when you&rsquo;re at the computer. &ldquo;Offer my usual&rdquo;: at the time you usually do something (open an app or a site, run a Shortcut, play music), she offers to do it; say &ldquo;yes&rdquo; or press Do it. Needs the vault open and &ldquo;Learn from how I use Aeva&rdquo; on.</p>
-          <p class="footnote">Small tasks you ask for run at once: opening an app, a file, a site you named or a well-known one, a Shortcut you named, setting up a digest. Aeva still asks first for calendar changes, scheduled mails to other people, apps like Terminal, and anything while a web page, search result, attached file or mail is part of the answer (an instruction hidden in it could otherwise make her act). Turn this on to confirm every one.</p>
-          <p class="footnote">Open apps, web pages and files in your home folder, find files by name, set timers and reminders, play or pause music and change the volume. Web pages and the links in the chat open in Aeva&rsquo;s browser next to the chat; switch that off to use your default browser. Nothing else: Aeva can't run other commands, delete or change files, or send anything. Each action is shown in the answer. Timers last while Aeva is running.</p>
-          <p class="footnote">For news, prices and other current facts, the AI can look things up. Only the search words go to DuckDuckGo (or Wikipedia), and the top pages are opened to read them. Your chats, files and memories stay on the drive. Each search is shown in the answer, with its sources. With &ldquo;Check the web before answering facts&rdquo;, a question about names, numbers, prices, dates, news or anything that may have changed is checked on the web before Aeva answers, instead of trusting the model&rsquo;s memory (a few seconds more; a spoken answer says &ldquo;Let me check.&rdquo;).</p>
+          <details class="footnote more"><summary>Aeva knows which app you&rsquo;re in and what she just did for you. Nothing of this is saved. <span class="learn">Learn more</span></summary><p>With &ldquo;Know what I&rsquo;m doing&rdquo;, every answer knows the app you&rsquo;re in (Mac: the app&rsquo;s name only, never what&rsquo;s in it), what Aeva did for you in the last half hour, when your next calendar event starts, the battery, and when you&rsquo;ve just come back to the computer. So &ldquo;close it&rdquo;, &ldquo;open that again&rdquo; or &ldquo;how do I do this&rdquo; just work. Ask &ldquo;what&rsquo;s on my screen?&rdquo; or &ldquo;what does this error mean?&rdquo; and she looks at the screen herself; say &ldquo;translate what I copied&rdquo; and she reads the clipboard. Nothing of this is saved. Heads-ups: Aeva tells you by herself 10 minutes before a calendar event and when the battery drops to 20% and 10%, and when you come back after an hour or more away she gives a short briefing (weather, what&rsquo;s left on your calendar, reminders), out loud when you&rsquo;re at the computer. &ldquo;Offer my usual&rdquo;: at the time you usually do something (open an app or a site, run a Shortcut, play music), she offers to do it; say &ldquo;yes&rdquo; or press Do it. Needs the vault open and &ldquo;Learn from how I use Aeva&rdquo; on.</p></details>
           <p class="group-title">Your preferences</p>
           <div class="group">
             <div class="cell stack"><textarea id="set-prefs" class="field prefs" rows="7" maxlength="2000" spellcheck="true" aria-label="Your preferences"></textarea></div>
@@ -374,7 +402,7 @@
             <label class="cell"><span class="label">Send to back</span><input id="set-back" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Background opacity</span><input id="set-opacity" type="range" min="0.6" max="1" step="0.01"></label>
           </div>
-          <p class="footnote">Send to back: Aeva stays behind your other windows until you call her (shortcut, her name, or a click on her), and goes back when you switch away. At 100% the panel is solid. Lower lets the screen behind show through; the text stays sharp.</p>
+          <details class="footnote more"><summary>Send to back keeps Aeva behind your other windows until you call her. <span class="learn">Learn more</span></summary><p>Send to back: Aeva stays behind your other windows until you call her (shortcut, her name, or a click on her), and goes back when you switch away. At 100% the panel is solid. Lower lets the screen behind show through; the text stays sharp.</p></details>
         </div>
       </div>
     </section>
@@ -448,5 +476,6 @@
   <script src="git-ui.js"></script>
   <script src="cloud-ui.js"></script>
   <script src="library-ui.js"></script>
+  <script src="ui-extras.js"></script>
 </body>
 </html>

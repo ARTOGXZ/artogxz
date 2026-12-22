@@ -1,0 +1,89 @@
+/* The panel's menus, Search settings, notes with Learn more, Work cards, the start screen's setup
+   card, Aeva's speech bubble (ui-extras.js), and the Work tab's single row of controls. */
+
+/* Long explanations are easier to read in the computer's own font; titles, labels and chat keep the terminal font. */
+body.font-terminal :is(.footnote, .w-note, .work-empty, .lockscreen p, .hero .muted, .setup-row .txt span, .brief-card .txt > span, .notice-row > span, #aeva-says p, .bs-foot, .git-note) {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
+::placeholder { color: var(--text-3); opacity: 1; }
+
+/* menus */
+.pop-wrap { position: relative; flex: none; -webkit-app-region: no-drag; }
+.pop-menu { position: absolute; z-index: 9; top: calc(100% + 6px); right: 0; min-width: 210px; padding: 5px; display: flex; flex-direction: column; gap: 1px;
+  border-radius: 12px; background: var(--elevated); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 0 0 0.5px var(--separator); }
+.pop-menu.up { top: auto; bottom: calc(100% + 8px); right: auto; left: 0; }
+.pop-menu[hidden] { display: none; }
+.mi { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 5px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.mi:hover:not(:disabled), .mi:focus-visible { background: var(--fill-2); }
+.mi:disabled { opacity: 0.45; cursor: default; }
+.mi svg { color: var(--text-2); }
+.mi-label { flex: 1; white-space: nowrap; }
+.mi-value { white-space: nowrap; color: var(--text-2); font-size: 12px; }
+#btn-brief .brief-dot { position: static; order: 3; }
+/* A new morning summary shows on the … button too. */
+#btn-more { position: relative; }
+.pop-wrap:has(#brief-badge:not([hidden])) #btn-more::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+/* settings */
+#set-search { width: 100%; margin: 2px 0 16px; }
+.found { animation: found 1.8s ease-out; }
+@keyframes found { 0%, 60% { background: var(--accent-soft); } }
+details.footnote > summary { list-style: none; cursor: pointer; border-radius: 4px; }
+details.footnote > summary::-webkit-details-marker { display: none; }
+details.footnote .learn { color: var(--accent); white-space: nowrap; }
+details.footnote[open] .learn { display: none; }
+details.footnote > p { margin: 6px 0 0; }
+details.footnote + details.footnote { margin-top: -10px; }
+
+/* start screen */
+.widgets.no-cal .slot-rem { grid-column: 1 / -1; }
+.widgets.no-cal .slot-rem .widget { min-height: 0; }
+.w-cal-head { display: flex; align-items: center; gap: 8px; }
+.w-cal-ico { background: var(--red); }
+#w-next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-card { padding: 11px 13px 6px; border-radius: 20px; background: var(--widget); box-shadow: var(--widget-shadow); }
+.setup-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+.setup-head .linkish { font-size: 12px; color: var(--text-2); }
+.setup-row { display: flex; align-items: center; gap: 11px; width: 100%; padding: 8px 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.setup-row + .setup-row { border-top: 0.5px solid var(--separator); }
+.setup-row .n-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; background: var(--fill); color: var(--text-2); flex: none; }
+.setup-row .n-ico svg { width: 16px; height: 16px; }
+.setup-row .txt, .work-card .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; font-size: 12px; color: var(--text-2); }
+.setup-row b, .work-card b { color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-row .go, .work-card .go { flex: none; color: var(--accent); font-size: 12.5px; font-weight: 600; }
+
+/* what Aeva made */
+.work-card { display: flex; align-items: center; gap: 11px; width: 100%; min-width: 230px; max-width: 340px; margin: 8px 0; padding: 8px 12px 8px 8px; border: 0; border-radius: 14px; background: var(--fill-2); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.work-card:hover { background: var(--fill); }
+.work-card .thumb { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 9px; overflow: hidden; background: #fff; color: #55555c; box-shadow: inset 0 0 0 1px var(--hairline); }
+.work-card .thumb img { width: 100%; height: 100%; object-fit: contain; }
+
+/* Aeva's speech bubble: its tail points up at her in the title bar */
+#aeva-says { position: relative; flex: none; margin: 4px 12px 8px; padding: 10px 13px; border-radius: 14px; background: var(--elevated); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12), 0 0 0 0.5px var(--separator); }
+#aeva-says[hidden] { display: none; }
+#aeva-says::before { content: ""; position: absolute; top: -5px; left: 16px; width: 11px; height: 11px; background: inherit; transform: rotate(45deg); box-shadow: -0.5px -0.5px 0 var(--separator); }
+#aeva-says p { margin: 0 0 9px; font-size: 13px; line-height: 1.4; user-select: text; }
+.says-row { display: flex; align-items: center; gap: 7px; }
+.says-row .btn { padding: 4px 12px; font-size: 12.5px; }
+.says-count { margin-left: auto; font-size: 12px; color: var(--text-2); }
+body:not(:has(#messages > .welcome)) #aeva-says.tour { display: none; }
+body:not(.motion-off) #aeva-says { animation: fade-in var(--t-med) var(--ease-out); }
+#aeva-says.tour { z-index: 1; }
+.spotlight { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft) !important; border-radius: 8px; }
+
+/* Work tab: project, search and Git sit in the bar at the top; when there is room the open
+   documents share the row with the name and buttons (work-ui.js placeDocs). */
+#work-bar { display: none; }
+body.work-mode #work-bar { display: block; flex: 1; min-width: 0; margin: 0 8px; position: relative; z-index: 4; }
+.work-projects:empty { display: none; }
+#work-bar .work-search { max-width: 340px; margin-left: auto; }
+.work-head > #work-docs { flex: 0 1 auto; min-width: 180px; max-width: 45%; }
+.work-head > #work-docs .work-tabs { flex: 0 1 auto; }
+@container pane (max-width: 760px) {
+  body.work-mode #browser-bar { flex-wrap: wrap; row-gap: 7px; }
+  body.work-mode #work-bar { order: 1; flex: 1 0 100%; margin: 0; }
+  #work-bar .work-search { max-width: none; }
+}
+/* Side by side with the browser pane, the panel's large shadow fell across the pane's left edge. */
+body.browser-open :is(#panel, #browser-frame) { box-shadow: 0 0 0 0.5px var(--separator); }

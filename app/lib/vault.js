@@ -140,7 +140,7 @@ class Vault {
       'AI VAULT (encrypted by Aeva)',
       '',
       'Everything in this folder is encrypted, including file names. Open it from',
-      'Aeva with your password (the lock button in the chat window).',
+      'Aeva with your password (the … menu in the chat window, then Private vault).',
       '',
       'Do not rename, edit or delete the files here, or your data may be lost.',
       'To back it up, copy the whole "AI Vault" folder somewhere safe: the copy',

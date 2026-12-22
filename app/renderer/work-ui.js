@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, history, placeBrowserView, input, autoSize, send, current */
+/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, renderGit, gitDirty, gitSave, history, placeBrowserView, input, autoSize, send, current */
 // The Work tab: next to the chat, in the browser pane ("Web | Work"), notes and code for this
 // session. Aeva sees the open document while the tab is shown (main.js workNote) and writes into
 // it with <work_doc> tags (worktags.js), which can be undone. JavaScript runs in a sandboxed page
@@ -173,7 +173,7 @@ function workContext(question = '') {
   const svgCheck = d.lang === 'svg' && design ? svgReview(d.text).map((x) => x.text) : [];
   const box = d.lang === 'svg' && design ? svgBox(d.text) : null;
   const guides = box ? guideLines(box, null).filter((l) => l.label).map((l) => `${l.label} at ${l.k === 'v' ? 'x' : 'y'} = ${Math.round(l.at * 10) / 10}`) : [];
-  return { name: docPath(d), lang: d.lang, text: d.cutOff && d.cutRaw != null ? d.cutRaw : d.text, ...(svgCheck.length ? { check: svgCheck } : {}), ...(box ? { canvas: { w: box.w, h: box.h, guides } } : {}), others, shown, design, ...proj };
+  return { name: docPath(d), lang: d.lang, text: d.cutOff && d.cutRaw != null ? d.cutRaw : d.text, ...(d.git ? { git: true } : {}), ...(svgCheck.length ? { check: svgCheck } : {}), ...(box ? { canvas: { w: box.w, h: box.h, guides } } : {}), others, shown, design, ...proj };
 }
 
 // Answers have a length limit (Gemma on 16 GB: 1,500 tokens). A document Aeva was writing when her
@@ -1105,6 +1105,7 @@ function renderProjects() {
   search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; workSearch = ''; renderWork(); const s2 = $('#work-projects .work-search'); if (s2) s2.focus(); } };
   row.append(search);
   bar.append(row);
+  if (typeof renderGit === 'function') renderGit(bar, row); // git-ui.js
   if (workSub === 'design') return;
   // Folders of this project: All, each folder, + Folder (new documents go into the one shown).
   const chips = el('div', 'work-folders');
@@ -1260,6 +1261,11 @@ function renderWork() {
   else btn('Save version', 'Keep a copy of the document as it is now, to come back to', () => { keepVersion(d, d.text, d.spec, 'saved'); saveWork(); renderWork(); toast('Version saved.', 'ok', 1500); });
   if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { undoAeva(d); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
   else if (d.redo != null) btn('Redo Aeva', 'Put Aeva\'s change back', () => { redoAeva(d); renderWork(); toast('Aeva\'s change is back.', 'ok', 2000); });
+  if (d.git && !viewing) {
+    const s = btn(d.git.readOnly ? 'Can\'t save to project' : 'Save to project', d.git.readOnly ? 'This file\'s encoding or line ends would be changed by saving it here' : `Write it back to ${d.git.path}`, () => gitSave(d));
+    s.disabled = d.git.readOnly || !gitDirty(d);
+    s.classList.add('git-save');
+  }
   btn('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
   btn('Save to vault', 'Save it in the vault\'s Files › Work (encrypted)', async () => {
     const r = await pai.work('toVault', { name: d.name, text: d.text, folder: vaultFolderFor(d, 'Work') });
@@ -1308,6 +1314,8 @@ function renderWork() {
     ta.oninput = () => {
       if (isScreen) { d.spec = ta.value; const r = PaiScreens.render(ta.value); if (r.drawn) d.text = r.svg; } else d.text = ta.value;
       if (ownEdit(d)) renderActionsSoon();
+      const gs = d.git && !d.git.readOnly && body.querySelector('.git-save');
+      if (gs) gs.disabled = !gitDirty(d);
       footer();
     };
     ta.onkeydown = (e) => {

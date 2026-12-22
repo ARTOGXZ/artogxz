@@ -207,7 +207,7 @@ http.createServer((req, res) => {
       const q2 = question.replace(/\[Template "[^"]+"[\s\S]*?\n\n/, '')
         .replace(/\[Skill "[^"]+"[\s\S]*?\n\n/, '').replace(/\[If the user asks you to make[\s\S]*?vault note\.\]\n*/, '')
         .replace(/\[The Work tab(?: is open|, next to the chat)[\s\S]*?Don't repeat the document in the chat\.\]\n*/, '')
-        .replace(/\[How to write an app screen, website or landing page[\s\S]*?our Terms\]\n*/, '');
+        .replace(/\[How to write an app screen, website or landing page[\s\S]*?our Terms\]\n*/, '').replace(/\[The user's linked git project[\s\S]*?or run the project\.\]\n*/, '');
       // The Work tab (main.js workNote): which document was open, and its text.
       const workOpen = said.match(/\[The Work tab is open[\s\S]*?Open document: "([^"]*)"[^\n]*\n```[\w+#.-]*\n([\s\S]*?)\n```/);
       const q3 = q2.replace(/^[\s\S]*\[What happened to the computer actions[\s\S]*?never say it worked\.\]\s*/, '');
@@ -432,6 +432,21 @@ http.createServer((req, res) => {
           else if (/count up/i.test(all) && !stopped) text = `Next. <do action="timer" minutes="${Number(step[1]) + 5}" label="C${step[1]}"/>`;
           else if (/open \w+ and \w+/i.test(all) && step[1] === '1') text = `And the next. <do action="open_app" name="${all.match(/open \w+ and (\w+)/i)[1]}"/>`;
           else text = `Finished (step ${step[1]}: ${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting'}${stopped ? '; stopped' : ''}).${stopped ? ' <do action="timer" minutes="9" label="After"/>' : ''}`;
+        }
+        // The linked git project (lib/git.js): find the code, open the file, change it in Work; commit.
+        { const all = JSON.stringify(r.messages);
+          const now = [...r.messages].reverse().filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => p.text || '').join(' '))).find((t) => !/^\[Step \d+ result/.test(t.trim())) || '';
+          const gitSaid = /\[The user's linked git project “/.test(all) ? 'yes' : 'no';
+          if (/^git test: fix the cart/i.test(asked) && !step) text = `[[git: ${gitSaid}]] <do action="git" op="search" query="cartTotal"/> THIS TEXT MUST BE CUT OFF`;
+          else if (step && /git test: fix the cart/i.test(now)) {
+            if (step[1] === '1') text = `[[found: ${/src\/cart\.js:1/.test(said) ? 'yes' : 'no'}]] <do action="git" op="open" path="src/cart.js"/>`;
+            else text = '<work_doc name="src/cart.js" mode="edit"><find>n + x.price</find><replace>n + x.price * x.count</replace></work_doc>\nFixed.';
+          }
+          if (/^git test: commit/i.test(asked) && !step) text = 'Ready. <do action="git" op="commit" message="Count each item"/>';
+          if (/^git test: read a lot/i.test(asked) && !step) text = '<do action="git" op="read" path="big.js" from="1"/>';
+          else if (step && /git test: read a lot/i.test(now)) text = Number(step[1]) < 5 ? `<do action="git" op="read" path="big.js" from="${step[1]}01"/>` : `[[read ${step[1]} parts${roomTest.real ? `, real ${roomTest.real}` : ''}]]`;
+          if (/^git test: what is in cartTotal/i.test(asked)) text = `[[git: ${gitSaid}, code: ${/x\.price \* x\.count/.test(said) ? 'yes' : 'no'}, secret: ${/hunter2/.test(all) ? 'yes' : 'no'}]]`;
+          if (/^tell me a joke about rain/i.test(asked)) text = `[[git: ${gitSaid}]]`;
         }
         if (/^open \w+ and \w+/i.test(asked)) text = `Opening ${asked.split(' ')[1]}. <do action="open_app" name="${asked.split(' ')[1]}"/> THIS TEXT MUST BE CUT OFF`;
         // The browser pane (lib/browser.js): open a profile page, fill it in, try the password

@@ -26,7 +26,7 @@ const MAX_SKILLS = 30;
 // The computer commands a skill may be allowed (lib/actions.js and dotags.js).
 const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
   'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'automation', 'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
-  'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
+  'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git'];
 // Not measured with the real embedding model; notes use 0.6. Set a little higher, since a
 // wrongly picked skill changes the answer more than an extra note does.
 const MIN_SIMILARITY = 0.65;
@@ -69,6 +69,12 @@ const DEFAULTS = [
     when: 'when I ask about fonts, typefaces, font pairing, font sizes, a type scale, text styles, line spacing or making text look better',
     instructions: 'Answer with numbers the user can apply; when a document or design is open, apply them there.\nRules:\n1. Scale: size(n) = base × r^n. Interfaces: base 17, r = 1.2 (17, 20, 24, 29, 35) or Apple\'s styles 34/28/22/20/17/15/13/12. Web: base 18, r = 1.25 (14, 18, 22, 28, 35, 44, 55). Posters: r = 1.5. Use ≤ 4-5 sizes; headline ≥ base × r^2.\n2. Line height = size × k: k = 1.5 for body (1.4-1.6), 1.2 for headlines (1.1-1.25).\n3. Line length: 45 ≤ characters ≤ 75; width ≈ 0.5 × size × characters (18 px × 66 chars ≈ 600 px).\n4. Letter spacing: -0.02 em at ≥ 40 px, 0 for body, +0.05 em for small capitals and labels.\n5. Weights ≤ 2-3: 400 body, 600 labels and buttons, 700-800 titles.\n6. Contrast ≥ 4.5:1 (≥ 3:1 at ≥ 24 px or 19 px bold); body ≥ 16 px web, ≥ 17 pt iPhone, never < 11.\n7. Pairing: 1 family in 2 weights, or a serif headline + sans body. Never 2 similar sans faces.\n8. Faces by feel: system-ui / SF Pro (neutral, apps), Georgia or New York (classic, warm), rounded sans (friendly), monospace (technical).\n9. Space: heading-to-its-text gap < gap above the heading; paragraph gap ≈ 1 line.\n10. Left-align paragraphs; center only short headings and buttons; no justified text on screens.\nGive the result as a small table: role, size, weight, line height.',
     exampleIn: '', exampleOut: '', actions: [],
+  },
+  {
+    id: 'coding', icon: '💻', name: 'Coding', on: true,
+    when: 'when I ask you to write, fix, review, explain, refactor or test code, find a bug, or work on my git project, its changes or commits',
+    instructions: 'Work from the real code, never from memory of what such code usually looks like.\n1. If a git project is linked and the code is not in front of you, look first: search for the name, then read those lines. Name the file and line for what you say.\n2. Bug: find the line that causes it and say why in one sentence before changing anything. If you cannot find the cause, say what you checked and what would show it.\n3. To change a project file: open it (git op="open"), then change only the lines needed with work_doc mode="edit", keeping its style and names. New code goes in the Work tab too.\n4. Check your change against each place that uses it (search for the name), and edge cases: empty, missing, zero, error.\n5. Never invent a function, option, file or library. If unsure one exists, search the project or say so.\n6. You did not run it: say "not run yet" and give the one command or step that tests it.\n7. Commit only when asked. Read the diff first. Message: what changed and why, first line at most 60 characters, starting with a verb.',
+    exampleIn: '', exampleOut: '', actions: ['git'],
   },
 ];
 

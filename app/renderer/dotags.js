@@ -13,8 +13,8 @@
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
     'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'automation',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
-    'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back'];
-  const LOOKUPS = ['find_file', 'calendar_list'];
+    'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git'];
+  const LOOKUPS = ['find_file', 'calendar_list', 'git'];
   // Calendar changes are never carried out straight away: the user confirms each one.
   const CONFIRM = ['calendar_add', 'calendar_move', 'calendar_delete'];
 
@@ -52,7 +52,7 @@
   const REQUIRED = { open_app: ['name'], open_url: ['url'], open_file: ['path'], find_file: ['query'], remind: ['at'], media: ['command'],
     shortcut: ['name'], copy: ['text'], wifi: ['on'], dark_mode: ['mode'], device: ['device', 'command'],
     calendar_list: ['from'], calendar_add: ['title', 'start'], calendar_move: ['id', 'start'], calendar_delete: ['id'],
-    automation: ['kind'], browser_open: ['url'], browser_click: ['n'], browser_type: ['n'], browser_select: ['n', 'option'] };
+    automation: ['kind'], browser_open: ['url'], browser_click: ['n'], browser_type: ['n'], browser_select: ['n', 'option'], git: ['op'] };
   const RAW = /<do\b[^>]*>/gi;
   function malformed(text) {
     const out = [];
@@ -117,6 +117,12 @@
       case 'browser_select': return `Choose “${String(a.option || '').slice(0, 40)}” in number ${a.n || '?'}`;
       case 'browser_scroll': return /up/i.test(a.direction || '') ? 'Scroll up' : 'Scroll down';
       case 'browser_back': return 'Go back a page';
+      case 'git': {
+        const p = String(a.path || '').slice(0, 60);
+        return { status: 'Check the project', diff: `Read the changes${p ? ` in ${p}` : ''}`, log: `Read the history${p ? ` of ${p}` : ''}`, show: `Read commit ${String(a.ref || 'HEAD').slice(0, 12)}`,
+          files: `List the files${p ? ` in ${p}` : ''}`, read: `Read ${p || 'a file'}`, open: `Open ${p || 'a file'} in Work`, search: `Search the code for “${String(a.query || '').slice(0, 40)}”`,
+          commit: `Commit: “${String(a.message || '').split(/\n|\\n/)[0].slice(0, 60)}”`, branch: `New branch “${String(a.name || '').slice(0, 40)}”` }[String(a.op || '').toLowerCase()] || 'Git';
+      }
       case 'volume': return a.level != null ? `Volume ${a.level}%` : a.mute != null ? (/^(true|1|yes|on)$/i.test(a.mute) ? 'Mute' : 'Unmute') : a.change === 'down' ? 'Volume down' : 'Volume up';
       default: return a.action;
     }
@@ -125,7 +131,7 @@
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
     browser_open: '🧭', browser_read: '🧭', browser_click: '👆', browser_type: '⌨️', browser_select: '🧭', browser_scroll: '🧭', browser_back: '🧭',
-    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺', automation: '⏰' };
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺', automation: '⏰', git: '🌿' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

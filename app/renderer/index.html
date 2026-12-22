@@ -104,6 +104,7 @@
         <button class="icon" id="btn-vault" aria-label="Private vault"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path class="shackle" d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></button>
         <button class="icon" id="btn-new" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12.5 4.5H7a2.5 2.5 0 0 0-2.5 2.5v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-5.5"/><path d="M17.8 3.7a1.6 1.6 0 0 1 2.3 2.3L12.6 13.5 9.5 14.5l1-3.1z"/></svg></button>
         <button class="icon" id="btn-settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+        <button class="icon" id="btn-back" aria-label="Send to back" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="10" height="10" rx="2" stroke-dasharray="2.4 2.2"/><rect x="9" y="9" width="11" height="11" rx="2" fill="currentColor" fill-opacity="0.25"/></svg></button>
         <button class="icon" id="btn-collapse" aria-label="Minimise (Esc)"><svg viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></svg></button>
       </div>
     </header>
@@ -369,9 +370,10 @@
           </div>
           <p class="footnote" id="motion-note"></p>
           <div class="group">
+            <label class="cell"><span class="label">Send to back</span><input id="set-back" type="checkbox" class="switch"></label>
             <label class="cell"><span class="label">Background opacity</span><input id="set-opacity" type="range" min="0.6" max="1" step="0.01"></label>
           </div>
-          <p class="footnote">At 100% the panel is solid. Lower lets the screen behind show through; the text stays sharp.</p>
+          <p class="footnote">Send to back: Aeva stays behind your other windows until you call her (shortcut, her name, or a click on her), and goes back when you switch away. At 100% the panel is solid. Lower lets the screen behind show through; the text stays sharp.</p>
         </div>
       </div>
     </section>
@@ -442,6 +444,7 @@
   <script src="mail-ui.js"></script>
   <script src="browser-ui.js"></script>
   <script src="work-ui.js"></script>
+  <script src="git-ui.js"></script>
   <script src="cloud-ui.js"></script>
   <script src="library-ui.js"></script>
 </body>

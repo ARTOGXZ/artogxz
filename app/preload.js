@@ -33,6 +33,11 @@ contextBridge.exposeInMainWorld('pai', {
   clickThrough: (on) => ipcRenderer.send('win:clickThrough', on),
   pointer: () => ipcRenderer.invoke('win:pointer'),
   send: (id, history, thinking, wake, template, voice, skill, direct, cloud, work, summary) => ipcRenderer.send('chat:send', { id, history, thinking, wake: wake === 'follow' ? 'follow' : Boolean(wake), template: template || null, voice: Boolean(voice), skill: skill || null, direct: Boolean(direct), cloud: cloud === true, work: work || null, summary: summary || null }),
+  // "Send to back": behind the other windows until she is called.
+  sendToBack: (v) => ipcRenderer.invoke('win:sendToBack', Boolean(v)),
+  onSendToBack: on('win:back'),
+  // The git project linked in the Work tab (lib/git.js).
+  git: (name, arg) => (['state', 'choose', 'unlink', 'files', 'open', 'save', 'commit'].includes(name) ? ipcRenderer.invoke(`git:${name}`, arg) : Promise.resolve(null)),
   // The Work tab (renderer/work-ui.js): its documents, saving a copy, running JavaScript.
   work: (name, arg) => (['load', 'save', 'export', 'run', 'toVault'].includes(name) ? ipcRenderer.invoke(`work:${name}`, arg) : Promise.resolve(null)),
   automations: (name, ...args) => (['list', 'save', 'remove', 'toggle', 'run', 'digest', 'decide', 'understand'].includes(name) ? ipcRenderer.invoke(`automations:${name}`, ...args) : Promise.resolve(null)),

@@ -14,6 +14,7 @@ const {
 // and reminders, and use the browser. Off with Settings → Vault → "Lock Settings with my
 // password", and only when a vault password is set up. settingsLocked() is defined further down.
 const ADMIN_CALLS = new Set([
+  'git:choose', 'git:unlink',
   'speech:apple', 'templates:save', 'templates:remove', 'templates:reset', 'skills:save', 'skills:remove', 'skills:reset',
   'speaker:enroll', 'speaker:forget', 'automations:save', 'automations:remove', 'automations:toggle', 'automations:decide',
   'accounts:gmailConnect', 'accounts:gmailDisconnect', 'accounts:gcalClient', 'accounts:gcalSignIn', 'accounts:gcalDisconnect',
@@ -147,6 +148,13 @@ function workNote(work, maxChars) {
     + 'After the tag, say in one or two sentences what you wrote or changed. Don\'t repeat the document in the chat.]'].filter(Boolean).join('\n');
 }
 
+// How the model looks things up in the linked git project (lib/git.js); goes with gitText.
+const GIT_RULES = `[Git commands, one at a time; write it and nothing after it, and the app gives you the result:
+<do action="git" op="search" query="a word in the code"/>  <do action="git" op="read" path="src/a.js" from="1" to="80"/>  <do action="git" op="files" path="folder"/>
+<do action="git" op="diff"/> (path optional)  <do action="git" op="log"/>  <do action="git" op="show" ref="abc1234"/>
+To change a file: <do action="git" op="open" path="src/a.js"/> opens it in the Work tab, then edit it there with work_doc mode="edit"; the user presses “Save to project”.
+Only when the user asks: <do action="git" op="commit" message="Fix the empty cart total"/>, <do action="git" op="branch" name="fix-cart"/>; both wait for their Confirm. You can't push, pull, undo commits or run the project.]`;
+
 // Added when the question mentions templates or skills: how to draft one for the user to
 // approve (renderer/drafttags.js). Nothing is saved until they press Save.
 function draftNote(canAct) {
@@ -225,6 +233,8 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
   sttModel: 'accurate', // 'accurate' (Parakeet), 'fast' (Moonshine tiny), or 'apple' (the Mac's own, lib/macspeech.js)
+  sendToBack: false,     // Aeva's window stays behind the other windows until she is called (applyLevel)
+  gitFolder: '',         // the git project linked in the Work tab (lib/git.js); chosen only in a folder window
   computerActions: true, // the model may open apps, set timers, control music and volume (app/lib/actions.js)
   linksInAeva: true,    // web links (from the chat and from the model's open_url) open in Aeva's browser pane, not the default browser
   browserStaySignedIn: true, // the browser pane keeps sign-ins, encrypted with this computer's key store (lib/browser.js)
@@ -306,7 +316,7 @@ const activity = new Activity.Activity({
   })(),
   enabled: () => !incognito,
 });
-const QUIET = ['browser_read', 'browser_scroll', 'find_file', 'calendar_list'];
+const QUIET = ['browser_read', 'browser_scroll', 'find_file', 'calendar_list', 'git'];
 // An action finished: learn the habit (if it worked) and add it to the activity list.
 function did(a, result, source, extra = {}) {
   if (!a || !result || QUIET.includes(a.action)) return;
@@ -1469,6 +1479,62 @@ async function prepareCalendar(a) {
 // page or the calendar) opening another site in the browser pane: prepared here, carried out
 // only after the user presses Confirm (30 minutes, like calendar changes).
 const pendingActions = new Map();
+// The user's git project (lib/git.js): linked in the Work tab, read for questions about their code.
+// Not while the vault is locked (anyone may be asking then).
+const Git = require('./lib/git');
+const git = new Git.Git({ folder: () => String(settings.get().gitFolder || '') });
+const gitOn = () => git.linked && !privateLocked();
+async function runGit(a) {
+  try {
+    if (!gitOn()) throw new Error('unlock the vault first');
+    if (a.op === 'commit') return { ok: true, message: `committed ${a.plan.files.length} file${a.plan.files.length === 1 ? '' : 's'} (${await git.commit(a.plan)})` };
+    if (a.op === 'branch') return { ok: true, message: `now on the new branch “${await git.branch(a.plan)}”` };
+    throw new Error('not something Aeva can do with git');
+  } catch (err) { return { ok: false, message: err.message }; }
+}
+const listed = (l, n = 12) => `${l.slice(0, n).join(', ')}${l.length > n ? ` and ${l.length - n} more` : ''}`;
+const commitText = (p) => `Commit ${p.files.length} ${p.staged ? 'staged ' : ''}file${p.files.length === 1 ? '' : 's'} in “${path.basename(p.root)}” with the message “${p.message}”: ${listed(p.files)}.`
+  + `${p.skipped.length ? ` Left out, they usually hold passwords or keys: ${listed(p.skipped)}.` : ''} The project's own commit checks (hooks) don't run. Nothing is pushed.`;
+const gitCall = (fn) => async (_e, arg) => {
+  try {
+    if (privateLocked()) return { ok: false, locked: true, message: 'Unlock the vault first.' };
+    return { ok: true, ...await fn(arg || {}) };
+  } catch (err) { return { ok: false, message: err.message }; }
+};
+const gitView = async () => {
+  if (!git.linked) return { linked: false };
+  try { return { linked: true, ...await git.state(await git.root()) }; } catch (err) { return { linked: true, name: path.basename(settings.get().gitFolder), error: err.message }; }
+};
+ipcMain.handle('git:state', gitCall(gitView));
+ipcMain.handle('git:choose', gitCall(async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose your project\'s folder (a git repository)', properties: ['openDirectory'], buttonLabel: 'Link this project' });
+  if (!r.canceled && r.filePaths[0]) {
+    settings.set({ gitFolder: await git.rootOf(r.filePaths[0]) });
+    console.log('[git] a project was linked');
+  }
+  return gitView();
+}));
+ipcMain.handle('git:unlink', gitCall(async () => { settings.set({ gitFolder: '' }); return { linked: false }; }));
+ipcMain.handle('git:files', gitCall(async () => ({ files: (await git.list(await git.root())).slice(0, 5000) })));
+ipcMain.handle('git:open', gitCall(async ({ path: p }) => { const root = await git.root(); return { doc: git.asDoc(root, await git.readFile(root, p)) }; }));
+ipcMain.handle('git:save', gitCall(async (d) => git.save({ root: String(d.root), path: String(d.path), text: String(d.text), hash: String(d.hash) })));
+// The user's own Commit button: first what it would hold, then (go) that same commit.
+const gitPlans = new Map();
+ipcMain.handle('git:commit', gitCall(async ({ message, go }) => {
+  if (go) {
+    const plan = gitPlans.get(String(go));
+    gitPlans.clear();
+    if (!plan) throw new Error('press Commit again');
+    const r = await runGit({ op: 'commit', plan });
+    if (!r.ok) throw new Error(r.message);
+    return { message: r.message };
+  }
+  const plan = await git.prepareCommit(message);
+  const id = require('crypto').randomBytes(9).toString('hex');
+  gitPlans.clear();
+  gitPlans.set(id, plan);
+  return { go: id, text: commitText(plan) };
+}));
 function askFirst(a, label, text) {
   const confirmId = require('crypto').randomBytes(9).toString('hex');
   dropExpired(pendingActions, CALENDAR_WAIT_MS);
@@ -1569,7 +1635,7 @@ ipcMain.handle('calendar:confirm', async (_e, confirmId, yes, how) => {
       try { const x = automations.save(automationFromTag(p.a)); r = { ok: true, message: `set up (${AutoLib.schedule(x)})`, automationId: x.id, label: DoTags.describe(p.a) }; } catch (err) { r = { ok: false, message: err.message }; }
     } else {
       r = p.a.action.startsWith('browser_') ? await browser.perform(p.a, DoTags.describe(p.a))
-        : p.a.action === 'device' ? await runDevice(p.a) : await actions.perform(p.a);
+        : p.a.action === 'device' ? await runDevice(p.a) : p.a.action === 'git' ? await runGit(p.a) : await actions.perform(p.a);
     }
     // The answer has ended, so nothing else will clear "Aeva is working on this page".
     if (p.a.action.startsWith('browser_') && !active.size) browser.setWorking(false);
@@ -2154,6 +2220,26 @@ app.on('web-contents-created', (_e, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 
+// Where Aeva's window sits: above every other window, or ("Send to back") behind them. Sent back,
+// she comes up while she is in use (the hotkey, her name, a click on her) and goes behind again
+// when the user switches to another window.
+function applyLevel(inUse = false) {
+  if (!win || win.isDestroyed()) return;
+  if (!settings.get().sendToBack || inUse) win.setAlwaysOnTop(true, 'screen-saver');
+  else if (process.platform === 'darwin') win.setAlwaysOnTop(true, 'normal', -1); // one below ordinary windows
+  else win.setAlwaysOnTop(false);
+}
+function setSendToBack(on) {
+  settings.set({ sendToBack: Boolean(on) });
+  if (win && !win.isDestroyed()) {
+    if (on && win.isFocused()) win.blur(); // the next window gets the keyboard
+    applyLevel();
+    win.webContents.send('win:back', Boolean(on));
+  }
+  updateTray();
+}
+ipcMain.handle('win:sendToBack', (_e, on) => { setSendToBack(on); return settings.get(); });
+
 function createWindow() {
   const wa = screen.getPrimaryDisplay().workArea;
   const saved = settings.get().orb;
@@ -2170,7 +2256,9 @@ function createWindow() {
       backgroundThrottling: false,
     },
   });
-  win.setAlwaysOnTop(true, 'screen-saver');
+  applyLevel();
+  win.on('focus', () => applyLevel(true));
+  win.on('blur', () => applyLevel());
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   // The window is always opaque; the opacity setting is the panel's background (renderer applyOpacity).
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -2487,6 +2575,7 @@ async function captureScreen() {
   }
   const display = screen.getDisplayMatching(win.getBounds());
   const wasVisible = win.isVisible();
+  const wasInUse = win.isFocused() || !settings.get().sendToBack; // sent back: the user's window keeps the keyboard
   hidePoints();
   win.hide(); // keep the assistant itself out of the picture
   await new Promise((r) => setTimeout(r, 250));
@@ -2507,7 +2596,7 @@ async function captureScreen() {
       imageSize: src.thumbnail.getSize(),
     };
   } finally {
-    if (wasVisible) { win.show(); win.focus(); }
+    if (wasVisible) { if (wasInUse) { win.show(); win.focus(); } else win.showInactive(); }
   }
 }
 
@@ -2580,7 +2669,8 @@ function updateTray() {
     { label: status, enabled: false },
     ...heat,
     { type: 'separator' },
-    { label: 'Open assistant', click: () => setMode('panel') },
+    { label: 'Open assistant', click: () => { if (mode === 'panel' && win) { win.show(); win.focus(); } else setMode('panel'); } },
+    { label: 'Send to back', type: 'checkbox', checked: settings.get().sendToBack === true, click: (item) => setSendToBack(item.checked) },
     { label: 'Restart engine', click: () => boot() },
     { type: 'separator' },
     { label: 'Quit Aeva', click: () => app.quit() },
@@ -3035,6 +3125,17 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const cut = half.lastIndexOf('\n### ');
       return cut > 0 ? half.slice(0, cut) : half;
     };
+    // The linked git project (lib/git.js), read just before the answer: its state and the code that
+    // matches the question, and how to look up more. Never for a phone or an online AI the user
+    // doesn't share their own things with.
+    const canGit = local && gitOn() && shareWithCloud;
+    let gitText = '';
+    const gitNote = () => {
+      if (!gitText) return '';
+      const max = [Infinity, 1800, 900, 500, 0][Math.min(squeeze, 4)];
+      const kept = gitText.length > max ? `${gitText.slice(0, max)}\n… [shortened to fit]` : gitText;
+      return [kept, canAct && Skills.allows(skillHow === 'chosen' ? activeSkill : null, 'git') ? GIT_RULES : ''].filter(Boolean).join('\n');
+    };
     const squeezeMore = () => {
       squeeze++;
       if (workText) workText = workNote(work || { closed: true }, workChars(WORK_SHARE[Math.min(squeeze, WORK_SHARE.length - 1)]));
@@ -3047,7 +3148,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       && !/malayalam|manglish|hindi|tamil|both languages|translat/i.test(questionText) ? '[Write this script in English, as the user wrote in English.]'
       : activeSkill && activeSkill.id === 'script-writing' && /malayalam|[\u0D00-\u0D7F]/i.test(questionText) && !/manglish|english|both languages|translat/i.test(questionText)
         ? '[Write this script in Malayalam, in Malayalam script, even if earlier scenes are in English.]' : '');
-    const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, screenNote(), scriptLang(), keptNotes(), template ? noteFor(template) : '',
+    const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, screenNote(), scriptLang(), gitNote(), keptNotes(), template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
       byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // Unloaded to free memory (Settings → This device): loaded again first.
@@ -3151,6 +3252,26 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           console.log(`[calendar] listed ${a.from} to ${a.to || a.from}`);
           return { label: DoTags.describe(a), ok: !/could not be read|not connected|give from and to|at most two months/.test(r.note), message: 'looked up', note: r.note };
         }
+        if (a.action === 'git') {
+          const op = String(a.op || '').toLowerCase();
+          const label = DoTags.describe(a);
+          if (!canGit) return { action: 'git', label, ok: false, message: git.linked ? 'the project can\'t be read in this answer' : 'no git project is linked: the user can choose one in the Work tab with Git…' };
+          if (op === 'commit') { const plan = await git.prepareCommit(a.message); return askFirst({ action: 'git', op, plan }, label, commitText(plan)); }
+          if (op === 'branch') { const plan = await git.prepareBranch(a.name); return askFirst({ action: 'git', op, plan }, label, `Make the branch “${plan.name}” in “${path.basename(plan.root)}” and switch to it. Your changes stay as they are.`); }
+          privateData = true; // the user's code is in the answer: no web searches after this
+// At most about a fifth of the model's room, in tokens: code full of numbers takes twice as
+          // many as prose, so a result over that is read again, shorter (cut at a line, with where to go on).
+          const most = useCloud ? 9000 : Math.floor(plan.tier.contextTokens * 0.2);
+          let max = Math.floor(most * 3.2);
+          let r = await git.look(a, { max });
+          for (let n = 0; n < 3 && textTokens(r.note) > most && max > 800; n++) {
+            max = Math.max(800, Math.floor(max * Math.min(0.85, most / textTokens(r.note))));
+            r = await git.look(a, { max });
+          }
+          console.log(`[git] ${Git.OPS.includes(op) ? op : 'other'}: done`); // no names from the project: the log is plain text on the drive
+          if (r.open) reply({ type: 'work_file', doc: r.open });
+          return { action: 'git', label, ok: true, message: r.message, note: r.note };
+        }
         if (a.action === 'find_file') {
           const r = await actions.lookup(a);
           const n = r.files ? r.files.length : 0;
@@ -3237,7 +3358,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const doSearch = async (query, text, wiki = '') => {
       searches++;
       if (privateData) {
-        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar or a page from their browser).] Answer without searching.' });
+        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar, their code or a page from their browser).] Answer without searching.' });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
         return;
@@ -3519,19 +3640,42 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const m = await skills.match(questionText, { embedder });
       if (m) { activeSkill = m.skill; skillHow = m.how; skillShown(); }
     }
+    if (canGit) {
+      const started = Date.now();
+      try {
+        gitText = await git.context(questionText, { canAct, force: Boolean((work && work.git) || (activeSkill && activeSkill.id === 'coding')), max: useCloud ? 20000 : Math.max(1800, Math.min(12000, Math.floor(plan.tier.contextTokens * 0.4))) });
+      } catch (err) {
+        gitText = Git.aboutCode(questionText) ? `[The user's linked git project can't be read: ${err.message}. If the question is about it, tell them that; don't guess what is in it.]` : '';
+      }
+      if (gitText) { privateData = true; console.log(`[git] the project's state went with the question (${Date.now() - started} ms)`); }
+    }
     for (let round = 0; ; round++) {
       // Tokens the turns take: text by length; a page screenshot about 300.
-      const extra = searchTurns.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? Math.ceil(m.content.length / 3.5)
-        : m.content.reduce((t, p) => t + (p.type === 'text' ? Math.ceil(p.text.length / 3.5) : 300), 0)), 0);
+      const sizeOfTurns = () => searchTurns.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? textTokens(m.content)
+        : m.content.reduce((t, p) => t + (p.type === 'text' ? textTokens(p.text) : 300), 0)), 0);
+      const extra = sizeOfTurns();
       let messages = [...build(extra), ...searchTurns];
       // Sized before it is sent: if the estimate (with its margin) is over the model's room, the
       // notes, guide passages and open document are cut down first (the chat is already cut to fit).
       if (!useCloud) {
-        const room = plan.tier.contextTokens - Math.min(maxTokens, 1000);
+        const room = plan.tier.contextTokens - Math.min(maxTokens, 1000) - roomShort;
         while (squeeze < 2 && messagesTokens(messages) * TOKEN_MARGIN > room) {
           squeezeMore();
           messages = [...build(extra), ...searchTurns];
           console.log(`[engine] the request was cut down to fit the model's room (step ${squeeze})`);
+        }
+        // Several long results (files read, pages): the older ones are shortened, the newest kept.
+        for (let i = 0; i < searchTurns.length - 1 && messagesTokens(messages) * TOKEN_MARGIN > room; i++) {
+          const m = searchTurns[i];
+          if (m.role !== 'user' || typeof m.content !== 'string' || m.content.length < 700) continue;
+          searchTurns[i] = { ...m, content: `${m.content.slice(0, 400)}\n… [the rest of this earlier result was left out to make room; look it up again if you need it]` };
+          messages = [...build(sizeOfTurns()), ...searchTurns];
+        }
+        // Refused by the engine all the same: the newest result is shortened too.
+        const newest = searchTurns[searchTurns.length - 1];
+        if (roomShort && newest && typeof newest.content === 'string' && newest.content.length > 1500 && messagesTokens(messages) * TOKEN_MARGIN > room) {
+          newest.content = `${newest.content.slice(0, Math.floor(newest.content.length * 0.6))}\n… [shortened to fit; read a smaller part if you need the rest]\n[Continue the task, or finish in a short sentence.]`;
+          messages = [...build(sizeOfTurns()), ...searchTurns];
         }
       }
       // Each round has its own request, so it can be cut off at a search tag.
@@ -3587,6 +3731,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         const rest = heardFilter.end();
         if (rest) { reply({ type: 'delta', content: rest }); text += rest; }
       }
+      tooBigTries = 0; // each round of the answer has its own two tries
       full += text;
       if (ignored) break;
       if (!found) break;
@@ -3792,7 +3937,7 @@ function decideContext({ canAct, canSearch, skills: offer = [] }) {
   return {
     today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, platform: process.platform,
     canAct, canSearch, encyclopedia: Boolean(canSearch && encyclopedia.ready), linksInAeva: settings.get().linksInAeva !== false, browser: shown,
-    shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer,
+    shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer, git: gitOn(),
   };
 }
 // What Aeva remembers, for the instructions (memoryBlock: the same for every question unless it

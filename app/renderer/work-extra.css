@@ -23,3 +23,20 @@
 .design-check.ok { background: color-mix(in srgb, #34C759 12%, transparent); }
 .design-check ul { margin: 6px 0 8px 18px; padding: 0; }
 .design-check li { margin: 2px 0; }
+
+/* The Git panel (git-ui.js) */
+.work-git { flex: none; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-git.on { color: var(--accent); }
+.git-box { display: flex; flex-direction: column; gap: 7px; margin: 6px 0; padding: 10px 12px; border-radius: 10px; background: var(--fill-2); font-size: 12px; }
+.git-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.git-space { flex: 1; }
+.git-dim, .git-note { color: var(--text-2); }
+.git-note { margin: 0; line-height: 1.45; }
+.git-list { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; max-height: 150px; overflow: auto; }
+.git-list:empty { display: none; }
+.git-list .git-file { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.git-find { flex: none; max-width: none; }
+.git-msg { flex: 1; min-width: 140px; }
+
+/* "Send to back" is on */
+#btn-back[aria-pressed="true"] { color: var(--accent); }

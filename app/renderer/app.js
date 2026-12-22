@@ -1464,6 +1464,7 @@ pai.onChat((ev) => {
     c.sources = ev.sources || [];
     return;
   }
+  if (ev.type === 'work_file') { if (typeof gitOpened === 'function') gitOpened(ev.doc); return; }
   if (ev.type === 'step') {
     // A command was carried out mid-answer (lib/steps.js): show its ✓ or ✗ right away.
     c.actions = c.actions || [];
@@ -3209,6 +3210,18 @@ input.addEventListener('input', () => { if (app.engineAsleep) pai.wakeAhead(); }
 
 $('#btn-send').onclick = () => (current && !input.value.trim() && !pending.length ? pai.stop(current.id) : send());
 $('#btn-collapse').onclick = () => collapse();
+// "Send to back" (main.js applyLevel): the header button, Settings → Appearance and the tray agree.
+function showSendToBack(on) {
+  const b = $('#btn-back');
+  b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Aeva stays behind your other windows. Click to keep her on top' : 'Send to back: stay behind my other windows until I call you';
+  $('#set-back').checked = on;
+}
+async function sendToBack(on) { settings = await pai.sendToBack(on); showSendToBack(settings.sendToBack === true); }
+$('#btn-back').onclick = () => sendToBack($('#btn-back').getAttribute('aria-pressed') !== 'true');
+$('#set-back').onchange = (e) => sendToBack(e.target.checked);
+pai.onSendToBack((on) => { settings = { ...settings, sendToBack: on }; showSendToBack(on); });
+pai.getSettings().then((s) => showSendToBack(s.sendToBack === true)).catch(() => {});
 $('#btn-new').onclick = async () => {
   const v = app.vault || {};
   const hasAnswer = history.some((m) => m.role === 'assistant');

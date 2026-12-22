@@ -28,6 +28,8 @@ function renderBrowserBar(s) {
   $('#bw-forward').disabled = !s.canForward;
   const reload = $('#bw-reload');
   reload.title = s.loading ? 'Stop loading' : 'Reload';
+  reload.setAttribute('aria-label', reload.title);
+  $('#browser-bar').classList.toggle('loading', Boolean(s.loading));
   reload.classList.toggle('loading', Boolean(s.loading));
   const input = $('#bw-url');
   if (!input.dataset.editing) input.value = s.url && s.url !== 'about:blank' ? s.url : ''; // not while the user is typing an address
@@ -35,11 +37,14 @@ function renderBrowserBar(s) {
   lock.className = s.url ? (s.secure ? 'secure' : 'insecure') : '';
   lock.title = s.url ? (s.secure ? 'Encrypted connection (https)' : 'Not secure: don\'t type passwords or card details here') : '';
   lock.textContent = s.url ? (s.secure ? '🔒' : '⚠︎') : '';
+  lock.hidden = !s.url;
+  lock.setAttribute('aria-label', lock.title);
   const star = $('#bw-star');
   star.textContent = s.bookmarked ? '★' : '☆';
   star.classList.toggle('on', Boolean(s.bookmarked));
   star.setAttribute('aria-pressed', String(Boolean(s.bookmarked)));
   star.title = s.bookmarked ? 'Remove this bookmark' : 'Bookmark this page';
+  star.setAttribute('aria-label', star.title);
   star.disabled = !s.url || !/^https?:/.test(s.url);
   renderBookmarks(s.bookmarks || [], s.url);
   renderDownloads(s.downloads || []);
@@ -196,14 +201,19 @@ function renderBookmarks(list, current) {
   for (const b of list) {
     let host = '';
     try { host = new URL(b.url).hostname.replace(/^www\./, ''); } catch { /* keep empty */ }
-    const chip = el('button', `bw-mark${b.url === current ? ' current' : ''}`);
-    chip.title = `${b.title}\n${b.url}`;
-    chip.append(el('span', 'bw-mark-ico', (host || b.title || '?').charAt(0).toUpperCase()), el('span', 'bw-mark-name', b.title || host));
-    chip.onclick = () => pai.browserBookmark('open', b.url);
-    const x = el('span', 'bw-mark-x', '×');
+    const chip = el('div', `bw-mark${b.url === current ? ' current' : ''}`);
+    const open = el('button', 'bw-mark-open');
+    open.type = 'button';
+    open.title = `${b.title}\n${b.url}`;
+    if (b.url === current) open.setAttribute('aria-current', 'page');
+    open.append(el('span', 'bw-mark-ico', (host || b.title || '?').charAt(0).toUpperCase()), el('span', 'bw-mark-name', b.title || host));
+    open.onclick = () => pai.browserBookmark('open', b.url);
+    const x = el('button', 'bw-mark-x', '×');
+    x.type = 'button';
     x.title = 'Remove this bookmark';
-    x.onclick = (e) => { e.stopPropagation(); pai.browserBookmark('remove', b.url); };
-    chip.append(x);
+    x.setAttribute('aria-label', `Remove the bookmark ${b.title || host}`);
+    x.onclick = () => pai.browserBookmark('remove', b.url);
+    chip.append(open, x);
     bar.append(chip);
   }
   requestAnimationFrame(placeBrowserView); // the bar changes the space for the page

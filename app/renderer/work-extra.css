@@ -40,3 +40,116 @@
 
 /* "Send to back" is on */
 #btn-back[aria-pressed="true"] { color: var(--accent); }
+
+/* ---------- The browser pane and the Work tab: one size for controls, quiet by default ----------
+   Controls are 28 px high (30 in the toolbar); blue is kept for the main action and what is chosen;
+   rows wrap when the pane is narrow, so nothing is pushed out of it. */
+#browser-frame { container: pane / inline-size; --text-2: rgba(235, 235, 245, 0.72); --seg-on: #636366; --sheet: #232325; }
+#browser-bar { position: relative; min-height: 48px; }
+.bw-modes button { min-height: 26px; padding: 3px 11px; color: var(--text-2); }
+.bw-modes button:hover { color: var(--text); }
+.bw-modes button.on { background: var(--seg-on); color: var(--text); }
+#work-sub { display: none; }
+body.work-mode #browser-bar > #work-sub { display: flex; align-self: center; margin: 0 0 0 6px; }
+.bw-address { height: 32px; padding: 0 4px 0 10px; }
+/* The box around the address shows the focus: no second ring inside it. */
+#bw-url { height: 100%; }
+#bw-url:focus, #bw-url:focus-visible { box-shadow: none; }
+#bw-star { width: 26px; height: 26px; font-size: 16px; border-radius: 7px; }
+#bw-star:hover:not(:disabled) { background: var(--fill-2); color: var(--text); }
+#bw-star.on, #bw-star.on:hover { color: var(--orange); }
+#bw-reload .i-stop, #bw-reload.loading .i-go { display: none; }
+#bw-reload.loading .i-stop { display: block; }
+body:not(.motion-off) #bw-reload.loading svg { animation: none; }
+#browser-bar.loading::after { content: ""; position: absolute; left: 0; bottom: 0; width: 30%; height: 2px; border-radius: 1px; background: var(--accent); }
+body.work-mode #browser-bar.loading::after { display: none; }
+body:not(.motion-off) #browser-bar.loading::after { animation: bw-loading 1.1s ease-in-out infinite alternate; }
+@keyframes bw-loading { from { left: 0; } to { left: 70%; } }
+.bw-mark { height: 28px; padding: 0 2px 0 0; cursor: default; }
+.bw-mark-open { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 5px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bw-mark-x { flex: none; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--text-2); cursor: pointer; }
+.bw-mark-x:hover { background: var(--fill); }
+.bw-mark-x:focus-visible, .bw-mark:focus-within .bw-mark-x { opacity: 1; }
+.dl-link { min-height: 24px; }
+@container pane (max-width: 560px) {
+  body:not(.work-mode) #browser-bar { flex-wrap: wrap; row-gap: 7px; }
+  body:not(.work-mode) #browser-bar .bw-address { order: 1; flex: 1 0 100%; margin: 0; }
+  body:not(.work-mode) #bw-view { margin-left: auto; }
+}
+
+#work-pane { gap: 7px; }
+.work-projects { gap: 7px; padding: 0 2px; position: relative; z-index: 3; }
+.work-proj-row { flex-wrap: wrap; }
+.work-projects select, .work-head select, .work-menu select { height: 28px; padding: 0 24px 0 9px; border-radius: 8px; font-size: 12px; cursor: pointer; text-overflow: ellipsis; appearance: none; background: var(--fill-2) no-repeat right 8px center / 9px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E"); }
+.work-projects select:hover, .work-head select:hover { background-color: var(--fill); }
+.work-proj { flex: 0 1 auto; max-width: 200px; font-weight: 600; }
+.work-search { flex: 1 1 100px; min-width: 0; max-width: none; height: 28px; padding: 0 9px; }
+#browser-frame .btn { min-height: 28px; padding: 3px 11px; font-size: 12px; border-radius: 8px; }
+#browser-frame .btn.ghost { color: var(--text); }
+#browser-frame .btn.ghost:hover:not(:disabled) { background: var(--fill); filter: none; }
+.work-folder { min-height: 26px; border-color: var(--hairline); }
+.work-folder:hover { color: var(--text); }
+.work-folder.on { background: var(--accent-soft); color: var(--text); }
+.work-folders .work-name { height: 28px; }
+
+/* Open documents scroll; "+ Note" and "+ Code" stay where they are. */
+#work-docs { overflow: visible; padding: 0 2px; align-items: center; }
+#work-docs:empty, #work-docs.none { display: none; }
+.work-tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px; }
+.work-tabs::-webkit-scrollbar { display: none; }
+.work-tab, .work-add { min-height: 28px; }
+.work-tab:hover { background: var(--fill); }
+.work-tab.on { color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+.work-add:hover { background: var(--accent-soft); }
+
+#work-body { gap: 7px; }
+.work-head { flex-wrap: wrap; align-items: center; position: relative; z-index: 2; }
+.work-head .work-name { flex: 1 1 170px; height: 28px; padding: 0 9px; }
+.work-head .work-lang { flex: 0 1 auto; max-width: 170px; }
+.work-actions { margin-left: auto; align-items: center; }
+.work-more { position: relative; flex: none; }
+.work-more-btn { width: 30px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--fill-2); color: var(--text); cursor: pointer; }
+.work-more-btn:hover, .work-more-btn[aria-expanded="true"] { background: var(--fill); }
+.work-more-btn svg { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.work-menu { position: absolute; z-index: 5; top: calc(100% + 5px); right: 0; min-width: 190px; max-width: 290px; padding: 5px; display: flex; flex-direction: column; gap: 1px; border-radius: 12px; background: var(--elevated); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28), 0 0 0 0.5px var(--separator); }
+.work-menu[hidden] { display: none; }
+.work-more.from-left .work-menu { right: auto; left: 0; }
+.work-menu button { min-height: 30px; padding: 4px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-menu button:hover, .work-menu button:focus-visible { background: var(--fill-2); }
+.work-menu button.danger { color: var(--red); }
+.work-menu select { max-width: none; width: 100%; height: 30px; padding-left: 10px; font-size: 12.5px; background-color: transparent; }
+.work-menu select:hover { background-color: var(--fill-2); }
+
+/* The page being written or drawn on stands out from the controls. */
+.work-editor, .work-preview:not(iframe) { background: var(--sheet); box-shadow: inset 0 0 0 1px var(--hairline); }
+.work-editor:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 2px var(--accent-soft); }
+.design-canvas { box-shadow: inset 0 0 0 1px var(--hairline); }
+.work-foot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.design-check { margin: 0; padding: 7px 11px; font-size: 12px; max-height: 32%; overflow: auto; flex: none; }
+
+/* Nothing open yet */
+.work-start { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; }
+.work-start > b { font-size: 16px; }
+.work-start .work-empty { margin: 0; padding: 0; max-width: 400px; }
+.work-start-row, .work-start-asks { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; }
+.work-start-or { margin-top: 8px; font-size: 12px; color: var(--text-2); }
+.work-ask { min-height: 28px; padding: 4px 12px; border: 1px solid var(--separator); border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.work-ask:hover { background: var(--fill-2); }
+
+/* Git */
+.git-box { margin: 0; gap: 8px; border-radius: 12px; }
+.git-list { max-height: 116px; align-items: stretch; margin: 0 -4px; }
+#browser-frame .git-list .git-file { min-height: 26px; padding: 2px 8px; background: none; font-weight: 500; }
+#browser-frame .git-list .git-file:hover:not(:disabled) { background: var(--fill-2); }
+.git-kind { color: var(--orange); }
+.git-kind.new { color: var(--green, #34c759); }
+.git-kind.deleted { color: var(--red); }
+.git-find { flex: none; }
+.git-msg { height: 28px; padding: 0 9px; font-weight: 400; font-size: 12px; }
+
+@media (prefers-color-scheme: light) {
+  #browser-frame { --text-2: rgba(60, 60, 67, 0.8); --seg-on: #ffffff; --sheet: #ffffff; }
+  .git-kind { color: #a05a00; }
+  .git-kind.new { color: #1e7d38; }
+}

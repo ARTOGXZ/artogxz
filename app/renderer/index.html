@@ -66,25 +66,26 @@
   <div id="browser-frame" hidden aria-label="Browser">
     <div id="browser-bar">
       <div id="bw-modes" class="bw-modes" role="tablist" aria-label="Web or Work"><button type="button" role="tab" data-mode="web" class="on" title="Web pages">Web</button><button type="button" role="tab" data-mode="work" title="Notes and code for this session">Work</button></div>
+      <div id="work-sub" class="bw-modes work-sub" role="tablist" aria-label="Documents or Design"><button type="button" role="tab" data-sub="docs" class="on">Documents</button><button type="button" role="tab" data-sub="design">Design</button></div>
       <button class="icon" id="bw-back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24"><path d="M14.5 6l-6 6 6 6"/></svg></button>
       <button class="icon" id="bw-forward" aria-label="Forward" title="Forward"><svg viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></svg></button>
-      <button class="icon" id="bw-reload" aria-label="Reload" title="Reload"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V9h-4.5"/></svg></button>
+      <button class="icon" id="bw-reload" aria-label="Reload" title="Reload"><svg viewBox="0 0 24 24"><path class="i-go" d="M19 12a7 7 0 1 1-2.05-4.95M19 4.5V9h-4.5"/><path class="i-stop" d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg></button>
       <button class="icon" id="bw-home" aria-label="Home (DuckDuckGo)" title="Home (DuckDuckGo)"><svg viewBox="0 0 24 24"><path d="M4.5 11L12 4.5l7.5 6.5M6.5 9.5v9.5h4v-5h3v5h4V9.5"/></svg></button>
       <form id="bw-form" class="bw-address">
-        <span id="bw-lock" aria-hidden="true"></span>
+        <span id="bw-lock" role="img" hidden></span>
         <input id="bw-url" type="text" spellcheck="false" autocomplete="off" aria-label="Address or search" placeholder="Search or type an address">
         <button type="button" id="bw-star" aria-label="Bookmark this page" title="Bookmark this page" aria-pressed="false">☆</button>
       </form>
       <button class="icon" id="bw-view" aria-label="Show as on a phone" title="Show as on a phone" aria-pressed="false"><svg class="i-desktop" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="1.5"/><path d="M9 19.5h6M12 16v3.5"/></svg><svg class="i-phone" viewBox="0 0 24 24"><rect x="7.5" y="3.5" width="9" height="17" rx="2"/><path d="M11 17.5h2"/></svg></button>
       <button class="icon" id="bw-dl" aria-label="Downloads" title="Downloads" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/></svg><span id="bw-dl-badge" hidden></span></button>
-      <button class="icon" id="bw-close" aria-label="Close the browser" title="Close the browser"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      <button class="icon" id="bw-close" aria-label="Close this pane" title="Close this pane"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
     </div>
     <div id="bw-bookmarks" hidden aria-label="Bookmarks"></div>
     <div id="bw-downloads" hidden aria-label="Downloads"></div>
     <div id="bw-working" hidden><span class="bw-pulse"></span><span>Aeva is working on this page</span><button class="btn ghost" id="bw-stop">Stop</button></div>
     <div id="browser-view"></div>
     <!-- The Work tab (work-ui.js): notes and code, shown instead of the page -->
-    <div id="work-pane" hidden aria-label="Work"><div id="work-sub" class="bw-modes work-sub" role="tablist" aria-label="Documents or Design"><button type="button" role="tab" data-sub="docs" class="on">Documents</button><button type="button" role="tab" data-sub="design">Design</button></div><div id="work-docs"></div><div id="work-body"></div></div>
+    <div id="work-pane" hidden aria-label="Work"><div id="work-docs"></div><div id="work-body"></div></div>
   </div>
 
   <!-- Expanded: the assistant -->

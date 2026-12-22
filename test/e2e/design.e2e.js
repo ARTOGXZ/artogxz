@@ -62,6 +62,7 @@ const ok = (m) => console.log(`ok - ${m}`);
     });
     assert.deepStrictEqual(fig, { note: true, noCode: true, doc: 'svg', circle: true, shown: true, img: true }, JSON.stringify(fig));
     const name = await win.evaluate(() => activeDoc().name.replace(/\.svg$/i, ''));
+    await win.click('#work-body .work-more-btn');
     await win.click('#work-body .work-actions button:has-text("Save to vault")');
     await win.waitForTimeout(800);
     const files = await win.evaluate(() => pai.vault('overview'));
@@ -86,7 +87,7 @@ const ok = (m) => console.log(`ok - ${m}`);
     await win.waitForTimeout(600);
     await win.evaluate(() => { ws.docs = []; ws.active = null; saveWork(); });
     await win.evaluate(() => { document.querySelector('#bw-modes [data-mode=work]').click(); document.querySelector('#work-sub [data-sub=design]').click(); });
-    assert.match(await win.evaluate(() => document.querySelector('#work-body').textContent), /A space to design/);
+    assert.match(await win.evaluate(() => document.querySelector('#work-body').textContent), /Design here/);
     await win.evaluate(() => { document.querySelector('#input').value = 'design a logo for my bakery'; send(); });
     const frames = new Set();
     for (let i = 0; i < 300; i++) {

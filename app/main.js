@@ -888,7 +888,7 @@ ipcMain.handle('speaker:forget', () => { speakerId.forget(); publish({ speaker: 
 
 // The browser pane (lib/browser.js). Computer only: the phone never gets it.
 const browser = new AevaBrowser({
-  electron: { WebContentsView, session, shell },
+  electron: { WebContentsView, session, shell, dialog },
   downloadsDir: () => process.env.PORTABLE_AI_DOWNLOADS_DIR || app.getPath('downloads'),
   getWindow: () => win,
   store: new SecretFile({ dir: paths.data, name: 'browser', cipher: keystore }),
@@ -2257,8 +2257,8 @@ function createWindow() {
     },
   });
   applyLevel();
-  win.on('focus', () => applyLevel(true));
-  win.on('blur', () => applyLevel());
+  win.on('focus', () => { applyLevel(true); warmIfWaiting(); });
+  win.on('blur', () => { if (!browser.popupFocused()) applyLevel(); });
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   // The window is always opaque; the opacity setting is the panel's background (renderer applyOpacity).
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -4023,8 +4023,15 @@ function warmSoon(ms = 1500) {
   clearTimeout(warmTimer);
   warmTimer = setTimeout(() => { warmPrompts().catch((err) => console.log(`[engine] could not read the instructions ahead: ${err.message.split('\n')[0]}`)); }, ms);
 }
+// Reading ahead keeps the graphics chip busy for 20 s to 2 minutes, and the whole computer is slower
+// meanwhile. Only while the user is with Aeva: a model loaded for background work (the morning
+// summary) used to read ahead for nobody. Otherwise it waits until they come to her window.
+let warmWaiting = false;
+const userHere = () => Boolean(win && !win.isDestroyed() && win.isFocused()) || Date.now() - lastActivity < (Number(process.env.PORTABLE_AI_HERE_MS) || 2 * 60 * 1000); // tests: shorter
+function warmIfWaiting() { if (warmWaiting) { warmWaiting = false; warmSoon(800); } }
 async function warmPrompts() {
   const s = settings.get();
+  if (!userHere()) { warmWaiting = true; return; }
   if (warming) { warmSoon(3000); return; } // what changed meanwhile (the vault was unlocked) is read next
   if (state.phase !== 'ready' || engine.sleeping || incognito || s.cloudDefault || s.coolMode || thermal.level === 'hot' || thermal.level === 'critical') return;
   if (active.size) { warmSoon(5000); return; }

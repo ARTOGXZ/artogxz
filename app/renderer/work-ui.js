@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, renderGit, gitDirty, gitSave, history, placeBrowserView, input, autoSize, send, current */
+/* global pai, $, el, toast, renderMarkdown, PaiWorkTags, PaiSvg, PaiScreens, renderGit, gitDirty, gitSave, history, placeBrowserView, input, autoSize, send, current, askAeva */
 // The Work tab: next to the chat, in the browser pane ("Web | Work"), notes and code for this
 // session. Aeva sees the open document while the tab is shown (main.js workNote) and writes into
 // it with <work_doc> tags (worktags.js), which can be undone. JavaScript runs in a sandboxed page
@@ -747,6 +747,82 @@ function uniqueName(name, self) {
   for (let i = 2; ; i++) if (!taken.has(`${base} ${i}${ext}`.toLowerCase())) return `${base} ${i}${ext}`;
 }
 
+// One tab of a switch (Web | Work, Documents | Design) is on: shown, and said by a screen reader.
+function markTabs(list, isOn) {
+  for (const b of document.querySelectorAll(`${list} button`)) {
+    const on = isOn(b);
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+}
+
+// The "…" button with the less used actions. item() adds one; add() puts any control in it.
+const MORE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>';
+function closeMenus(except) {
+  for (const m of document.querySelectorAll('.work-menu:not([hidden])')) {
+    if (m === except) continue;
+    m.hidden = true;
+    m.previousElementSibling.setAttribute('aria-expanded', 'false');
+  }
+}
+document.addEventListener('pointerdown', (e) => { if (!(e.target instanceof Element) || !e.target.closest('.work-more')) closeMenus(); }, true);
+function moreMenu(label, side = '') {
+  const wrap = el('div', `work-more ${side}`.trim());
+  const b = el('button', 'work-more-btn');
+  b.type = 'button';
+  b.innerHTML = MORE_ICON;
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.setAttribute('aria-expanded', 'false');
+  const menu = el('div', 'work-menu');
+  menu.hidden = true;
+  const stops = () => [...menu.querySelectorAll('button, select')];
+  b.onclick = (e) => {
+    closeMenus(menu);
+    menu.hidden = !menu.hidden;
+    b.setAttribute('aria-expanded', String(!menu.hidden));
+    if (!menu.hidden && e.detail === 0 && stops()[0]) stops()[0].focus(); // opened with the keyboard
+  };
+  wrap.onkeydown = (e) => {
+    if (menu.hidden) return;
+    if (e.key === 'Escape') { e.stopPropagation(); closeMenus(); b.focus(); return; }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target.tagName !== 'SELECT') {
+      e.preventDefault();
+      const all = stops();
+      const i = all.indexOf(document.activeElement);
+      all[i < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus();
+    }
+  };
+  wrap.append(b, menu);
+  return {
+    wrap,
+    add: (node) => menu.append(node),
+    item: (text, title, fn, cls = '') => {
+      const x = el('button', cls, text);
+      x.type = 'button';
+      x.title = title;
+      x.onclick = () => { closeMenus(); b.focus(); fn(); };
+      menu.append(x);
+      return x;
+    },
+  };
+}
+
+// Nothing open yet: what this space is for, and ways to begin.
+function emptyState(title, text, buttons, asks) {
+  const box = el('div', 'work-start');
+  box.append(el('b', null, title), el('p', 'work-empty', text));
+  const row = el('div', 'work-start-row');
+  for (const [label, fn, main] of buttons) { const b = el('button', `btn${main ? '' : ' ghost'}`, label); b.type = 'button'; b.onclick = fn; row.append(b); }
+  const ideas = el('div', 'work-start-asks');
+  for (const q of asks) { const b = el('button', 'work-ask', q); b.type = 'button'; b.title = 'Put this in the message box'; b.onclick = () => askAeva(q); ideas.append(b); }
+  box.append(row, el('span', 'work-start-or', 'or ask Aeva'), ideas);
+  return box;
+}
+// The list of open documents scrolls; the one shown is kept in view.
+function showActiveTab(strip) { const on = strip.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+
 async function openWork() {
   setWorkMode(true);
   if (!document.body.classList.contains('browser-open')) await pai.browserToggle(true);
@@ -757,7 +833,7 @@ function setWorkMode(on) {
   workMode = Boolean(on);
   try { localStorage.setItem('aeva.workMode', workMode ? '1' : '0'); } catch { /* storage off */ }
   document.body.classList.toggle('work-mode', workMode);
-  for (const b of document.querySelectorAll('#bw-modes button')) b.classList.toggle('on', (b.dataset.mode === 'work') === workMode);
+  markTabs('#bw-modes', (b) => (b.dataset.mode === 'work') === workMode);
   $('#work-pane').hidden = !workMode;
   // The web page is a separate view over #browser-view: hidden (no room) while Work is shown.
   if (workMode) pai.browserBounds({ x: 0, y: 0, width: 0, height: 0 });
@@ -768,7 +844,7 @@ function setWorkMode(on) {
 function setWorkSub(sub, render = true) {
   workSub = sub === 'design' ? 'design' : 'docs';
   try { localStorage.setItem('aeva.workSub', workSub); } catch { /* storage off */ }
-  for (const b of document.querySelectorAll('#work-sub button')) b.classList.toggle('on', b.dataset.sub === workSub);
+  markTabs('#work-sub', (b) => b.dataset.sub === workSub);
   if (workSub === 'design') { const d = activeDoc(); if (!d || d.lang !== 'svg') { const s = projDocs().filter((x) => x.lang === 'svg').pop(); if (s) ws.active = s.id; } }
   designShowVersion = null;
   if (render) renderWork();
@@ -826,6 +902,8 @@ function designLive(d) {
 
 function renderDesign(tabs, body) {
   const drawings = projDocs().filter((x) => x.lang === 'svg');
+  const tabStrip = el('div', 'work-tabs');
+  tabs.append(tabStrip);
   for (const d of drawings) {
     const t = el('button', `work-tab design-thumb${d.id === (activeDoc() || {}).id ? ' on' : ''}`);
     t.type = 'button';
@@ -835,8 +913,10 @@ function renderDesign(tabs, body) {
     im.src = PaiSvg.toDataUrl(closeSvg(d.text) || BLANK_SVG);
     t.append(im, el('span', null, d.name.replace(/\.svg$/i, '')));
     t.onclick = () => { ws.active = d.id; designShowVersion = null; saveWork(); renderWork(); };
-    tabs.append(t);
+    if (t.classList.contains('on')) t.setAttribute('aria-current', 'true');
+    tabStrip.append(t);
   }
+  showActiveTab(tabStrip);
   const add = el('button', 'work-add', '+ New design');
   add.type = 'button';
   add.onclick = () => { newDoc('code', uniqueName('Design.svg'), 'svg', BLANK_SVG); renderWork(); };
@@ -859,7 +939,7 @@ function renderDesign(tabs, body) {
 
   const d = activeDoc();
   if (!d || d.lang !== 'svg') {
-    body.append(el('p', 'work-empty', 'A space to design: logos, icons, diagrams, layouts, illustrations. Start a design or add an SVG, or ask Aeva ("design a logo for my bakery", "draw a flowchart of my morning routine"). She draws it here as she writes it; then ask for changes ("make the text bigger", "try it in blue") and every version is kept so you can compare and go back.'));
+    body.append(emptyState('Design here', 'Logos, icons, screens, diagrams and illustrations. Aeva draws them here, and earlier versions are kept.', [['New design', () => add.click(), true], ['Add an SVG…', () => file.click()]], ['Design a logo for a bakery', 'Design a sign-in screen for a phone app']));
     return;
   }
   const versions = d.versions || [];
@@ -887,7 +967,9 @@ function renderDesign(tabs, body) {
   for (const [v, t] of [['off', 'No guides'], ['rulers', 'Rulers'], ['grid', 'Rulers + grid'], ['layout', 'Rulers + layout']]) { const o = el('option', null, t); o.value = v; guidesSel.append(o); }
   guidesSel.value = designGuides;
   guidesSel.onchange = () => { designGuides = guidesSel.value; remember('aeva.designGuides', designGuides); renderWork(); };
-  head.append(name, bg, zoom, guidesSel, moveSelect(d, () => { const next = projDocs().filter((x) => x.lang === 'svg').pop(); ws.active = next ? next.id : null; renderWork(); }));
+  head.append(name, bg, zoom, guidesSel);
+  const move = moveSelect(d, () => { const next = projDocs().filter((x) => x.lang === 'svg').pop(); ws.active = next ? next.id : null; renderWork(); });
+  const more = moreMenu('More actions for this design');
 
   const actions = el('div', 'work-actions');
   const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
@@ -907,28 +989,31 @@ function renderDesign(tabs, body) {
     saveWork(); renderWork();
     toast('That version is the design again.', 'ok', 2000);
   });
-  btn('Code', 'See and edit the SVG code', () => { setWorkSub('docs', false); workView = 'edit'; renderWork(); });
-  btn('Save to vault', 'Save it in the vault\'s Files › Drawings (encrypted)', async () => {
+  more.item('Code', 'See and edit the SVG code', () => { setWorkSub('docs', false); workView = 'edit'; renderWork(); });
+  more.item('Save to vault', 'Save it in the vault\'s Files › Drawings (encrypted)', async () => {
     const r = await pai.work('toVault', { name: d.name, text: shownText, folder: vaultFolderFor(d, 'Drawings') });
     if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
     else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
   });
-  btn('Export…', 'Save the SVG where you choose', async () => { const r = await pai.work('export', { name: d.name, text: shownText }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); });
-  btn('PNG…', 'Save it as a picture (PNG, twice the size for sharp screens) where you choose', async () => {
+  more.item('Export…', 'Save the SVG where you choose', async () => { const r = await pai.work('export', { name: d.name, text: shownText }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); });
+  more.item('PNG…', 'Save it as a picture (PNG, twice the size for sharp screens) where you choose', async () => {
     try {
       const png = await svgToPng(closeSvg(shownText) || shownText, designBg === 'dark' ? '#1c1c1e' : designBg === 'white' ? '#ffffff' : null);
       const r = await pai.work('export', { name: d.name.replace(/\.svg$/i, '.png'), base64: png.split(',')[1] });
       if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); else if (r && r.error) toast(r.error, 'error');
     } catch { toast('This drawing couldn\'t be turned into a picture.', 'error', 4000); }
   });
-  btn('Delete', 'Delete this design', () => {
+  more.add(move);
+  more.item('Delete', 'Delete this design', () => {
     if (!confirm(`Delete “${d.name}” and its versions?`)) return;
     ws.docs = ws.docs.filter((x) => x !== d);
     const next = projDocs().filter((x) => x.lang === 'svg').pop();
     ws.active = next ? next.id : (ws.docs[0] || {}).id || null;
     saveWork(); renderWork();
   }, 'danger');
-  body.append(head, actions);
+  actions.append(more.wrap);
+  head.append(actions);
+  body.append(head);
   if (d.cutOff && !viewing) body.append(cutBar(d));
 
   // The canvas: the drawing as a picture (an <img>, so nothing in it runs).
@@ -1035,7 +1120,7 @@ function renderSearch() {
 }
 
 // The project bar (top of the Work tab) and, for documents, the folder chips.
-function renderProjects() {
+function renderProjects(addingFolder = false) {
   let bar = $('#work-projects');
   if (!bar) { bar = el('div', 'work-projects'); bar.id = 'work-projects'; $('#work-docs').before(bar); }
   bar.replaceChildren();
@@ -1057,7 +1142,7 @@ function renderProjects() {
     const finish = (ok) => { if (over) return; over = true; const v = box.value.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 60); if (ok && v) done(v); renderWork(); };
     box.onkeydown = (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
     box.onblur = () => finish(true);
-    row.replaceChildren(el('span', 'work-proj-label', 'Project'), box);
+    row.replaceChildren(box);
     box.focus();
     box.select();
   };
@@ -1068,16 +1153,18 @@ function renderProjects() {
     ws.active = (projDocs().slice(-1)[0] || {}).id || null;
     saveWork(); renderWork();
   };
-  row.append(el('span', 'work-proj-label', 'Project'), sel);
+  sel.title = 'Project';
+  const more = moreMenu('Project and folder actions', 'from-left');
+  row.append(sel, more.wrap);
   const p = curProject();
-  const small = (label, title, fn, cls = '') => { const b = el('button', `btn ghost small ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; row.append(b); };
+  if (workSub !== 'design') more.item('New folder…', workFolder ? `A new folder inside ${workFolder}` : 'A new folder in this project', () => { renderProjects(true); });
   if (p) {
-    small('Rename', 'Rename this project', () => nameBox('Project name', p.name, (v) => {
+    more.item('Rename project…', 'Rename this project', () => nameBox('Project name', p.name, (v) => {
       if ((ws.projects || []).some((x) => x !== p && x.name.toLowerCase() === v.toLowerCase())) { toast(`There is already a project called “${v}”.`, 'warn', 4000); return; }
       if (/^general$/i.test(v)) { toast('“General” is the space outside projects; choose another name.', 'warn', 4000); return; }
       p.name = v; saveWork();
     }));
-    small('Delete', 'Delete this project and its documents', () => {
+    more.item('Delete project…', 'Delete this project and its documents', () => {
       const n = projDocs().length;
       if (!confirm(`Delete the project “${p.name}”${n ? ` and its ${n} document${n === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
       ws.docs = ws.docs.filter((d) => d.project !== p.id);
@@ -1106,7 +1193,8 @@ function renderProjects() {
   row.append(search);
   bar.append(row);
   if (typeof renderGit === 'function') renderGit(bar, row); // git-ui.js
-  if (workSub === 'design') return;
+  if (workSub === 'design') { if (!p) more.wrap.remove(); return; }
+  if (!projFolders().length && !addingFolder) return; // no folders: no row for them (… > New folder)
   // Folders of this project: All, each folder, + Folder (new documents go into the one shown).
   const chips = el('div', 'work-folders');
   const chip = (label, f) => {
@@ -1140,10 +1228,7 @@ function renderProjects() {
   };
   chips.append(nf);
   if (workFolder) {
-    const df = el('button', 'btn ghost small danger', 'Delete folder');
-    df.type = 'button';
-    df.title = 'Delete this folder and the documents in it';
-    df.onclick = () => {
+    more.item(`Delete folder “${workFolder}”…`, 'Delete this folder and the documents in it', () => {
       const gone = projDocs().filter((d) => (d.folder || '') === workFolder || (d.folder || '').startsWith(`${workFolder}/`));
       if (!confirm(`Delete the folder “${workFolder}”${gone.length ? ` and its ${gone.length} document${gone.length === 1 ? '' : 's'}` : ''}? This can't be undone.`)) return;
       ws.docs = ws.docs.filter((d) => !gone.includes(d));
@@ -1153,15 +1238,28 @@ function renderProjects() {
       workFolder = '';
       ws.active = (projDocs().slice(-1)[0] || {}).id || null;
       saveWork(); renderWork();
-    };
-    chips.append(df);
+    }, 'danger');
   }
   bar.append(chips);
+  if (addingFolder) nf.click();
 }
 
 function renderWork() {
   const pane = $('#work-pane');
   if (!pane || !workMode) return;
+  const none = !workLocked && !workSearch.trim() && (workSub === 'design' ? (activeDoc() || {}).lang !== 'svg' && !projDocs().some((x) => x.lang === 'svg') : !activeDoc());
+  $('#work-docs').classList.toggle('none', none); // the empty screen has its own New buttons
+  // Everything here is drawn again: the button the keyboard was on gets the focus back.
+  const had = document.activeElement;
+  if (had && pane.contains(had) && /^(BUTTON|SELECT)$/.test(had.tagName)) {
+    const key = (x) => `${x.tagName} ${x.getAttribute('aria-label') || x.textContent}`;
+    const was = key(had);
+    queueMicrotask(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const same = [...pane.querySelectorAll('button, select')].find((x) => key(x) === was && x.offsetParent);
+      if (same) same.focus({ preventScroll: true });
+    });
+  }
   renderProjects();
   if (workSearch.trim() && !workLocked) { $('#work-docs').classList.remove('design'); renderSearch(); return; }
   if (workSub === 'design' && !workLocked) {
@@ -1180,14 +1278,18 @@ function renderWork() {
     body.append(el('p', 'work-empty', 'Your Work documents are in the vault. Unlock it to see them.'));
     return;
   }
+  const strip = el('div', 'work-tabs');
+  tabs.append(strip);
   for (const d of projDocs().filter(inFolder)) {
     const shown = workFolder && (d.folder || '') === workFolder ? d.name : docPath(d);
     const t = el('button', `work-tab${d.id === (activeDoc() || {}).id ? ' on' : ''}`, shown);
     t.type = 'button';
     t.title = docPath(d);
+    if (t.classList.contains('on')) t.setAttribute('aria-current', 'true');
     t.onclick = () => { ws.active = d.id; workOutput = null; workView = 'edit'; docShowVersion = null; saveWork(); renderWork(); };
-    tabs.append(t);
+    strip.append(t);
   }
+  showActiveTab(strip);
   const addNote = el('button', 'work-add', '+ Note');
   addNote.type = 'button';
   addNote.onclick = () => { newDoc('note'); renderWork(); focusEditor(); };
@@ -1198,7 +1300,7 @@ function renderWork() {
 
   const d = activeDoc();
   if (!d) {
-    body.append(el('p', 'work-empty', 'Notes and code for this session. Start a note or a code file, or ask Aeva to write one ("write a Python script that … in Work"). While this tab is open, Aeva can see the open document, so you can ask about it, or ask her to fix or change it.'));
+    body.append(emptyState(workFolder ? `“${workFolder}” is empty` : 'Write and code here', 'Aeva can see the document that is open here, so you can ask about it, or ask her to change it.', [['New note', () => addNote.click(), true], ['New code file', () => addCode.click()]], ['Write a packing list for a weekend trip', 'Write a JavaScript function that sorts names']));
     return;
   }
 
@@ -1233,7 +1335,9 @@ function renderWork() {
   vs.value = viewing ? String(docShowVersion) : '';
   vs.disabled = !versions.length;
   vs.onchange = () => { docShowVersion = vs.value === '' ? null : Number(vs.value); workView = 'edit'; renderWork(); };
-  head.append(name, lang, vs, moveSelect(d, () => { ws.active = (projDocs().filter(inFolder).slice(-1)[0] || {}).id || null; renderWork(); }));
+  head.append(name, lang);
+  if (versions.length) head.append(vs);
+  const move = moveSelect(d, () => { ws.active = (projDocs().filter(inFolder).slice(-1)[0] || {}).id || null; renderWork(); });
 
   const actions = el('div', 'work-actions');
   const btn = (label, title, fn, cls = '') => { const b = el('button', `btn ghost ${cls}`.trim(), label); b.type = 'button'; b.title = title; b.onclick = fn; actions.append(b); return b; };
@@ -1241,6 +1345,7 @@ function renderWork() {
   if (['markdown', 'html', 'svg'].includes(d.lang)) {
     btn(workView === 'preview' ? 'Edit' : 'Preview', d.lang === 'html' ? 'See the page (scripts don\'t run in the preview)' : d.lang === 'svg' ? 'See the drawing' : 'See it formatted', () => { workView = workView === 'preview' ? 'edit' : 'preview'; renderWork(); });
   }
+  const more = moreMenu('More actions for this document');
   btn('Ask Aeva', 'Ask about this document', () => {
     if (!input.value.trim()) input.value = isNote(d.lang) ? 'Tidy up these notes and fix any mistakes.' : 'Review this code: anything wrong or worth improving?';
     if (typeof autoSize === 'function') autoSize();
@@ -1258,7 +1363,7 @@ function renderWork() {
     saveWork(); renderWork();
     toast('That version is the document again.', 'ok', 2000);
   });
-  else btn('Save version', 'Keep a copy of the document as it is now, to come back to', () => { keepVersion(d, d.text, d.spec, 'saved'); saveWork(); renderWork(); toast('Version saved.', 'ok', 1500); });
+  else more.item('Save version', 'Keep a copy of the document as it is now, to come back to', () => { keepVersion(d, d.text, d.spec, 'saved'); saveWork(); renderWork(); toast('Version saved.', 'ok', 1500); });
   if (d.prev != null) btn('Undo Aeva', 'Back to how it was before Aeva\'s last change', () => { undoAeva(d); renderWork(); toast('Aeva\'s change was undone.', 'ok', 2000); });
   else if (d.redo != null) btn('Redo Aeva', 'Put Aeva\'s change back', () => { redoAeva(d); renderWork(); toast('Aeva\'s change is back.', 'ok', 2000); });
   if (d.git && !viewing) {
@@ -1266,20 +1371,23 @@ function renderWork() {
     s.disabled = d.git.readOnly || !gitDirty(d);
     s.classList.add('git-save');
   }
-  btn('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
-  btn('Save to vault', 'Save it in the vault\'s Files › Work (encrypted)', async () => {
+  more.item('Copy', 'Copy the whole document', async () => { await navigator.clipboard.writeText(d.text); toast('Copied.', 'ok', 1500); });
+  more.item('Save to vault', 'Save it in the vault\'s Files › Work (encrypted)', async () => {
     const r = await pai.work('toVault', { name: d.name, text: d.text, folder: vaultFolderFor(d, 'Work') });
     if (r && r.ok) toast(`Saved in the vault: ${r.rel.replace(/^Files\//, '').replace(/\//g, ' › ')}`, 'ok', 4000);
     else toast((r && (r.message || r.error)) || 'It couldn\'t be saved.', 'error', 5000);
   });
-  btn('Export…', 'Save a copy outside the vault, where you choose', async () => { const r = await pai.work('export', { name: d.name, text: d.text }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); else if (r && r.error) toast(r.error, 'error'); });
-  btn('Delete', 'Delete this document', () => {
+  more.item('Export…', 'Save a copy outside the vault, where you choose', async () => { const r = await pai.work('export', { name: d.name, text: d.text }); if (r && r.ok) toast(`Saved to ${r.path}`, 'ok', 4000); else if (r && r.error) toast(r.error, 'error'); });
+  more.add(move);
+  more.item('Delete', 'Delete this document', () => {
     if (d.text.trim() && !confirm(`Delete “${d.name}”?`)) return;
     ws.docs = ws.docs.filter((x) => x !== d);
     ws.active = (projDocs().filter(inFolder).slice(-1)[0] || {}).id || null;
     saveWork(); renderWork();
   }, 'danger');
-  body.append(head, actions);
+  actions.append(more.wrap);
+  head.append(actions);
+  body.append(head);
   if (d.cutOff) body.append(cutBar(d));
 
   if (workView === 'preview' && d.lang === 'markdown') {
@@ -1402,7 +1510,18 @@ async function runDoc(d) {
 
 // Documents | Design inside Work
 for (const b of document.querySelectorAll('#work-sub button')) b.onclick = () => setWorkSub(b.dataset.sub);
-for (const b of document.querySelectorAll('#work-sub button')) b.classList.toggle('on', b.dataset.sub === workSub);
+markTabs('#work-sub', (b) => b.dataset.sub === workSub);
+// Left and right move between the tabs of a switch, as in other apps.
+for (const list of ['#bw-modes', '#work-sub']) {
+  $(list).onkeydown = (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const all = [...document.querySelectorAll(`${list} button`)];
+    const next = all[(all.indexOf(document.activeElement) + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length];
+    e.preventDefault();
+    next.click();
+    next.focus();
+  };
+}
 
 // Web | Work switch in the browser pane's toolbar
 for (const b of document.querySelectorAll('#bw-modes button')) b.onclick = () => setWorkMode(b.dataset.mode === 'work');

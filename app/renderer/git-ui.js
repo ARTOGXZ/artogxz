@@ -1,5 +1,5 @@
 'use strict';
-/* global pai, $, el, toast, ws, projDocs, docPath, useProject, newDoc, saveWork, renderWork, renderProjects, setWorkSub, activeDoc, input, autoSize, splitPath, keepVersion */
+/* global pai, $, el, toast, ws, projDocs, docPath, useProject, newDoc, saveWork, renderWork, renderProjects, moreMenu, setWorkSub, activeDoc, input, autoSize, splitPath, keepVersion */
 // The Work tab's Git panel (lib/git.js): link a project's folder, see its branch and changes, open
 // its files here, save them back (only by the user's click) and commit. Nothing is ever pushed.
 
@@ -81,9 +81,11 @@ function renderGit(bar, row) {
   }
   const top = line('git-line');
   top.append(el('b', null, gitInfo.name || 'Project'), el('span', 'git-dim', gitInfo.error || `on ${gitInfo.branch}`), el('span', 'git-space'));
-  button(top, 'Refresh', 'Read the project again', gitRefresh);
-  button(top, 'Change…', 'Link another project', choose);
-  button(top, 'Unlink', 'Aeva stops reading this project (nothing is deleted)', async () => { await pai.git('unlink'); gitRefresh(); });
+  const more = moreMenu('Git project actions');
+  more.item('Refresh', 'Read the project again', gitRefresh);
+  more.item('Change project…', 'Link another project', choose);
+  more.item('Unlink', 'Aeva stops reading this project (nothing is deleted)', async () => { await pai.git('unlink'); gitRefresh(); });
+  top.append(more.wrap);
   if (gitInfo.error) return;
 
   const find = el('input', 'work-search git-find');
@@ -109,7 +111,8 @@ function renderGit(bar, row) {
   for (const f of files.slice(0, 40)) {
     const gone = f.x === 'D' || f.y === 'D';
     const kind = f.x === '?' ? 'new' : gone ? 'deleted' : 'changed';
-    const x = button(list, `${kind} · ${f.path}`, gone ? 'This file was deleted' : `Open ${f.path} in Work`, () => gitOpen(f.path), 'git-file');
+    const x = button(list, '', gone ? 'This file was deleted' : `Open ${f.path} in Work`, () => gitOpen(f.path), 'git-file');
+    x.append(el('span', `git-kind ${kind}`, kind), el('span', 'git-dim', ' · '), f.path);
     if (gone) x.disabled = true;
   }
   if (files.length > 40) list.append(el('span', 'git-dim', `and ${files.length - 40} more`));
@@ -134,6 +137,8 @@ function renderGit(bar, row) {
     gitRefresh();
   });
   msg.onkeydown = (e) => { if (e.key === 'Enter') go.click(); };
+  go.classList.remove('ghost'); // the main action here
+  box.append(ask); // under it: Aeva's help
 }
 
 setTimeout(gitRefresh, 1500);

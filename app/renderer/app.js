@@ -2848,6 +2848,21 @@ orb.addEventListener('lostpointercapture', () => orb.classList.remove('squish'))
 
 // Aeva herself, in the orb: she blinks now and then, and her eyes follow the pointer. Only while
 // she is minimised, visible and animations are on; the pointer is asked for 5 times a second.
+// The moving weather is drawn again for every frame, with blurs: it took half of a processor core or
+// more all the time the home screen was open. It moves while the user is at the window, and
+// stands still 15 seconds after the last key or pointer move, or when they go to another app.
+let calmTimer = null;
+function calmDown() { clearTimeout(calmTimer); document.body.classList.add('calm'); }
+function stirUp() {
+  if (!document.hasFocus()) return;
+  document.body.classList.remove('calm');
+  clearTimeout(calmTimer);
+  calmTimer = setTimeout(calmDown, 15 * 1000);
+}
+for (const ev of ['pointermove', 'pointerdown', 'keydown', 'focus']) window.addEventListener(ev, stirUp, { passive: true });
+window.addEventListener('blur', calmDown);
+if (document.hasFocus()) stirUp(); else calmDown();
+
 const orbAwake = () => document.body.classList.contains('mode-orb') && animated() && !document.hidden;
 // She is also in the title bar while the panel is open: blinks and idle moments there too.
 const aevaAwake = () => animated() && !document.hidden;

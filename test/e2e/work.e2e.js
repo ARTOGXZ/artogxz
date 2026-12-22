@@ -71,7 +71,7 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     assert.ok(s.mode, 'Work mode on');
     const shown = await win.evaluate(() => ({ pane: !document.querySelector('#work-pane').hidden, view: document.querySelector('#browser-view').getBoundingClientRect().width, url: getComputedStyle(document.querySelector('#bw-form')).display }));
     assert.ok(shown.pane && shown.view === 0 && shown.url === 'none', JSON.stringify(shown));
-    assert.match(await win.evaluate(() => document.querySelector('#work-body').textContent), /Notes and code for this session/);
+    assert.match(await win.evaluate(() => document.querySelector('#work-body').textContent), /Write and code here/);
     ok('Web | Work: the Work tab replaces the page, with a short explanation when empty');
 
     // A code file, typed in.
@@ -177,10 +177,11 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     await win.press('#work-projects input', 'Enter');
     let p = await win.evaluate(() => ({ name: (curProject() || {}).name, docs: projDocs().length, label: document.querySelector('#work-projects select').selectedOptions[0].textContent }));
     assert.deepStrictEqual(p, { name: 'Kitchen', docs: 0, label: 'Kitchen' });
-    await win.click('#work-projects .work-add');
+    await win.click('#work-projects .work-more-btn');
+    await win.click('#work-projects .work-menu button:has-text("New folder")');
     await win.fill('#work-projects .work-folders input', 'Recipes');
     await win.press('#work-projects .work-folders input', 'Enter');
-    await win.click('#work-docs .work-add'); // + Note, into Recipes
+    await win.click('#work-body .work-start .btn'); // New note, into Recipes
     p = await win.evaluate(() => ({ folder: workFolder, doc: docPath(activeDoc()), chips: [...document.querySelectorAll('#work-projects .work-folder')].map((b) => b.textContent) }));
     assert.deepStrictEqual(p, { folder: 'Recipes', doc: 'Recipes/Notes.md', chips: ['All', '📁 Recipes'] });
     ok('a new project and a folder, made in the project bar; new documents go into the folder shown');
@@ -324,10 +325,12 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
 
     // Move to…: another folder, then another project.
     await win.evaluate(() => { setWorkSub('docs', false); ws.active = findDoc('Poem.md').id; renderWork(); });
+    await win.click('#work-body .work-more-btn');
     await win.selectOption('#work-body .work-move', 'f:Scenes');
     assert.strictEqual(await win.evaluate(() => docPath(findDoc('Scenes/Poem.md') || {})), 'Scenes/Poem.md');
     const kitchen = await win.evaluate(() => ws.projects.find((x) => x.name === 'Kitchen').id);
     await win.evaluate(() => { ws.active = findDoc('Scenes/Poem.md').id; renderWork(); });
+    await win.click('#work-body .work-more-btn');
     await win.selectOption('#work-body .work-move', `p:${kitchen}`);
     p = await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); return { project: (ws.projects.find((x) => x.id === d.project) || {}).name, folder: d.folder || '' }; });
     assert.deepStrictEqual(p, { project: 'Kitchen', folder: '' });
@@ -337,6 +340,7 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     p = await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); return (d.versions || []).map((v) => v.by); });
     assert.deepStrictEqual(p, ['before Aeva']);
     await win.evaluate(() => { const d = ws.docs.find((x) => x.name === 'Poem.md'); ws.project = d.project; ws.active = d.id; renderWork(); });
+    await win.click('#work-body .work-more-btn');
     await win.click('#work-body .work-actions button:has-text("Save version")');
     await win.evaluate(() => { const ta = $('#work-body textarea'); ta.value = 'Changed by me'; ta.dispatchEvent(new Event('input')); });
     await win.selectOption('#work-body .work-versions', '1');

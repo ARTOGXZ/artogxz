@@ -68,6 +68,13 @@ function addressOrSearch(input) {
   return normalizeUrl(input) || `https://duckduckgo.com/?q=${encodeURIComponent(String(input || '').trim())}`;
 }
 
+// A window.open() for a small window of its own (it was given a size, or starts empty and is
+// filled in by the page), not a link that merely opens a new tab.
+function wantsPopup({ url, features, disposition }) {
+  if (url && !/^https?:|^about:blank/i.test(url)) return false;
+  return /(?:^|[,\s])(?:width|height|popup)\b/i.test(features || '') || disposition === 'new-window' || !url || /^about:blank/i.test(url);
+}
+
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 
 // The page as on a computer or as on a phone (the button in the pane's toolbar; main.js keeps it).
@@ -142,11 +149,21 @@ class AevaBrowser extends EventEmitter {
     if (typeof view.setBackgroundColor === 'function') view.setBackgroundColor('#00000000'); // corners and loading show the frame, not white
     if (typeof view.setBorderRadius === 'function') view.setBorderRadius(12);
     const wc = view.webContents;
-    // Pop-ups open in the pane itself.
-    wc.setWindowOpenHandler(({ url }) => {
-      const u = normalizeUrl(url);
-      if (u) wc.loadURL(u);
+    // Links to a new tab open in the pane itself; a small window a site asks for ("Continue with
+    // Google" in Figma, Canva...) is a real one, because it reports back to the page that opened it.
+    wc.setWindowOpenHandler((d) => {
+      if (wantsPopup(d) && !this.working && this.popupAllowed()) return { action: 'allow', overrideBrowserWindowOptions: this.popupOptions(d.features) };
+      const u = normalizeUrl(d.url);
+      if (u) wc.loadURL(u).catch(() => {});
       return { action: 'deny' };
+    });
+    wc.on('did-create-window', (w) => this.setUpPopup(w));
+    // "Leave this page?": Electron asks nothing and simply stays on a page with unsaved changes.
+    wc.on('will-prevent-unload', (e) => {
+      const { dialog } = this.electron;
+      if (!dialog) return;
+      const pick = dialog.showMessageBoxSync(this.getWindow(), { type: 'question', buttons: ['Leave', 'Stay'], defaultId: 1, cancelId: 1, message: 'Leave this page?', detail: `${hostOf(wc.getURL()) || 'The page'} says that changes you made may not be saved.` });
+      if (pick === 0) e.preventDefault(); // leave
     });
     // Only web pages (no file:, javascript:, other apps' links).
     const onlyWeb = (e, url) => {
@@ -212,6 +229,58 @@ class AevaBrowser extends EventEmitter {
     return view;
   }
 
+  // ---------- pop-up windows ----------
+  // At most a few, so a page can't cover the screen with them.
+  popupAllowed() {
+    const now = Date.now();
+    this.popups = (this.popups || []).filter((w) => !w.isDestroyed());
+    this.recentPopups = (this.recentPopups || []).filter((t) => now - t < BURST.ms);
+    if (this.popups.length >= 2 || this.recentPopups.length >= 8) { this.log('[browser] a pop-up was refused: too many'); return false; }
+    this.recentPopups.push(now);
+    return true;
+  }
+
+  // Above Aeva's own window (its child), the size the site asked for within reason, with the same
+  // sign-ins and the same limits as the pane.
+  popupOptions(features) {
+    const size = (k, min, max, none) => { const m = new RegExp(`(?:^|[,\\s])${k}\\s*=\\s*(\\d+)`, 'i').exec(features || ''); return m ? Math.min(max, Math.max(min, Number(m[1]))) : none; };
+    const win = this.getWindow();
+    const width = size('width', 420, 1000, 520);
+    const height = size('height', 480, 820, 640);
+    const b = win && win.getBounds();
+    return {
+      parent: win || undefined, width, height, title: 'Aeva', autoHideMenuBar: true, minimizable: false, fullscreenable: false, backgroundColor: '#ffffff', show: true,
+      ...(b ? { x: Math.round(b.x + (b.width - width) / 2), y: Math.max(b.y, Math.round(b.y + (b.height - height) / 2)) } : {}),
+      webPreferences: { session: this.session(), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, preload: undefined },
+    };
+  }
+
+  setUpPopup(w) {
+    this.popups = [...(this.popups || []), w];
+    const pc = w.webContents;
+    // Whose page it is, always in the title: it has no address field.
+    const title = () => { if (!w.isDestroyed()) { const u = pc.getURL(); w.setTitle(hostOf(u) ? `${u.startsWith('https:') ? '' : 'Not secure: '}${hostOf(u)}` : 'Loading…'); } };
+    w.on('page-title-updated', (e) => { e.preventDefault(); title(); });
+    pc.on('did-navigate', (_e, url) => { this.record(url); title(); });
+    title();
+    const onlyWeb = (e, url) => { if (!/^https?:|^about:blank/i.test(url || '')) e.preventDefault(); };
+    pc.on('will-navigate', onlyWeb);
+    pc.on('will-redirect', onlyWeb);
+    pc.on('will-prevent-unload', (e) => e.preventDefault()); // closing it closes it
+    pc.setWindowOpenHandler(({ url }) => { const u = normalizeUrl(url); if (u) pc.loadURL(u).catch(() => {}); return { action: 'deny' }; });
+    // On a Mac the window level isn't taken from the parent.
+    const win = this.getWindow();
+    if (win && win.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'screen-saver');
+    w.once('closed', () => { this.popups = (this.popups || []).filter((x) => x !== w); });
+  }
+
+  closePopups() {
+    for (const w of this.popups || []) if (!w.isDestroyed()) w.destroy();
+    this.popups = [];
+  }
+
+  popupFocused() { return (this.popups || []).some((w) => !w.isDestroyed() && w.isFocused()); }
+
   record(url) {
     const host = hostOf(url);
     if (host && this.guard) this.guard.record('browser', host, true);
@@ -239,7 +308,7 @@ class AevaBrowser extends EventEmitter {
     const win = this.getWindow();
     if (this.view && this.attached && win) win.contentView.removeChildView(this.view);
     this.attached = false;
-    if (!keepWorking) this.setWorking(false);
+    if (!keepWorking) { this.setWorking(false); this.closePopups(); }
     this.emitState();
   }
 
@@ -519,6 +588,7 @@ class AevaBrowser extends EventEmitter {
   }
 
   async signOutEverywhere() {
+    this.closePopups();
     this.cookies.clear();
     this.dirty = false;
     try { if (this.store && this.store.available()) this.store.remove('cookies'); } catch { /* nothing saved */ }
@@ -695,4 +765,4 @@ class AevaBrowser extends EventEmitter {
   }
 }
 
-module.exports = { AevaBrowser, ACTIONS, normalizeUrl, addressOrSearch, freePath, PARTITION };
+module.exports = { AevaBrowser, ACTIONS, normalizeUrl, addressOrSearch, wantsPopup, freePath, PARTITION };

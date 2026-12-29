@@ -27,9 +27,11 @@ const MAX_SKILLS = 30;
 const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
   'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'automation', 'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
   'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git'];
-// Not measured with the real embedding model; notes use 0.6. Set a little higher, since a
-// wrongly picked skill changes the answer more than an extra note does.
-const MIN_SIMILARITY = 0.65;
+// How closely a question must match a skill (0 to 1). Measured with the real note-search model:
+// tools/measure-skills.js, README "Skills". The lowest value, in steps of 0.01, at which no test
+// question got a wrong skill, with example user skills added too. Most questions that fit are still missed, which matters less than
+// a wrong pick.
+const MIN_SIMILARITY = 0.6;
 
 const DEFAULTS = [
   {
@@ -252,7 +254,10 @@ class Skills {
           const vs = await embedder.embed(missing.map((d) => `${embedder.documentPrefix || ''}${d}`));
           missing.forEach((d, i) => this.vectors.set(d, vs[i]));
         }
-        const [qv] = await embedder.embed([`${embedder.queryPrefix || ''}${q.slice(0, 1000)}`]);
+        // Without the full stop at the end: it alone raises the scores of unrelated questions a lot
+        // ("Open Safari" 0.56, "Open Safari." 0.66), and speech-to-text can add one.
+        const asked = q.slice(0, 1000).replace(/[\s.…]+$/, '') || q;
+        const [qv] = await embedder.embed([`${embedder.queryPrefix || ''}${asked}`]);
         let best = null;
         skills.forEach((s, i) => {
           const score = cosine(qv, this.vectors.get(docs[i]));

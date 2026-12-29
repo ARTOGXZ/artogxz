@@ -58,6 +58,7 @@ const MemTags = require('./renderer/memtags');
 const SearchTags = require('./renderer/searchtags');
 const DoTags = require('./renderer/dotags');
 const DraftTags = require('./renderer/drafttags');
+const Asked = require('./lib/asked');
 const MessageTagsLib = require('./renderer/messagetags');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, momentReminder, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
@@ -3238,9 +3239,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       && !/malayalam|manglish|hindi|tamil|both languages|translat/i.test(questionText) ? '[Write this script in English, as the user wrote in English.]'
       : activeSkill && activeSkill.id === 'script-writing' && /malayalam|[\u0D00-\u0D7F]/i.test(questionText) && !/manglish|english|both languages|translat/i.test(questionText)
         ? '[Write this script in Malayalam, in Malayalam script, even if earlier scenes are in English.]' : '');
+    // A question about the volume, the Wi-Fi…: the model is told not to add a command (lib/asked.js refuses it anyway).
+    const questionOnly = Asked.tempts(questionText);
     const liveNote = () => [live.contextNote(), sit.text, canAct ? actions.note() : '', browserNote, workText, screenNote(), scriptLang(), gitNote(), keptNotes(), template ? noteFor(template) : '',
       activeSkill ? Skills.noteFor(activeSkill, { chosen: skillHow === 'chosen', canAct }) : '', wantsDraft ? draftNote(canAct) : '',
-      byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
+      canAct && questionOnly ? Asked.NOTE : '', byWake === 'follow' ? FOLLOW_NOTE : byWake ? WAKE_NOTE : '', heardFilter ? HEARD_NOTE : '', shortVoice ? VOICE_NOTE : '', local && incognito ? INCOGNITO_NOTE : ''].filter(Boolean).join('\n\n');
     // Unloaded to free memory (Settings → This device): loaded again first.
     if (!useCloud && engine.sleeping) {
       reply({ type: 'status', message: `Loading ${plan.model.name} again (it was unloaded to free memory)…` });
@@ -3337,6 +3340,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       describe: (a) => DoTags.describe(a),
       allows: (a) => (Skills.allows(limitTo, a.action) ? '' : `not allowed in the skill “${limitTo.name}”`),
       perform: async (a) => {
+        // A command that changes something here runs only if the user asked for it (lib/asked.js):
+        // a small model adds one to a plain question now and then. Unclear: only after Confirm.
+        const asked = Asked.judge(a, askedWords(), { decision, skill: activeSkill, before: lastAnswer() });
+        if (asked !== 'yes') {
+          console.log(`[actions] ${a.action}: ${asked === 'no' ? 'not asked for, so not done' : 'not clearly asked for, so it waits for Confirm'}`);
+          if (asked === 'no') return { action: a.action, label: DoTags.describe(a), ok: false, unasked: true, message: 'not done: you didn\'t ask for this', note: '[The user did not ask for this, and nothing was changed. Finish answering in words; don\'t write a command and don\'t say anything was changed.]' };
+          // Apps, Shortcuts and automations ask further down, after their own checks.
+          if (!ASK_FIRST.includes(a.action) && a.action !== 'automation') return askFirst(a, DoTags.describe(a), DoTags.describe(a));
+        }
         // Web pages open in Aeva's browser pane (it opens if closed), unless the user chose the
         // default browser in Settings. The same rules as browser_open apply below.
         // Unless the user named a browser ("open it in Safari"): then that browser, after Confirm.
@@ -3425,7 +3437,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           // saved at once (a small task), a scheduled mail only after Confirm.
           try {
             const x = AutoLib.validate(automationFromTag(a), { existing: automations.list() });
-            if (small(a)) {
+            if (asked === 'yes' && small(a)) {
               const saved = automations.save(automationFromTag(a));
               return { action: a.action, label: DoTags.describe(a), ok: true, message: `set up (${AutoLib.schedule(saved)})`, automationId: saved.id };
             }
@@ -3436,7 +3448,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         }
         if (ASK_FIRST.includes(a.action)) {
           // Opening apps, pages, files; Shortcuts. Small ones the user asked for run at once.
-          if (small(a)) {
+          if (asked === 'yes' && small(a)) {
             const p = await actions.preview(a); // the same checks as before a Confirm
             if (!p.ok) return { action: a.action, label: DoTags.describe(a), ok: false, message: p.message };
             return actions.perform(a);
@@ -3454,6 +3466,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       },
     });
     doneSteps = runner.results;
+    const lastAnswer = () => { const m = [...history].reverse().find((x) => x.role === 'assistant'); return m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; };
+    let decision = null; // what lib/decide.js made of the question, for the check above
+    // The user's own words: typed, or what was heard in the recording.
+    const askedWords = () => (questionText !== 'Answer the question in this voice message.' ? questionText : (heardFilter && heardFilter.heard) || '');
     let searches = 0;
     let searchFailed = false; // a search found nothing through Tor: the user can search once without it
     // Searches in this answer go through Tor: the chat shows them in purple.
@@ -3710,6 +3726,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts, skills: offer, guides: guidePages }, controller.signal);
       timing.decide = Date.now() - started;
       decided = true;
+      decision = d;
       if (named) { activeSkill = named; skillHow = 'name'; } else if (d.skill) { activeSkill = offer.find((x) => x.id === d.skill) || null; skillHow = 'decided'; }
       if (skillAuto) skillShown();
       console.log(`[decide] ${d.next}${d.wiki ? ' (with an encyclopedia article)' : ''}${d.action ? ` ${d.action.action}` : ''}${offer.length ? `, skill ${d.skill || 'none'}` : ''} (${timing.decide} ms)`);
@@ -3917,7 +3934,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const earlier = [...history].reverse().map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'));
       const url = pickLink(questionText, [full, ...earlier]);
       // Not a link: "Opening Safari." with no tag. The model restates the command it meant.
-      const missed = url ? null : await missedAction(questionText, full, controller.signal);
+      const missed = url || Asked.onlyAsks(askedWords()) ? null : await missedAction(questionText, full, controller.signal);
       const a = url ? { action: 'open_url', url } : missed;
       if (a) {
         const { result } = await runner.step(a, { signal: controller.signal });

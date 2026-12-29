@@ -67,7 +67,7 @@ class StepRunner {
           const r = await this.perform(action);
           extra = r.note || '';
           result = { action: action.action, label: r.label || label, ok: Boolean(r.ok), message: r.message || '' };
-          for (const k of ['pending', 'confirmId', 'confirmText']) if (r[k] != null) result[k] = r[k];
+          for (const k of ['pending', 'confirmId', 'confirmText', 'unasked']) if (r[k] != null) result[k] = r[k];
           if (!result.ok && !result.pending) this.failures++;
         } catch (err) {
           result = refuse(err.message || 'it failed');

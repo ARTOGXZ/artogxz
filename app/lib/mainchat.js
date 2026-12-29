@@ -59,6 +59,34 @@ function userMessage(question, { mid = '', device = 'phone' } = {}) {
   return { role: 'user', mid, parts: question.parts, display: { text, thumbs: question.parts.filter((p) => p.type === 'image').map((p) => p.url), chips } };
 }
 
+// The questions and answers of a phone's own chat, for the main chat: [{ user, assistant }]. Only
+// whole exchanges, as text. What a phone sends as an answer is not one Aeva just wrote, so her
+// command tags are taken out of it, and there are no buttons, sources or files.
+const MAX_JOINED = 40;
+const TAGS = /<\/?(?:do|search|point|remember|forget|save|work_doc|message_draft|new_template|new_skill|vault_[a-z]+|ignore)\b[^<>]*>?/gi;
+function plain(t, max) {
+  let out = String(t || '');
+  for (let was = ''; was !== out;) { was = out; out = out.replace(TAGS, ''); } // also one left by taking out another
+  return out.slice(0, max);
+}
+function fromPhone(messages, { device = 'phone' } = {}) {
+  const out = [];
+  let q = null;
+  for (const m of (Array.isArray(messages) ? messages : []).slice(-2 * MAX_JOINED)) {
+    if (!m || typeof m.text !== 'string') { q = null; continue; }
+    if (m.role === 'user') q = /^[\w-]{8,64}$/.test(String(m.mid || '')) && m.text.trim() ? m : null;
+    else if (m.role === 'assistant' && q) {
+      const text = plain(m.text, 20000).trim() || '(no answer)';
+      out.push({
+        user: userMessage({ role: 'user', parts: [{ type: 'text', text: String(q.text).slice(0, 8000) }] }, { mid: String(q.mid), device }),
+        assistant: { role: 'assistant', mid: String(q.mid), parts: [{ type: 'text', text }], display: { text }, sources: [], skill: null, memory: [], files: [], drafts: [], actions: [] },
+      });
+      q = null;
+    } else q = null;
+  }
+  return out;
+}
+
 // Follows one answer to a phone. event() sees every message sent to the phone and returns the
 // exchange once it is complete: { user, assistant, compact?, base, last }.
 class Exchange {
@@ -113,4 +141,4 @@ class Unsaved {
   }
 }
 
-module.exports = { forPhone, phoneText, conversation, userMessage, Exchange, Unsaved, SHOWN };
+module.exports = { fromPhone, forPhone, phoneText, conversation, userMessage, Exchange, Unsaved, SHOWN };

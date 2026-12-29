@@ -24,3 +24,12 @@ test('work tags: shown as a line, hidden while written, short for speech and for
   assert.strictEqual(h[1].parts[0].text, 'A [Wrote "a.js" in the Work tab.] B');
   assert.match(h[0].parts[0].text, /kept/, 'only Aeva\'s own answers are shortened');
 });
+
+test('worktags: a drawing left in the answer to a plain question is taken out, the words stay', () => {
+  const svg = '<svg viewBox="0 0 9 9"><text>102</text></svg>';
+  assert.strictEqual(W.withoutDrawing(`It is 102.\n\n\`\`\`svg\n${svg}\n\`\`\`\n\nDone.`), 'It is 102.\n\nDone.');
+  assert.strictEqual(W.withoutDrawing(`It is 102. ${svg}`), 'It is 102.');
+  assert.strictEqual(W.withoutDrawing('It is 102.\n```svg\n<svg viewBox="0 0 9 9"><rect'), 'It is 102.', 'cut off');
+  assert.strictEqual(W.withoutDrawing(svg), svg, 'nothing else in the answer');
+  assert.strictEqual(W.withoutDrawing('```js\nlet a = 1;\n```'), '```js\nlet a = 1;\n```');
+});

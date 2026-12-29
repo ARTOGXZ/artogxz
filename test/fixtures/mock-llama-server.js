@@ -234,6 +234,7 @@ http.createServer((req, res) => {
       { const cm = asked.match(/Continue "([^"]+)" in the Work tab from exactly where it stopped/); if (cm) text = cm[1].endsWith('.svg') ? `[[tail: ${/y1="5\n/.test(asked) ? 'yes' : 'no'}]] <work_doc name="${cm[1]}" mode="append"><line x1="50" y1="5" x2="50" y2="20" stroke="orange"/>\n</svg></work_doc>\nDone.` : `<work_doc name="${cm[1]}" mode="append">violets are blue.\n</work_doc>\nDone.`; }
       if (/make the sign in button say Log In/i.test(asked)) text = '<work_doc name="Test Bakery login.svg" mode="edit"><find>button: Sign In</find><replace>button: Log In</replace></work_doc>\nChanged.';
       // A model that forgets the Work tab: a drawing straight in the chat (work-ui.js workAdopt moves it).
+      if (/what is 17 times 6/i.test(asked)) text = `17 times 6 is 102.${/no picture, SVG or diagram/.test(said) ? ' Told not to draw.' : ''}\n\`\`\`svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="9" height="9"/></svg>\n\`\`\``;
       if (/design a logo for a bakery called Test Bakery/i.test(asked)) text = 'Here is the logo:\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>\n```\nA simple round mark.';
       // A compacted chat (lib/compact.js): the summary is in the instructions.
       const sumIn = String(r.messages[0].content).match(/Summary of the earlier part of this chat \((\d+) older messages\)[\s\S]*?\n([\s\S]*)\]$/);

@@ -70,7 +70,7 @@ details.footnote + details.footnote { margin-top: -10px; }
 body:not(:has(#messages > .welcome)) #aeva-says.tour { display: none; }
 body:not(.motion-off) #aeva-says { animation: fade-in var(--t-med) var(--ease-out); }
 #aeva-says.tour { z-index: 1; }
-.spotlight { box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px var(--accent-soft) !important; border-radius: 8px; }
+.spotlight { box-shadow: 0 0 0 2px var(--accent) !important; border-radius: 8px; }
 
 /* Work tab: project, search and Git sit in the bar at the top; when there is room the open
    documents share the row with the name and buttons (work-ui.js placeDocs). */

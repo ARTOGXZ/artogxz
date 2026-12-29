@@ -43,6 +43,9 @@ const ok = (m) => console.log(`ok - ${m}`);
     const aeva = await win.evaluate(() => { const s = document.querySelector('#orb .mascot'); const r = s && s.getBoundingClientRect(); return s && { w: r.width, skin: getComputedStyle(s.querySelector('.d-skin')).fill }; });
     assert.ok(aeva && aeva.w > 30 && /207, 230, 250/.test(aeva.skin), JSON.stringify(aeva));
     ok('Aeva (the dumpling) is drawn in the orb');
+    const behind = await win.evaluate(() => ['#orb .orb-core', '#title-aeva .orb-core'].map((q) => { const c = getComputedStyle(document.querySelector(q)); return [c.backgroundColor, c.backgroundImage]; }));
+    assert.deepStrictEqual(behind, [['rgb(0, 0, 0)', 'none'], ['rgb(0, 0, 0)', 'none']]);
+    ok('plain black behind her, in the orb and in the title bar');
 
     // Its eyes follow the pointer (main.js win:pointer), only while minimised.
     const p = await win.evaluate(() => pai.pointer());

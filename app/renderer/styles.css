@@ -125,8 +125,8 @@ body:not(.motion-off) button:active:not(:disabled) { transform: scale(0.96); }
 #orb { position: fixed; inset: 13px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; }
 .orb-core {
   position: absolute; inset: 0; border-radius: 50%;
-  background: radial-gradient(120% 120% at 30% 20%, #8e8dff 0%, #5e5ce6 38%, #0a84ff 72%, #64d2ff 100%);
-  box-shadow: 0 2px 6px rgba(20, 30, 100, 0.4), inset 0 1px 1px rgba(255, 255, 255, 0.55), inset 0 -6px 14px rgba(0, 0, 0, 0.18);
+  background: #000; /* plain black behind Aeva; the thin light rim keeps the circle visible on a dark screen */
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.22);
   transition: transform var(--t-med) var(--spring);
 }
 .orb-glow { position: absolute; inset: -3px; border-radius: 50%; opacity: 0; filter: blur(4px);
@@ -204,6 +204,7 @@ body.q-hmph .mascot .d-eye { transform: translate(-1.6px, 0.4px); }
 /* What she is doing (body[data-doing], from mood.js while she answers), what she does while she
    waits (body[data-idle]) and while the AI model loads (body[data-waking]). One prop at a time. */
 .mascot .p { opacity: 0; transition: opacity 200ms; }
+.mascot .p-hum path { stroke: #6fa8dc; } .mascot .p-hum ellipse { fill: #6fa8dc; } /* seen on her black circle and on any screen */
 .mascot .p .p-a, .mascot .p .p-note, .mascot .p .p-note2, .mascot .p .p-dot { transform-box: fill-box; transform-origin: 50% 50%; }
 .mascot .p:not(.p-glasses):not(.p-loading) { filter: drop-shadow(0 1px 1.2px rgba(20, 30, 60, 0.35)); }
 body[data-doing] .mascot .d-steam path { opacity: 0 !important; animation: none !important; }
@@ -313,7 +314,7 @@ body.anchor-left.anchor-bottom #panel { transform-origin: bottom left; }
 /* Aeva in the title bar: a small copy of the orb, with her props sticking out on either side */
 .brand:has(.title-aeva) { gap: 14px; }
 .title-aeva { position: relative; width: 30px; height: 30px; flex: none; margin-left: 4px; -webkit-app-region: no-drag; }
-.title-aeva .orb-core { box-shadow: 0 1px 3px rgba(20, 30, 100, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.5), inset 0 -4px 8px rgba(0, 0, 0, 0.16); }
+.title-aeva .orb-core { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
 .title-aeva .mascot { position: absolute; inset: 0; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; }
 body.phase-ready .dot { background: var(--green); }

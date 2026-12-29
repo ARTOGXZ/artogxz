@@ -89,7 +89,7 @@ body.speaking #btn-speak.on { animation: pulse 1.2s ease-in-out infinite; }
 
 .own-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 8px 12px 0; padding: 10px 12px; border-radius: 12px; background: var(--cell); font-size: 14px; line-height: 1.35; }
 .own-note[hidden] { display: none; }
-.own-note span { flex: 1 1 200px; }
+.own-note span { flex: 1 1 100%; }
 .own-note button { border: 0; border-radius: 10px; min-height: 44px; padding: 0 16px; font: inherit; font-weight: 600; background: var(--fill); color: var(--accent); }
 .own-note .own-add { background: var(--accent); color: var(--on-accent); }
 

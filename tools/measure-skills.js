@@ -6,6 +6,9 @@
 // With a chat model's file as well, it measures what the app does when a file or page goes with the
 // question (lib/decide.js skillPrompt), on test/fixtures/skill-questions-held-out.json:
 //   node tools/measure-skills.js <engine folder> <nomic file> --chat <chat model file>
+// And for ordinary questions, on test/fixtures/skill-questions-ordinary.json: the decision before the
+// answer (lib/decide.js), without and with the second look at the skill it picked:
+//   node tools/measure-skills.js <engine folder> <nomic file> --ordinary <chat model file>
 // It uses the app's own Engine and Skills.match, so the numbers are what the app sees.
 const fs = require('fs');
 const os = require('os');
@@ -15,6 +18,7 @@ const { Engine } = require('../app/lib/engine');
 const { Skills, MIN_SIMILARITY } = require('../app/lib/skills');
 const { embed: model } = require('../app/catalog.json');
 const Decide = require('../app/lib/decide');
+const ordinary = require('../test/fixtures/skill-questions-ordinary.json');
 const heldOut = require('../test/fixtures/skill-questions-held-out.json');
 const questions = require('../test/fixtures/skill-questions.json');
 
@@ -60,10 +64,47 @@ async function chatTable(engineDir, chatPath, embedder, tmp) {
   } finally { await chat.stop(); }
 }
 
+// Ordinary questions and follow-ups: the skill of the decision, and what the second look leaves.
+async function ordinaryTable(engineDir, chatPath, tmp) {
+  const chat = new Engine(tmp, 'chat.log');
+  const reply = async (messages, schema, maxTokens) => {
+    let text = '';
+    for await (const x of chat.chat({ messages, maxTokens, thinking: false, temperature: 0, responseFormat: { type: 'json_schema', json_schema: { name: 'reply', schema } } })) text += x.content || '';
+    return text;
+  };
+  try {
+    await chat.start({ engineDir, modelPath: chatPath, contextTokens: 8192, cacheMB: 1024, timeoutMs: 180000 });
+    for (const withOwn of [false, true]) {
+      const skills = new Skills(fs.mkdtempSync(path.join(tmp, 'ordinary-')));
+      if (withOwn) for (const x of ordinary.ownSkills) skills.save({ ...x, instructions: 'Steps' });
+      const offer = skills.list();
+      const can = { canAct: true, canSearch: true, skills: offer };
+      const own = new Map(withOwn ? ordinary.own : []);
+      const asked = [...ordinary.final.filter(([q]) => !own.has(q)), ...own].map(([q, want]) => ({ q, want, recent: [] }));
+      if (!withOwn) asked.push(...ordinary.followFinal.map((x) => ({ q: x.q, want: x.want, recent: [{ role: 'user', text: x.before[0] }, { role: 'assistant', text: x.before[1] }] })));
+      const tally = { 'the decision alone': [0, 0, 0], 'with the second look': [0, 0, 0] }; // right, wrong skill, picked for nothing
+      const count = (t, got, want) => { if (got) t[got === want ? 0 : want ? 1 : 2]++; };
+      for (const { q, want, recent } of asked) {
+        const d = Decide.parse(await reply(Decide.prompt(q, recent, { today: '2026-12-29', time: '10:00', linksInAeva: true, ...can }), Decide.schema(can), 180), { skills: offer.map((x) => x.id) });
+        const fits = d.skill && Decide.parseCheck(await reply(Decide.checkPrompt(q, offer.find((x) => x.id === d.skill), recent), Decide.CHECK_SCHEMA, 20));
+        const got = fits ? d.skill : '';
+        count(tally['the decision alone'], d.skill, want);
+        count(tally['with the second look'], got, want);
+        if ((d.skill || null) !== want || (got || null) !== want) console.log(`want ${want || 'none'}: ${d.skill || 'none'} -> ${got || 'none'}\t${q}`);
+      }
+      const fit = asked.filter((x) => x.want).length;
+      console.log(`\n${withOwn ? 'With the example user skills' : 'Built-in skills'}: ${fit} should pick a skill, ${asked.length - fit} none`);
+      for (const [k, t] of Object.entries(tally)) console.log(`${k}: right ${t[0]}, wrong skill ${t[1]}, picked for nothing ${t[2]}`);
+    }
+  } finally { await chat.stop(); }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const at = args.indexOf('--chat');
   const chatPath = at >= 0 ? args.splice(at, 2)[1] : null;
+  const ord = args.indexOf('--ordinary');
+  const ordinaryPath = ord >= 0 ? args.splice(ord, 2)[1] : null;
   const [engineDir, modelPath, out] = args;
   if (!engineDir || !modelPath) throw new Error('Usage: node tools/measure-skills.js <engine folder> <model file> [scores.json]');
   const sha = crypto.createHash('sha256').update(fs.readFileSync(modelPath)).digest('hex');
@@ -71,6 +112,7 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-measure-'));
   const engine = new Engine(tmp, 'embed.log');
   try {
+    if (ordinaryPath) { await ordinaryTable(engineDir, ordinaryPath, tmp); return; }
     await engine.start({ engineDir, modelPath, contextTokens: 2048, embedding: true, timeoutMs: 120000 });
     const embedder = { model: model.file, ready: () => true, embed: (t) => engine.embed(t), queryPrefix: model.queryPrefix, documentPrefix: model.documentPrefix };
     if (chatPath) { await chatTable(engineDir, chatPath, embedder, tmp); return; }

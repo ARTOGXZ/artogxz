@@ -64,6 +64,17 @@ function schema({ canAct, canSearch, skills = [], encyclopedia = false }) {
   return out;
 }
 
+// The last turns, shortened. The newest answer is what a follow-up is usually about: more of it,
+// its start and its end.
+function earlier(recent) {
+  const last = recent.slice(-4);
+  return last.map((m, i) => {
+    const t = String(m.text || '').replace(/\s+/g, ' ').trim();
+    const short = i < last.length - 1 ? t.slice(0, 300) : t.length > 700 ? `${t.slice(0, 450)} […] ${t.slice(-250)}` : t;
+    return `${m.role === 'user' ? 'User' : 'Aeva'}: ${short}`;
+  }).join('\n');
+}
+
 // ctx: { today, time, platform, canAct, canSearch, linksInAeva, browser: { url, title } | null,
 //        shortcuts: [names], devices: [{ name, label, commands }], skills: [{ id, name, when }] }
 // recent: the last turns [{ role, text }].
@@ -113,13 +124,7 @@ function prompt(question, recent = [], ctx = {}) {
     lines.push('Pick a skill only when the message clearly is what it is for; small talk, jokes, greetings and commands are "none".');
   }
   lines.push('Write only the fields that matter: "query" only with next="search", "action" only with next="action"' + (skills.length ? ', and always "skill"' : '') + '.');
-  // The newest answer is what a follow-up is usually about: more of it, its start and its end.
-  const last = recent.slice(-4);
-  const context = last.map((m, i) => {
-    const t = String(m.text || '').replace(/\s+/g, ' ').trim();
-    const short = i < last.length - 1 ? t.slice(0, 300) : t.length > 700 ? `${t.slice(0, 450)} […] ${t.slice(-250)}` : t;
-    return `${m.role === 'user' ? 'User' : 'Aeva'}: ${short}`;
-  }).join('\n');
+  const context = earlier(recent);
   // What changes from one question to the next (the time, the page in the browser) goes with the
   // message, not in the instructions: then the instructions read the same every time and the
   // engine reuses its work on them (lib/engine.js PROMPT_CACHE_MB) instead of reading them again.
@@ -223,7 +228,26 @@ function parseSkill(text, skills) {
   } catch { return null; }
 }
 
+// A second look at the skill the decision picked. Offered a list, a small model takes the nearest
+// skill for a shared verb alone ("Draft a resignation letter": Script writing), and stricter
+// instructions in the decision did not stop it. Asked about one skill by itself it judges well
+// (measured, tools/measure-skills.js). Asked only when a skill was picked, so other questions
+// don't wait for it.
+const CHECK_SCHEMA = { type: 'object', properties: { fits: { type: 'string', enum: ['yes', 'no'] } }, required: ['fits'], additionalProperties: false };
+const CHECK_RULES = 'You check whether a skill was picked rightly for a user\'s message to an assistant. A skill fits only when the message asks for the kind of thing the skill is for. The same verb ("write", "make", "plan", "translate", "find") is not enough: a letter is not a script, a shopping list is not a poster, a restaurant is not a file.';
+function checkPrompt(question, skill, recent = []) {
+  const context = earlier(recent);
+  return [
+    { role: 'system', content: `${CHECK_RULES}${context ? ' A message that continues the earlier conversation ("make it shorter", "another one") asks for the same kind of thing as before.' : ''} Reply only with JSON: fits.` },
+    { role: 'user', content: `Skill: ${skill.name}, for ${String(skill.when || '').replace(/\s+/g, ' ').replace(/^when I /i, 'when the user ')}.\n${context ? `Earlier in the conversation:\n${context}\n\n` : ''}Message: ${String(question).slice(0, 600)}` },
+  ];
+}
+// Anything but a clear yes drops the skill: a wrong pick costs more than a missed one.
+function parseCheck(text) {
+  try { return JSON.parse(String(text || '').trim()).fits === 'yes'; } catch { return false; }
+}
+
 // Whether to ask at all: not for greetings, thanks, yes/no, or a file or picture with the question.
 const worthAsking = (question, { outside = false } = {}) => FactCheck.worthAsking(question, { outside });
 
-module.exports = { PLANNABLE, schema, prompt, parse, skillSchema, skillPrompt, parseSkill, toAction, worthAsking };
+module.exports = { PLANNABLE, schema, prompt, parse, skillSchema, skillPrompt, parseSkill, CHECK_SCHEMA, checkPrompt, parseCheck, toAction, worthAsking };

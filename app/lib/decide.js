@@ -194,7 +194,36 @@ function toAction(x) {
   return a;
 }
 
+// Only the skill, for a question that gets no decision (a file attached, a question about the page):
+// the same instructions, so the engine has them read already, but a format that holds nothing but
+// a skill id: no command or search can come out of it. It sees only what the user typed, never the
+// file, the page (nor its title) or earlier answers, so none of those can choose a skill.
+function skillSchema(skills) {
+  return {
+    type: 'object',
+    properties: { skill: { type: 'string', enum: [...skills.map((x) => x.id), 'none'] } },
+    required: ['skill'],
+    additionalProperties: false,
+  };
+}
+// ATTACHED is the app's own line that something goes with the message, not what is in it: without
+// it, "summarise this document" reads as a document still to be found, and with a stricter one most
+// fitting skills are missed too (measured, tools/measure-skills.js).
+const ATTACHED = '[A file, picture or page goes with this message and is already open in front of Aeva, so nothing has to be found or opened. Only summarising, translating, listing or comparing what it says is "none", unless the message names the kind of thing a skill is for. For anything else, pick as usual.]';
+function skillPrompt(question, ctx = {}) {
+  const m = prompt(question, [], { ...ctx, browser: null, guides: [] });
+  m[1].content += `\n${ATTACHED}`;
+  return m;
+}
+// -> a skill id, '' for none, or null when the reply can't be read (then the backup is used).
+function parseSkill(text, skills) {
+  try {
+    const { skill } = JSON.parse(String(text || '').trim());
+    return skill === 'none' ? '' : skills.some((x) => x.id === skill) ? skill : null;
+  } catch { return null; }
+}
+
 // Whether to ask at all: not for greetings, thanks, yes/no, or a file or picture with the question.
 const worthAsking = (question, { outside = false } = {}) => FactCheck.worthAsking(question, { outside });
 
-module.exports = { PLANNABLE, schema, prompt, parse, toAction, worthAsking };
+module.exports = { PLANNABLE, schema, prompt, parse, skillSchema, skillPrompt, parseSkill, toAction, worthAsking };

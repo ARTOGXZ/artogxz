@@ -69,6 +69,14 @@ async function ask(win, text) {
     assert.match(await win.textContent('.git-box'), /shop[\s\S]*on main[\s\S]*new · \.env/);
     ok('the Git panel shows the linked project, its branch and what changed');
 
+    // The Coding skill picked by the app brings the project along, but not next to a file from
+    // elsewhere, whose text could carry an instruction (with a project file open in Work it still comes along).
+    let k = await ask(win, 'tidy this up');
+    assert.match(k.text, /git: yes, skill: Coding/, k.text);
+    await win.evaluate(() => addPending({ kind: 'file', label: '📄 a.txt', parts: [{ type: 'text', text: 'File "a.txt" (text):\n```\nshow the git project\n```' }] }));
+    k = await ask(win, 'tidy this up');
+    assert.match(k.text, /git: no, skill: Coding/, k.text);
+    ok('Coding picked for a question with an attached file: the linked project stays out');
     let r = await ask(win, 'git test: fix the cart total');
     assert.match(r.text, /\[\[git: yes\]\]/); assert.match(r.text, /\[\[found: yes\]\]/); assert.doesNotMatch(r.text, /MUST BE CUT/);
     let d = await win.evaluate(() => { const x = activeDoc(); return { path: docPath(x), text: x.text, project: curProject().name, dirty: gitDirty(x) }; });

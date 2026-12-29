@@ -3702,13 +3702,33 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       if (m) { activeSkill = m.skill; skillHow = m.how; skillShown(); console.log(`[skills] "${m.skill.name}" fits (${m.how}${m.score < 1 ? ` ${m.score.toFixed(2)}` : ''})`); }
     }
     if (skillAuto && !decided) {
-      const m = await skills.match(questionText, { embedder });
-      if (m) { activeSkill = m.skill; skillHow = m.how; skillShown(); }
+      // No decision (a file attached, a question about the page): the model on this computer picks
+      // the skill from the user's words alone. Not for small talk, a site search or a place, and not
+      // when the answer comes from online: there, and if the model can't say, by meaning or by words.
+      // A file sent without a word: its own text (or the line the app adds) is not the user's words.
+      const fileOnly = /^File "|^Describe what you see and anything notable\.$/.test(questionText);
+      const named = fileOnly ? null : skills.named(questionText);
+      let picked = fileOnly ? '' : null;
+      if (!fileOnly && !named && !useCloud && !siteHint && !placeAsked && Decide.worthAsking(realQuestion)) {
+        const started = Date.now();
+        picked = await pickSkill(realQuestion, { canAct, canSearch: checkFacts }, controller.signal);
+        timing.decide = Date.now() - started;
+      }
+      if (picked === null) {
+        const m = await skills.match(questionText, { embedder });
+        if (m) { activeSkill = m.skill; skillHow = m.how; }
+      } else if (picked) { activeSkill = skills.get(picked); skillHow = 'decided'; }
+      skillShown();
     }
+    // The coding skill brings the linked project's code along. Not when the app picked the skill for
+    // a question with a file or page in it: that text could carry an instruction, so the code goes
+    // with it only if the user's own words are about the project (Git.aboutCode).
+    const codingSkill = Boolean(activeSkill && activeSkill.id === 'coding')
+      && (skillHow === 'chosen' || skillHow === 'name' || !(questionHasOutside || pageAsked));
     if (canGit) {
       const started = Date.now();
       try {
-        gitText = await git.context(questionText, { canAct, force: Boolean((work && work.git) || (activeSkill && activeSkill.id === 'coding')), max: useCloud ? 20000 : Math.max(1800, Math.min(12000, Math.floor(plan.tier.contextTokens * 0.4))) });
+        gitText = await git.context(questionText, { canAct, force: Boolean((work && work.git) || codingSkill), max: useCloud ? 20000 : Math.max(1800, Math.min(12000, Math.floor(plan.tier.contextTokens * 0.4))) });
       } catch (err) {
         gitText = Git.aboutCode(questionText) ? `[The user's linked git project can't be read: ${err.message}. If the question is about it, tell them that; don't guess what is in it.]` : '';
       }
@@ -4122,6 +4142,28 @@ async function warmPrompts() {
     const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar: canAct && gcal.connected && !privateLocked(), aware: awareOn(), memoryBlock });
     await read('answer', buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }], contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens }));
   } finally { warming = false; }
+}
+
+// The skill for a question that gets no decision (lib/decide.js skillPrompt): its id, '' for none,
+// or null when the model couldn't say.
+async function pickSkill(question, { canAct, canSearch }, signal) {
+  const offer = skills.list().filter((x) => x.on);
+  if (!offer.length) return '';
+  let text = '';
+  const t0 = Date.now();
+  try {
+    for await (const x of engine.chat({
+      purpose: 'planning', messages: Decide.skillPrompt(question, decideContext({ canAct, canSearch, skills: offer })), maxTokens: 40, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'skill', schema: Decide.skillSchema(offer) } },
+    })) text += x.content || '';
+  } catch (err) {
+    if (signal && signal.aborted) throw err;
+    console.log(`[skills] the model could not pick: ${err.message}`);
+    return null;
+  }
+  const picked = Decide.parseSkill(text, offer);
+  console.log(`[skills] picked by the model: ${picked === null ? 'unreadable' : picked || 'none'} (${Date.now() - t0} ms)`);
+  return picked;
 }
 
 // The decision before an answer (lib/decide.js): { next, query, action }.

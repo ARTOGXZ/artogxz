@@ -341,7 +341,7 @@ http.createServer((req, res) => {
           if (/^how do i open spotify/i.test(q)) d = { next: 'answer', query: '', action: none };
           // The skill, when offered (lib/decide.js): explaining for "what does X mean", none otherwise.
           const skillEnum = ((r.response_format.json_schema.schema.properties || {}).skill || {}).enum;
-          if (skillEnum) d.skill = /what does .* mean/i.test(q) && skillEnum.includes('explain-simply') ? 'explain-simply' : /tax document/i.test(q) && skillEnum.includes('find-open-file') ? 'find-open-file' : 'none';
+          if (skillEnum) d.skill = /what does .* mean/i.test(q) && skillEnum.includes('explain-simply') ? 'explain-simply' : /tax document/i.test(q) && skillEnum.includes('find-open-file') ? 'find-open-file' : /^tidy this up/i.test(q) && skillEnum.includes('coding') ? 'coding' : 'none';
           text = JSON.stringify(d);
         }
         // A correction (lib/corrections.js): lasting for "I meant Spotify", not for a wrong fact.
@@ -447,6 +447,7 @@ http.createServer((req, res) => {
             if (step[1] === '1') text = `[[found: ${/src\/cart\.js:1/.test(said) ? 'yes' : 'no'}]] <do action="git" op="open" path="src/cart.js"/>`;
             else text = '<work_doc name="src/cart.js" mode="edit"><find>n + x.price</find><replace>n + x.price * x.count</replace></work_doc>\nFixed.';
           }
+          if (/(^|\n)tidy this up/i.test(asked)) text = `[[git: ${gitSaid}, skill: ${(said.match(/\[Skill "([^"]+)"/) || [])[1] || 'none'}]]`;
           if (/^git test: commit/i.test(asked) && !step) text = 'Ready. <do action="git" op="commit" message="Count each item"/>';
           if (/^git test: read a lot/i.test(asked) && !step) text = '<do action="git" op="read" path="big.js" from="1"/>';
           else if (step && /git test: read a lot/i.test(now)) text = Number(step[1]) < 5 ? `<do action="git" op="read" path="big.js" from="${step[1]}01"/>` : `[[read ${step[1]} parts${roomTest.real ? `, real ${roomTest.real}` : ''}]]`;

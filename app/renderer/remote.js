@@ -26,6 +26,8 @@ let speakOn = store.get('aeva-speak', true);
 let thinkOn = store.get('aeva-think', false);
 let templates = [];       // [{id, icon, name, kind?}] from the computer; skills have kind: 'skill'
 let tpl = null;           // the template chosen for the next question
+let mainV = 0;            // the computer's main chat, as last loaded (0: this phone has a chat of its own)
+let earlier = { chats: [], next: 0, more: true }; // the saved chats before the main chat, as far as opened
 let directOnce = false;   // "Search once without Tor": the next question's searches skip Tor
 
 // ---------- network ----------
@@ -41,11 +43,80 @@ async function refreshState() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     info = await res.json();
     renderHeader(true);
+    if ((info.main || 0) !== mainV) await syncMain();
   } catch (err) {
     if (err.message === 'not paired') return;
     info = null;
     renderHeader(false);
   }
+}
+
+// ---------- one main chat ----------
+// While the vault is unlocked the computer shares its chat (info.main, lib/mainchat.js): it is
+// shown here and questions go into it. Otherwise this phone has a chat of its own (this tab's).
+// What the computer sends is kept in memory only, never in the phone's storage.
+const idFor = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+async function syncMain() {
+  if (current) return; // the next check, after the answer
+  if (!info || !info.main) {
+    if (!mainV) return;
+    mainV = 0;
+    earlier = { chats: [], next: 0, more: true };
+    history = loadHistory();
+    renderAll();
+    return;
+  }
+  let r;
+  try {
+    const res = await api('/api/main');
+    if (!res.ok) return;
+    r = await res.json();
+  } catch { return; }
+  if (current) return;
+  // Messages already here keep their cards (Keep, Save, Confirm) and photos.
+  const mine = new Map(mainV ? history.filter((m) => m.mid).map((m) => [`${m.role} ${m.mid}`, m]) : []);
+  const before = mainV ? history : null;
+  history = r.messages.map((m) => (m.mid && mine.get(`${m.role} ${m.mid}`)) || (m.role === 'user'
+    ? { role: 'user', mid: m.mid, parts: [{ type: 'text', text: m.text }], template: (m.chips || []).join(' · ') }
+    : { role: 'assistant', mid: m.mid, parts: [{ type: 'text', text: m.text }], sources: m.sources, skill: m.skill, note: m.stopped ? 'Stopped' : '' }));
+  mainV = r.v;
+  history.left = r.left;
+  const same = before && before.length === history.length && history.every((m, i) => m === before[i] || (m.role === before[i].role && m.parts[0].text === before[i].parts[0].text));
+  if (same) return;
+  if (!history.length || (before && before.length && !r.left && history[0].parts[0].text !== before[0].parts[0].text)) earlier = { chats: [], next: 0, more: true };
+  renderAll();
+}
+
+async function loadEarlier() {
+  let r;
+  try { r = await (await api(`/api/main?chats=${earlier.next}`)).json(); } catch { toast('Can\'t reach the computer.'); return; }
+  if (r.error) { toast(r.error); return; }
+  const box = $('#messages');
+  const below = box.scrollHeight - box.scrollTop;
+  earlier = { chats: [...earlier.chats, ...r.chats], next: r.next, more: r.more };
+  renderAll();
+  box.scrollTop = box.scrollHeight - below;
+}
+function earlierPart() {
+  const part = el('div', 'earlier');
+  if (earlier.more) {
+    const b = el('button', 'earlier-more', 'Show earlier chats');
+    b.onclick = () => { b.disabled = true; loadEarlier().finally(() => { b.disabled = false; }); };
+    part.append(b);
+  } else part.append(el('div', 'earlier-title', earlier.next ? 'This is where your chats begin' : 'No earlier chats yet'));
+  for (const c of [...earlier.chats].reverse()) {
+    part.append(el('div', 'earlier-title', [c.when, c.title].filter(Boolean).join(' · ')));
+    for (const m of c.messages) {
+      const wrap = el('div', `msg ${m.role}`);
+      const b = el('div', 'bubble');
+      if (m.role === 'user') b.textContent = m.text;
+      else b.innerHTML = answerHtml(m.text, []);
+      wrap.append(b);
+      part.append(wrap);
+    }
+  }
+  if (history.left) part.append(el('div', 'earlier-title', `${history.left} older messages of this chat are on the computer`));
+  return part;
 }
 
 // ---------- pairing ----------
@@ -322,6 +393,7 @@ function searchCard(m) {
 
 function renderAll() {
   $('#messages').replaceChildren();
+  if (mainV) $('#messages').append(earlierPart());
   if (!history.length) {
     const w = el('div', 'welcome');
     w.append(el('h2', null, 'Hi, I\'m Aeva.'), el('p', null, 'I run on your computer, privately. Ask me anything.'));
@@ -357,6 +429,7 @@ function scrollDown(force) {
 
 // Kept for this browser tab only, so the chat survives a reload but not closing the tab.
 function saveHistory() {
+  if (mainV) return; // the main chat is kept on the computer
   try {
     sessionStorage.setItem('aeva-chat', JSON.stringify(history));
   } catch {
@@ -492,12 +565,13 @@ async function send({ byVoice = false, audio = null, follow = false, text: queue
       parts.push({ type: 'text', text: `File "${d.name}"${desc}:\n\`\`\`\n${d.text}\n\`\`\``, file: d.name });
     }
   }
-  const userMsg = { role: 'user', parts };
+  const inMain = Boolean(mainV);
+  const userMsg = { role: 'user', parts, ...(inMain ? { mid: idFor() } : {}) };
   const usedTpl = tpl;
   if (usedTpl) userMsg.template = `${usedTpl.icon || ''} ${usedTpl.name}`.trim();
   setTemplate(null);
   history.push(userMsg);
-  if (history.length === 1) $('#messages').replaceChildren();
+  if (history.length === 1) { $('#messages').replaceChildren(); if (mainV) $('#messages').append(earlierPart()); }
   const userEl = renderMessage(userMsg);
   if (queuedText == null) input.value = '';
   const sentDocs = pendingDocs;
@@ -516,7 +590,7 @@ async function send({ byVoice = false, audio = null, follow = false, text: queue
   const controller = new AbortController();
   const speak = speakOn || byVoice;
   renderQueued(); // what is still queued stays under the new question
-  current = { text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), docs: sentDocs, tpl: usedTpl } };
+  current = { mid: userMsg.mid || '', text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), docs: sentDocs, tpl: usedTpl } };
   updateSend();
   if (speak) speaker.begin();
   saveHistory();
@@ -529,7 +603,9 @@ async function send({ byVoice = false, audio = null, follow = false, text: queue
       body: JSON.stringify({
         // Earlier recordings are sent as a note only (the model has answered them), so the
         // chat stays small; the newest question keeps its recording.
-        history: history.map(({ role, parts: p }, i) => ({ role, parts: i === history.length - 1 ? p : p.map((x) => (x.type === 'audio' ? { type: 'text', text: '[A spoken question, already answered]' } : x)) })),
+        // The main chat is on the computer: only the question goes there.
+        ...(inMain ? { main: true, mid: userMsg.mid } : {}),
+        history: (inMain ? [userMsg] : history).map(({ role, parts: p }, i, sent) => ({ role, parts: i === sent.length - 1 ? p : p.map((x) => (x.type === 'audio' ? { type: 'text', text: '[A spoken question, already answered]' } : x)) })),
         thinking: Boolean(thinkOn && info.thinking),
         voice: byVoice,
         follow: Boolean(follow),
@@ -631,7 +707,7 @@ function finish(ev) {
   } else {
     const text = c.text.trim() || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && !r.pending && r.error !== 'not found');
-    const msg = { role: 'assistant', parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [], files: ev.files || [] };
+    const msg = { role: 'assistant', mid: c.mid, parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [], files: ev.files || [] };
     if (ev.stopped) msg.note = 'Stopped';
     else if (failed.length) msg.note = failed[0].error === 'locked' ? 'Not saved: the vault is locked on the computer' : 'Not saved to the vault';
     history.push(msg);
@@ -656,9 +732,19 @@ function stop() {
   speaker.stop();
 }
 
-$('#btn-new').onclick = () => {
+$('#btn-new').onclick = async () => {
   if (talk.on) endTalk();
   stop();
+  if (mainV) {
+    // The computer keeps this chat with the saved ones and starts the new one, for both.
+    try {
+      const r = await (await api('/api/main/new', { method: 'POST', body: '{}' })).json();
+      if (r.error) { toast(r.error); return; }
+      earlier = { chats: [], next: 0, more: true };
+      await refreshState();
+    } catch { toast('Can\'t reach the computer.'); }
+    return;
+  }
   history = [];
   saveHistory();
   renderAll();
@@ -883,6 +969,7 @@ $('#btn-unpair').onclick = async () => {
   if (!window.confirm('Forget this device? To use Aeva here again, pair it with a new code.')) return;
   try { await api('/api/unpair', { method: 'POST', body: '{}' }); } catch { /* shown as unpaired anyway */ }
   $('#menu').hidden = true;
+  mainV = 0;
   history = [];
   saveHistory();
   showPair('');
@@ -1697,8 +1784,10 @@ async function start() {
   $('#chat').hidden = false;
   renderHeader(true);
   renderSpeak();
+  mainV = 0;
   history = loadHistory();
-  renderAll();
+  if (info.main) await syncMain();
+  if (!mainV) renderAll();
   updateSend();
 }
 

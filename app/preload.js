@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const VAULT_CALLS = new Set(['state', 'create', 'unlock', 'recover', 'lock', 'changePassword', 'overview', 'read', 'openExternal',
-  'export', 'remove', 'forget', 'addFiles', 'addPaths', 'newFolder', 'attach', 'archive']);
+  'export', 'remove', 'forget', 'addFiles', 'addPaths', 'newFolder', 'attach', 'archive', 'earlier']);
 
 const ACCOUNT_CALLS = new Set(['get', 'gmailConnect', 'gmailDisconnect', 'gcalClient', 'gcalSignIn', 'gcalDisconnect']);
 
@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld('pai', {
   onCollapse: on('collapse'),
   onShortcut: on('shortcut'),
   onChat: on('chat:event'),
+  // One main chat (lib/mainchat.js): an exchange from a paired phone, and its "New chat".
+  onArrived: on('chat:arrived'),
+  onNewFromPhone: on('chat:new'),
   setMode: (mode) => ipcRenderer.send('win:mode', mode),
   // Orb <-> panel: the page hides itself before the window changes size (main.js whileHidden).
   onHide: (cb) => ipcRenderer.on('win:hide', (_e, n) => cb(n)),

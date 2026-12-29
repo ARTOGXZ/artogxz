@@ -471,6 +471,22 @@ class RemoteServer {
       return;
     }
 
+    // The main chat of the computer, shared with this device: its messages, or (?chats=N) the
+    // saved chats before it, from the Nth.
+    if (p === '/api/main' && req.method === 'GET') {
+      if (!this.handlers.mainChat) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const from = new URL(req.url, 'http://x').searchParams.get('chats');
+      const r = await this.handlers.mainChat(from == null ? null : Math.max(0, Math.floor(Number(from)) || 0));
+      this.json(res, r.error ? 409 : 200, r);
+      return;
+    }
+    if (p === '/api/main/new' && req.method === 'POST') {
+      if (!this.handlers.newMainChat) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const r = await this.handlers.newMainChat();
+      this.json(res, r.error ? 409 : 200, r);
+      return;
+    }
+
     if (p === '/api/chat' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
       const history = cleanHistory(body.history);
@@ -490,6 +506,8 @@ class RemoteServer {
           skill: body.skill ? String(body.skill).slice(0, 64) : null,
           direct: body.direct === true, // search without Tor for this one question (the user chose to)
           cloud: body.cloud === true, // this question to the online AI (Settings → Online AI on the computer)
+          main: body.main === true, // the computer's main chat (lib/mainchat.js): only the new question is sent
+          mid: /^[\w-]{8,64}$/.test(String(body.mid || '')) ? String(body.mid) : '',
           reply,
           signal: controller.signal,
           device: device.name,

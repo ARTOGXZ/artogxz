@@ -564,6 +564,7 @@ http.createServer((req, res) => {
         text = 'Here it is to confirm. <do action="automation" kind="digest" topics="AR/VR, spatial design" time="08:00" days="weekdays" papers="true"/>';
       }
       // Earlier chats added to the question (lib/memory.js pastChatsBlock).
+      if (/\[From the earlier part of this chat, word for word/.test(said)) text += ` (earlier here: ${(said.match(/^### Earlier in this chat\nYou: [^\n]*\nAeva: [^\n]*/gm) || []).map((x) => x.split('\n').slice(1).join(' ')).join(' | ')})`;
       if (/\[From earlier chats saved in the vault/.test(said)) text += ` (earlier chats: ${(said.match(/^### \d{4}-\d{2}-\d{2} [^\n]*/gm) || []).join(' | ')})`;
       // A "where is ..." question about a screenshot gets an answer that points.
       if (kinds.includes('image_url') && /where/i.test(said) && /<point/.test(r.messages[0].content)) {

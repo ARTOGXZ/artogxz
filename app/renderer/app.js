@@ -69,7 +69,7 @@ const memoryByLink = new WeakMap(); // message element -> results of memory acti
 const messagesEl = $('#messages');
 const input = $('#input');
 const isMac = navigator.platform.toLowerCase().includes('mac');
-const prettyKey = (a) => (a || '').replace('CommandOrControl', isMac ? '⌘' : 'Ctrl').replace('Shift', isMac ? '⇧' : 'Shift')
+const prettyKey = (a) => (a || '').replace('CommandOrControl', isMac ? '⌘' : 'Ctrl').replace('Control', isMac ? '⌃' : 'Ctrl').replace('Shift', isMac ? '⇧' : 'Shift')
   .replace('Alt', isMac ? '⌥' : 'Alt').replace(/\+/g, isMac ? '' : '+');
 const cleanErr = (m) => String(m || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 

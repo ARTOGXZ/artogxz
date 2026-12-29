@@ -2902,6 +2902,7 @@ ipcMain.handle('chat:save', async (_e, history) => {
   if (!vault.exists()) { writeJson(plainChat, history); return true; }
   if (!vault.unlocked) return false;
   await vault.writeText(CURRENT_CHAT, JSON.stringify(history), 'application/json');
+  unsaved.saved(history);
   chatVersion++;
   for (const done of chatSaved.splice(0)) done();
   return true;

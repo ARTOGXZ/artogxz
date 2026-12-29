@@ -105,6 +105,9 @@ test('main chat: the phone\'s next question sees an exchange the computer has no
   assert.strictEqual(n.merge([u('a'), u('q', { mid: 'm1' }), a('r', { mid: 'm1' })]).length, 3, 'saved now: not twice');
   assert.strictEqual(n.merge([u('a')]).length, 1);
   n.add({ user: u('q', { mid: 'm2' }), assistant: a('r', { mid: 'm2' }) });
+  n.saved([u('q', { mid: 'm2' }), a('r', { mid: 'm2' })]);
+  assert.strictEqual(n.merge([]).length, 0, 'saved, then a new chat: it does not come back in that one');
+  n.add({ user: u('q', { mid: 'm3' }), assistant: a('r', { mid: 'm3' }) });
   t = 11 * 60 * 1000;
   assert.strictEqual(n.merge([]).length, 0, 'forgotten after 10 minutes');
 });

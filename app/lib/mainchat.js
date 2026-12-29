@@ -100,9 +100,15 @@ class Unsaved {
   constructor(now = Date.now) { this.now = now; this.list = []; }
   add(x) { this.list.push({ at: this.now(), x }); }
   clear() { this.list = []; }
-  merge(stored) {
-    const have = new Set(stored.map((m) => m && m.mid).filter(Boolean));
+  // The window saved the chat: what is in it isn't waiting any more. Without this, it would come
+  // back in the next chat when that one starts before the phone asks for the chat again.
+  saved(history) {
+    const have = new Set((Array.isArray(history) ? history : []).map((m) => m && m.mid).filter(Boolean));
     this.list = this.list.filter(({ at, x }) => this.now() - at < UNSAVED_MS && !have.has(x.user.mid));
+  }
+
+  merge(stored) {
+    this.saved(stored);
     return this.list.length ? [...stored, ...this.list.flatMap(({ x }) => [x.user, x.assistant])] : stored;
   }
 }

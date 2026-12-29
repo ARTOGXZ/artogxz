@@ -131,6 +131,9 @@ async function ask(win, text) {
     assert.doesNotMatch(r.userChips, /Looked at your screen/);
     ok('"how can I improve my sleep?" does not');
 
+    // In a new chat: the stand-in model repeats the clipboard in its answers, and answers of the
+    // same chat may be looked up again (memory.js earlierBlock). Only what is added now counts.
+    await win.evaluate(() => { history = []; renderHistory(); return pai.saveChat(history); });
     await win.evaluate(() => saveSetting({ awareness: false }));
     await win.waitForTimeout(300);
     r = await ask(win, 'translate what I copied');

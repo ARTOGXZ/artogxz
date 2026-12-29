@@ -150,6 +150,15 @@ async function until(fn, what, ms = 15000) {
     assert.ok(got.indexOf('asked meanwhile') > 0 && got.indexOf('and once more') === got.indexOf('asked meanwhile') + 2, got.join(' / '));
     ok('exchanges from the phone wait while the computer writes, then come in order');
 
+    // A new chat on the computer: what the phone asked before stays in the chat it was part of.
+    await win.waitForTimeout(600);
+    await win.click('#btn-new');
+    await until(async () => !(await texts()).length, 'a new chat on the computer');
+    await win.waitForTimeout(600);
+    await phone.evaluate(() => refreshState());
+    assert.deepStrictEqual(await onPhone(), []);
+    ok('New chat on the computer: the phone starts empty too, without its last questions');
+
     // A very long chat: the part far behind the summary moves to the saved chats.
     await win.evaluate((h) => { history = h; renderHistory(); return pai.saveChat(history); }, longChat(220));
     await ask('What is the secret word?');

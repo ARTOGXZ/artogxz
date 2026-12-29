@@ -234,6 +234,7 @@ function applyState(s) {
   const before = app;
   app = s;
   showIncognito(Boolean(s.incognito));
+  if (typeof showStopped === 'function') showStopped(s.safety, before.safety);
   if (JSON.stringify(before.tor || null) !== JSON.stringify(s.tor || null) && !$('#sheet-settings').hidden
     && navStack[navStack.length - 1] === 'answers') renderTorSetting();
   if (typeof briefState === 'function') briefState();
@@ -1532,6 +1533,12 @@ function sendNextQueued() {
 }
 
 function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken = null) {
+  // "Stop everything": done at once, also while she is answering; never queued or sent.
+  if (PaiSafetyStop.isStop(spoken != null ? spoken : input.value)) {
+    if (spoken == null) { input.value = ''; autoSize(); updateSend(); }
+    pai.safety('stop', 'words');
+    return null;
+  }
   if (current && spoken == null && !extraParts && !byVoice && !byWake) return queueMessage();
   if (current || app.phase !== 'ready') return null;
   if (pending.some((p) => p.busy)) return null;
@@ -2392,6 +2399,7 @@ function refreshSettings(passive = false) {
   const l = app.live || {};
   $('#v-location').textContent = !settings.liveInternet && !settings.manualLocation ? 'Off' : l.location ? l.location.short : '';
   $('#v-answers').textContent = [settings.thinking && (app.features || {}).thinking ? 'Think longer' : 'Standard', settings.webSearch !== false ? 'web' : ''].filter(Boolean).join(' + ');
+  $('#v-safety').textContent = (app.safety || {}).stopped ? 'Stopped' : 'On';
   $('#v-shortcuts').textContent = prettyKey(settings.toggleHotkey);
   const r = app.remote || {};
   $('#v-remote').textContent = !settings.remoteAccess ? 'Off' : r.on ? `${(r.devices || []).length} paired` : 'Not running';
@@ -2406,6 +2414,7 @@ function renderPage(name) {
   if (name === 'templates') renderTemplatesPage();
   if (name === 'skills' && typeof renderSkillsPage === 'function') renderSkillsPage();
   if (name === 'automations' && typeof renderAutomationsPage === 'function') renderAutomationsPage();
+  if (name === 'safety' && typeof renderSafetyPage === 'function') renderSafetyPage();
   if (name === 'activity' && typeof renderActivityPage === 'function') renderActivityPage();
   if (name === 'selftest' && typeof renderSelfTestPage === 'function') renderSelfTestPage();
   if (name === 'backup' && typeof renderBackupPage === 'function') renderBackupPage();

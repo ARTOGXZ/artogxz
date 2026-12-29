@@ -60,6 +60,22 @@ test('pairing: a code pairs one device; the cookie unlocks the API; only a hash 
   } finally { await srv.stop(); }
 });
 
+test('a phone not used for 90 days has to pair again; one in use stays', async () => {
+  const { srv, base } = await setup();
+  try {
+    const cookie = await paired(base, srv);
+    const real = srv.now;
+    const day = 24 * 3600 * 1000;
+    srv.now = () => real() + 80 * day;
+    assert.strictEqual((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 200);
+    srv.now = () => real() + 160 * day; // 80 days after the last use
+    assert.strictEqual((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 200);
+    srv.now = () => real() + 251 * day;
+    assert.strictEqual((await fetch(`${base}/api/state`, { headers: { Cookie: cookie } })).status, 401);
+    assert.strictEqual(srv.info().devices.length, 0);
+  } finally { await srv.stop(); }
+});
+
 test('pairing: 5 wrong codes replace the code', async () => {
   const { srv, base } = await setup();
   try {

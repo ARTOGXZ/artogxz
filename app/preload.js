@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('pai', {
   speaker: (name, arg) => (['state', 'enroll', 'verify', 'forget'].includes(name) ? ipcRenderer.invoke(`speaker:${name}`, arg) : Promise.resolve(null)),
   sendMail: (to, subject, body) => ipcRenderer.invoke('mail:send', to, subject, body),
   activityLog: (name, arg) => (['list', 'undo', 'clear'].includes(name) ? ipcRenderer.invoke(`activity:${name}`, arg) : Promise.resolve(null)),
+  // The emergency stop and what the safety gate did (lib/safety.js).
+  safety: (name, how) => (['state', 'stop', 'resume'].includes(name) ? ipcRenderer.invoke(`safety:${name}`, how) : Promise.resolve(null)),
   onAutomationsShow: (cb) => ipcRenderer.on('automations:show', (_e, m) => cb(m || {})),
   skills: (name, arg) => (['list', 'save', 'remove', 'reset'].includes(name) ? ipcRenderer.invoke(`skills:${name}`, arg) : Promise.resolve(null)),
   decideDraft: (id, save) => ipcRenderer.invoke('drafts:decide', id, Boolean(save)),

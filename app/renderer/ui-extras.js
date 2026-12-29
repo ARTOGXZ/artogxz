@@ -53,7 +53,7 @@ const SETTING_WORDS = {
   device: 'model memory speed mode graphics cooling', selftest: 'test problem not working microphone fix',
   backup: 'copy restore', accounts: 'gmail google email events morning summary sign in', remote: 'mobile android tailscale pair wi-fi',
   devices: 'tv projector lights smart home', cloud: 'claude gemini openai chatgpt api key internet', browser: 'web cookies bookmarks sign in downloads',
-  automations: 'schedule digest every day', library: 'wikipedia offline books', activity: 'history log', skills: 'abilities',
+  automations: 'schedule digest every day', library: 'wikipedia offline books', activity: 'history log', safety: 'stop emergency security protection block resume', skills: 'abilities',
   templates: 'prompts format', shortcuts: 'hotkey keys', appearance: 'theme look font motion transparent',
 };
 function settingsIndex() {

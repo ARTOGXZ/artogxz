@@ -37,6 +37,7 @@ Operating systems no longer allow programs to start automatically when a USB dri
 
 - **Ctrl+Shift+Space** (Cmd+Shift+Space on a Mac) shows or hides the assistant. **Esc** shrinks it back to the orb. Switching between the orb and the panel, the page is hidden while the window changes size and shown again once it is drawn at the new size, so neither a blown-up orb nor a squeezed panel flashes (checked in the test machine: every size change happened while the page was hidden; the jump seen on the Mac couldn't be reproduced there, so check it on the Mac).
 - **Ctrl+Shift+S** takes a screenshot and asks about it.
+- **Ctrl+Alt+.** (Control+Option+. on a Mac), from any app, stops everything Aeva is doing (see Safety).
 - **+** next to the message box adds your screen, a file or a template. The file choice attaches images, videos, audio clips and text or code files. You can also paste or drag them in.
 - **Alt+Space** (Option+Space on a Mac) is push-to-talk, from any app: press it, ask, and the question is sent when you stop talking (or press it again). The microphone button does the same. A question can be up to 30 s.
 - The screen icon in the header shows what was detected and lets you pick another model.
@@ -443,7 +444,7 @@ To use Aeva while away from home, with the computer (for example a Mac mini) lef
 - On another computer (the drive plugged in somewhere else) this works only if Tailscale is installed and signed in there; otherwise use the same Wi-Fi as that computer.
 - **Tested** with a stand-in for the `tailscale` command and an HTTPS proxy playing Tailscale Serve (both ways of passing the host name on), with an emulated iPhone. **Not yet run with real Tailscale or a real phone**, and the microphone recording has not been tried on a real phone.
 
-- **Pairing:** each code pairs one device and expires after 10 minutes; 5 wrong tries replace it. A paired device keeps a random key in a cookie; the drive stores only its hash (`data/remote-devices.json`). Remove a device in the same settings page, or with **Forget this device** on the phone.
+- **Pairing:** each code pairs one device and expires after 10 minutes; 5 wrong tries replace it. A device not used for 90 days has to pair again. A paired device keeps a random key in a cookie; the drive stores only its hash (`data/remote-devices.json`). Remove a device in the same settings page, or with **Forget this device** on the phone.
 - **While Tailscale serves Aeva** (from the drive or installed on the computer), the phone server listens on **127.0.0.1 only**: Tailscale passes your devices' requests to it, and nothing on the Wi-Fi can reach it. Settings then shows only the Tailscale address. If Tailscale stops, it listens on the Wi-Fi again. It starts on the Wi-Fi and moves once Tailscale reports it is serving (a few seconds after the start).
 - **Security:** off by default. Only paired devices get answers. The server refuses requests addressed to anything but an IP address, `localhost`, a `.local` name or this computer's own Tailscale name, and requests sent from other websites. On the local network the connection is plain HTTP, so use it on networks you trust, such as your home Wi-Fi; from anywhere, use the Tailscale address.
 - **Not available on the phone:** voice questions over plain HTTP on Wi-Fi (phone browsers only allow the microphone on encrypted connections: use the Tailscale address with HTTPS certificates), the wake word (phone browsers stop the microphone when the page is in the background or the screen is locked), screenshots and pointing, video and audio files, the vault's files, and computer actions (including calendar changes: they would happen on a computer you may not be in front of, and a timer would ring there, not on the phone).
@@ -486,6 +487,19 @@ While the vault is locked, other personal things are held back too, so someone a
 
 With a vault password set up, Settings need that password while the vault is locked (Settings → Vault → "Lock Settings with my password", on by default). Opening Settings shows the vault's password screen ("Settings are locked"), then the page asked for. The app itself refuses setup changes while locked, not only the window: settings, the model, accounts, the phone pairing code, devices, automations, templates and skills, the voice print, backups, location (`ADMIN_CALLS` in `app/main.js`). Anyone can still chat, talk to Aeva, set timers and reminders, use the browser, and use the read-aloud and "think harder" buttons. Settings close when the vault locks (by itself after the minutes set, or when the computer locks). Without a vault password, Settings are not locked.
 
+### Safety (Settings → Safety)
+
+Every action Aeva can take passes one gate (`app/lib/safety.js`), whoever asks for it: the chat, a Confirm, a routine, an automation or an offer. It comes on top of the checks each action already has and can only make them stricter. An action the gate doesn't know is refused.
+
+- **Emergency stop:** say or type "stop everything" (also "emergency stop"), press **Ctrl+Alt+.** from any app, or use Settings → Safety or the tray menu. From a paired phone, send "stop everything". It ends the answer, drops everything waiting for Confirm, and Aeva does nothing on the computer until you press **Resume** there, also after a restart. Routines, automations, the morning summary and research wait too. Resume needs the Aeva password when Settings are locked. Timers and reminders already set still ring, and something already sent or switched can't be called back.
+- **Screen locked:** only timers, reminders, media, volume, locking and devices work from the chat. What you set up to run by itself goes on, except routines started by a spoken phrase.
+- **Text that tries to command an AI** (`app/lib/outsidetext.js`): web pages, search results, attached files, Library passages, the clipboard and calendar titles are checked for it. If some is found, every change in that answer waits for a Confirm on the screen (a spoken yes isn't enough), nothing is clicked or typed on web pages, and the answer says so. Aeva's own command tags in such text are always turned into plain words.
+- **Private numbers stay here** (`app/lib/sensitive.js`): card numbers, Aadhaar and PAN numbers, IBANs, access keys, private keys and "my password is …" are taken out of web searches and of what goes to an online AI, and the answer says what was left out. Typing one into a page, or opening an address that holds one, waits for Confirm.
+- **After outside content,** copying to the clipboard and switching the Wi-Fi also wait for Confirm.
+- **At most 30 changes a minute,** all sources together.
+- **A list of what the gate did** (refused, asked, stopped, resumed), the last 200, encrypted with the computer's key store. Fixed words only, never what was typed or read. In Incognito only stop and resume are listed.
+- **Limits:** noticing text that commands an AI is a word check, in English only, and doesn't see inside pictures and screenshots. The other checks don't depend on it. Private numbers are found only in the forms above, not in pictures.
+
 ### Security
 
 - **Network guard** (`app/lib/netguard.js`): every internet connection has a purpose with a fixed list of hosts: weather and location (`get.geojs.io`, `ipapi.co`, `api.open-meteo.com`, `geocoding-api.open-meteo.com`), web search (`html.duckduckgo.com`, `en.wikipedia.org`, then the result pages, which may be any public `https` site but never an address inside your home network), Google Calendar (`oauth2.googleapis.com`, `www.googleapis.com`) and Gmail (`imap.gmail.com`, TLS, certificate checked). Anything else is refused. Redirects are checked one by one. Only encrypted connections are allowed.
@@ -499,7 +513,8 @@ With a vault password set up, Settings need that password while the vault is loc
 - **Downloads:** programs, scripts and installers downloaded in the browser pane (.app, .command, .dmg, .pkg, .exe and the like) are never opened from Aeva's downloads list ("Show in Finder" still works); a page that starts more than 5 downloads in a minute has the rest stopped.
 - **The log on the drive keeps no private text:** `aeva.log` records what happened (step names, counts, hosts, errors), not search words, text typed into pages, file-search words, document or download names.
 - **No stray windows:** any window or view the app makes refuses `<webview>` tags and new windows unless the app allows them.
-- **Not covered:** the guard checks host names, not the addresses they resolve to, so a public name pointing into a home network isn't caught. Hidden-text removal is best effort (deeply nested or CSS-class-based hiding can get through; such text is still marked as untrusted). The sender checks rely on Gmail's own results.
+- **Public names that point into your home network** are refused for searches and result pages: the guard looks the name up first and checks every address (not through Tor, which can't reach the home network). A name that changes its address between that check and the request can still get through.
+- **Not covered:** hidden-text removal is best effort (deeply nested or CSS-class-based hiding can get through; such text is still marked as untrusted). The sender checks rely on Gmail's own results.
 
 ### Devices: projectors, TVs and lights (Settings → Devices)
 
@@ -553,7 +568,7 @@ Ask Aeva to save, make or change files and folders ("make a folder Projects/Webs
 
 - She knows the folders and files in Files (names only), and reads the text of a file your question names, so she can change it. A change to part of a file rewrites only that part.
 - A file she replaces, changes or deletes is kept first in the vault's `.versions`, so nothing is lost.
-- Done at once when you asked in your own words. **Deleting always waits for Confirm**, and so does everything when the question carried a web page, a mail or a document (which could hold instructions of its own).
+- Done at once when you asked in your own words. **Deleting always waits for Confirm**, and so does everything when the question carried a web page, a mail or a document (which could hold instructions of its own). When Aeva herself read the web, a page, the calendar or your documents for the answer, new files are still saved at once, but changing, moving or replacing one waits for Confirm.
 - With the vault locked she says so and writes nothing. Not in Incognito mode. Online AIs get the list of files only with "Share my memories and notes".
 
 ### Drawings (SVG) and Work → Design

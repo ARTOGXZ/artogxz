@@ -3930,7 +3930,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       memoryBlock, notes, liveNote(),
     ].join('\n'));
     reply({
-      type: 'done', contacts, tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
+      type: 'done', plain: chatOnly, contacts, tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,

@@ -12,7 +12,7 @@ const ASKS = /^(?:who|whom|whose|what|which|when|where|why|how|is|are|was|were|a
 // Said before the question itself: "Thanks.", "OK, so", "In one sentence,", "Aeva,".
 const LEAD = /^(?:(?:hey|hi|hello|ok|okay|thanks|thank you|great|good|nice|cool|sure|right|well|so|and|but|also|now|then|please|aeva|by the way|quick question|one more (?:thing|question)|(?:in|with) (?:one|a|two|a few|a couple of) (?:short )?(?:words?|sentences?|lines?))\b[\s,.!:;–-]*)+/i;
 // Work of the kind the Work tab is for, or the tab and what is in it.
-const WORDS = /\b(?:writ(?:e|es|ing|ten)|wrote|re-?write|draft|compose|design|draw|sketch|logo|icon|plan|outline|schedule|itinerary|timetable|agenda|checklist|to-?do|list|table|chart|script|scene|story|stories|poem|song|lyrics|article|essay|blog|post|letter|speech|report|proposal|summar(?:y|ies|ise|ize)\w*|code|program|function|app|website|web ?page|page|screen|svg|html|css|python|javascript|make|create|build|generate|prepare|add|put|insert|change|edit|update|fix|improve|finish|complete|continue|extend|expand|shorten|shorter|longer|tidy|clean|convert|translate|turn|remove|delete|rename|replace|version|save|note|notes|document|documents|doc|docs|file|files|folder|project|work|workspace|editor|tab|about (?:a|an|one))\b/i;
+const WORDS = /\b(?:writ(?:e|es|ing|ten)|wrote|re-?write|draft|compose|design|draw(?:s|n|ing|ings)?|sketch|logo|icon|picture|pictures|image|images|illustrat\w*|diagram|diagrams|flowchart|graph|graphic|visual\w*|looks? like|plan|outline|schedule|itinerary|timetable|agenda|checklist|to-?do|list|table|chart|script|scene|story|stories|poem|song|lyrics|article|essay|blog|post|letter|speech|report|proposal|summar(?:y|ies|ise|ize)\w*|code|program|function|app|website|web ?page|page|screen|svg|html|css|python|javascript|make|create|build|generate|prepare|add|put|insert|change|edit|update|fix|improve|finish|complete|continue|extend|expand|shorten|shorter|longer|tidy|clean|convert|translate|turn|remove|delete|rename|replace|version|save|note|notes|document|documents|doc|docs|file|files|folder|project|work|workspace|editor|tab|about (?:a|an|one))\b/i;
 const FOLLOW_UP = /\b(?:what|how) about\b|\bwhat if\b/i;
 
 // answers: the texts of the latest answers before the question, as the model reads them.
@@ -28,6 +28,8 @@ function chatOnly(question, answers = []) {
   return parts.some((s) => ASKS.test(s)) && !parts.some((s) => /^(?:give|show|let|help|try|go|do|start|open|pick|suggest)\b/i.test(s) && !ASKS.test(s));
 }
 
-const NOTE = '[This is a question to answer here in the chat, not a document to write.]';
+// The drawing is named too: she is told with every question that she can draw, and a drawing in an
+// answer opens in the Work tab, so "What is 17 times 6?" at times came with a "Design.svg".
+const NOTE = '[This is a question to answer here in the chat, in words: no document to write, and no picture, SVG or diagram to draw.]';
 
 module.exports = { chatOnly, NOTE };

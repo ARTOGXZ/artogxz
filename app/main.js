@@ -1912,6 +1912,7 @@ ipcMain.handle('remote:removeDevice', (_e, id) => { remote.removeDevice(id ? Str
 let win = null;
 let pointerWin = null;
 let pointerTimer = null;
+let pointerShown = 0; // counts each time points are shown or hidden
 let tray = null;
 let mode = 'orb';
 let anchor = { right: true, bottom: true };
@@ -2604,6 +2605,7 @@ async function captureScreen() {
 // A click-through, transparent window over the whole screen that draws where to click.
 
 function hidePoints() {
+  pointerShown++; // points still loading are not shown any more
   clearTimeout(pointerTimer);
   if (pointerWin && !pointerWin.isDestroyed()) pointerWin.hide();
 }
@@ -2631,8 +2633,11 @@ function showPoints({ display, points, seconds = 14 }) {
     pointerWin.webContents.on('will-navigate', (e) => e.preventDefault());
   }
   pointerWin.setBounds(bounds);
-  pointerWin.loadFile(path.join(__dirname, 'renderer', 'pointer.html'), { hash: encodeURIComponent(JSON.stringify({ points: clean, seconds })) })
-    .then(() => { if (pointerWin && !pointerWin.isDestroyed()) pointerWin.showInactive(); })
+  // A new query each time: with only the hash changed, the page isn't loaded again and would keep
+  // showing the points from before. Hidden or replaced while loading: not shown.
+  const shown = ++pointerShown;
+  pointerWin.loadFile(path.join(__dirname, 'renderer', 'pointer.html'), { query: { n: String(shown) }, hash: encodeURIComponent(JSON.stringify({ points: clean, seconds })) })
+    .then(() => { if (shown === pointerShown && pointerWin && !pointerWin.isDestroyed()) pointerWin.showInactive(); })
     .catch(() => {});
   clearTimeout(pointerTimer);
   pointerTimer = setTimeout(hidePoints, (seconds + 1.5) * 1000);

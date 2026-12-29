@@ -3,7 +3,7 @@
 // Electron and a display). Run:
 //   node node_modules/electron/install.js        (once)
 //   NODE_PATH=<folder with playwright> xvfb-run -a node test/e2e/audit.e2e.js
-// With the stand-in model (test/fixtures/mock-llama-server.js), on Linux:
+// With the stand-in model (test/fixtures/mock-llama-server.js), on Linux or a Mac:
 //   - "open Firefox" runs at once (a small task); Terminal and, with "Ask before small tasks",
 //     Firefox wait for Confirm; Confirm runs it; Cancel doesn't
 //   - "remember ...": nothing is kept in the vault until Keep; Don't keep keeps nothing
@@ -17,6 +17,8 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
+const electronPath = require('../helpers/electron-path');
+
 const REPO = path.join(__dirname, '..', '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-audit-e2e-'));
 fs.mkdirSync(path.join(root, 'Aeva System', 'models'), { recursive: true });
@@ -25,11 +27,13 @@ for (const f of ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf'])
 const engine = path.join(root, 'engine');
 fs.mkdirSync(engine);
 fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${path.join(REPO, 'test/fixtures/mock-llama-server.js')}" "$@"\n`, { mode: 0o755 });
-// A stand-in for gtk-launch (Linux "open an app"): writes down what it was asked to start.
+// Stand-ins for the commands that open an app, gtk-launch on Linux and `open -a` on a Mac: they
+// write down what they were asked to start and start nothing, so no app needs to be installed.
 const bin = path.join(root, 'bin');
 const launched = path.join(root, 'launched.txt');
 fs.mkdirSync(bin);
-fs.writeFileSync(path.join(bin, 'gtk-launch'), `#!/bin/sh\necho "$1" >> "${launched}"\n`, { mode: 0o755 });
+for (const cmd of ['gtk-launch', 'open']) fs.writeFileSync(path.join(bin, cmd), `#!/bin/sh\necho "${cmd} $*" >> "${launched}"\n`, { mode: 0o755 });
+const FIREFOX = process.platform === 'darwin' ? 'open -a Firefox' : 'gtk-launch firefox';
 const wasLaunched = () => (fs.existsSync(launched) ? fs.readFileSync(launched, 'utf8').trim().split('\n') : []);
 
 const ok = (m) => console.log(`ok - ${m}`);
@@ -58,9 +62,9 @@ const lastCard = (win) => win.evaluate(() => { const m = [...document.querySelec
 
 (async () => {
   const app = await _electron.launch({
-    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    executablePath: electronPath,
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2' },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PORTABLE_AI_ROOT: root, PORTABLE_AI_TEST_NO_LAUNCH: '', MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2' },
   });
   try {
     const win = await app.firstWindow();
@@ -111,30 +115,30 @@ const lastCard = (win) => win.evaluate(() => { const m = [...document.querySelec
     let r = await ask(win, 'open Firefox');
     assert.ok(!r.actions[0].pending && r.actions[0].ok, JSON.stringify(r.actions));
     await win.waitForTimeout(300);
-    assert.deepStrictEqual(wasLaunched(), ['firefox']);
+    assert.deepStrictEqual(wasLaunched(), [FIREFOX]);
     ok('"open Firefox": a small task the user asked for, started at once');
     r = await ask(win, 'open Terminal');
     assert.strictEqual(r.actions[0].pending, true, 'an app that runs commands always asks');
     assert.match(await lastCard(win), /Confirm this on your computer.*Open the app “Terminal”/);
     assert.ok(await press(win, 'Cancel'));
     await win.waitForTimeout(600);
-    assert.deepStrictEqual(wasLaunched(), ['firefox'], 'Cancel started nothing');
+    assert.deepStrictEqual(wasLaunched(), [FIREFOX], 'Cancel started nothing');
     ok('"open Terminal": waits for Confirm even with small tasks on; Cancel started nothing');
     await win.evaluate(() => pai.setSettings({ confirmSmall: true }));
     r = await ask(win, 'open Firefox');
     assert.strictEqual(r.actions[0].pending, true, JSON.stringify(r.actions));
     await win.waitForTimeout(500);
-    assert.deepStrictEqual(wasLaunched(), ['firefox'], 'nothing started yet');
+    assert.deepStrictEqual(wasLaunched(), [FIREFOX], 'nothing started yet');
     assert.match(await lastCard(win), /Confirm this on your computer.*Open the app “Firefox”/);
     assert.ok(await press(win, 'Confirm'));
     await win.waitForTimeout(800);
-    assert.deepStrictEqual(wasLaunched(), ['firefox', 'firefox']);
+    assert.deepStrictEqual(wasLaunched(), [FIREFOX, FIREFOX]);
     assert.match(await lastCard(win), /✓ Done: opened Firefox/);
     r = await ask(win, 'open Gedit');
     assert.strictEqual(r.actions[0].pending, true);
     assert.ok(await press(win, 'Cancel'));
     await win.waitForTimeout(600);
-    assert.deepStrictEqual(wasLaunched(), ['firefox', 'firefox'], 'Cancel started nothing');
+    assert.deepStrictEqual(wasLaunched(), [FIREFOX, FIREFOX], 'Cancel started nothing');
     assert.match(await lastCard(win), /✗ Cancelled/);
     await win.evaluate(() => pai.setSettings({ confirmSmall: false }));
     ok('"Ask before small tasks" on: nothing ran until Confirm; Confirm started it; Cancel started nothing');

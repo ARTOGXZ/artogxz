@@ -11,6 +11,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const electronPath = require('../helpers/electron-path');
+
 const REPO = path.join(__dirname, '..', '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-guide-e2e-'));
 fs.mkdirSync(path.join(root, 'Aeva System', 'models'), { recursive: true });
@@ -29,7 +31,7 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
 
 (async () => {
   const app = await _electron.launch({
-    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    executablePath: electronPath,
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
     env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', PORTABLE_AI_TEST_GUIDE_SHOT: '1', PORTABLE_AI_TEST_GUIDE_IDLE: idleFile },
   });
@@ -54,20 +56,31 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
     assert.match(a, /deleted after each look/);
     assert.ok(await until(async () => (await steps()).length === 1), 'step 1 arrived');
     assert.deepStrictEqual(await steps(), ['Click File.']);
-    const pointer = await app.evaluate(({ BrowserWindow }) => { const p = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva pointer'); return p ? { visible: p.isVisible(), url: p.webContents.getURL() } : null; });
-    assert.ok(pointer && pointer.visible, 'the pointer is on the screen');
+    // Aeva's pointer window (not the mouse pointer) loads its page first and shows a moment after
+    // the step is announced, later on a slow computer: wait for it.
+    const pointerNow = () => app.evaluate(async ({ BrowserWindow }) => {
+      const p = BrowserWindow.getAllWindows().find((w) => /\/pointer\.html/.test(w.webContents.getURL()));
+      return p && p.isVisible() ? { url: p.webContents.getURL(), drawn: await p.webContents.executeJavaScript('document.body.innerText') } : null;
+    }).catch(() => null); // the page was replaced while it was read
+    let pointer = null;
+    assert.ok(await until(async () => { pointer = await pointerNow(); return pointer; }), 'the pointer is on the screen');
+    assert.strictEqual(pointer.drawn.trim(), '1. Click File.');
     assert.match(decodeURIComponent(pointer.url), /"x":40,"y":20,"label":"1\. Click File\."/);
     const card = await win.evaluate(() => { const c = document.querySelector('.guide-card'); return c ? c.textContent : ''; });
     assert.match(card, /Step 1.*Click File\..*Next.*Stop/);
     ok('"guide me through …" starts it: step 1 pointed at on the screen, said in a card with Next and Stop');
 
-    // The user clicks (no idle), then pauses: the next step comes by itself.
+    // The user clicks (no idle), then pauses: the next step comes by itself. The guide ignores the
+    // first second after a step, so the user is active for longer than that.
     fs.writeFileSync(idleFile, '0');
-    await win.waitForTimeout(400);
+    await win.waitForTimeout(1600);
+    assert.strictEqual((await steps()).length, 1, 'no new step while the user is active');
     fs.writeFileSync(idleFile, '5');
     assert.ok(await until(async () => (await steps()).length === 2), 'step 2 after the user acted');
+    fs.writeFileSync(idleFile, '999'); // the user does nothing more, so no step comes by itself
     assert.deepStrictEqual(await steps(), ['Click File.', 'Click Export.']);
-    ok('after the user acts and pauses, Aeva looks again and gives the next step');
+    assert.ok(await until(async () => { pointer = await pointerNow(); return pointer && pointer.drawn.trim() === '2. Click Export.'; }), `the pointer moved to step 2: ${JSON.stringify(pointer)}`);
+    ok('after the user acts and pauses, Aeva looks again, gives the next step and points at it');
 
     // "next" from the chat: the last look says it's done.
     const n = await ask('next');
@@ -102,6 +115,15 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
     assert.ok(await until(() => win.evaluate(() => window.gev.some((g) => g.type === 'ended'))));
     assert.strictEqual(await win.evaluate(() => document.querySelector('.guide-card')), null);
     ok('"stop" ends the guide and takes the card away');
+
+    // Stopped the moment a step arrives, while the pointer may still be loading: it must not
+    // appear afterwards.
+    await win.evaluate(() => { pai.onGuide((g) => { if (g.type === 'step') pai.guide('stop'); }); });
+    await ask('walk me through adding a printer');
+    assert.ok(await until(async () => (await steps()).length === 5));
+    await win.waitForTimeout(1500);
+    assert.strictEqual(await pointerNow(), null, 'no pointer left on the screen after Stop');
+    ok('stopped as a step arrives: no pointer is left on the screen');
     assert.deepStrictEqual(errors, []);
   } finally {
     await app.close();

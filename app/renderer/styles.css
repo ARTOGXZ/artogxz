@@ -1,5 +1,5 @@
 /* Aeva — Apple-style system colours, type and motion.
-   Motion depends on the device: body.motion-full (springs, glow), .motion-reduced (short fades), .motion-off (none). */
+   Motion depends on the device: body.motion-full (springs), .motion-reduced (short fades), .motion-off (none). */
 
 :root {
   /* --panel-alpha: Settings → Appearance → Background opacity (app.js applyOpacity); 1 is solid. */
@@ -113,7 +113,7 @@ body.font-terminal :is(.nav-title, .brand-text strong, .bubble h1, .bubble h2, .
 body.font-terminal .group-title { letter-spacing: 0.08em; }
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 :focus { outline: none; }
-:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
+:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); } /* focus is a crisp line, never a glow */
 [hidden] { display: none !important; }
 
 /* Press feedback on everything clickable (not on the motion-off level) */
@@ -121,7 +121,7 @@ button, .cell.link { transition: transform var(--t-fast) var(--ease-out), backgr
 body:not(.motion-off) button:active:not(:disabled) { transform: scale(0.96); }
 
 /* ---------- orb ---------- */
-/* 44 px orb in a 70 px window: the shadow, glow and Aeva's steam stay inside the window, so no square shows. */
+/* 44 px orb in a 70 px window: the shadow, rings and Aeva's steam stay inside the window, so no square shows. */
 #orb { position: fixed; inset: 13px; border-radius: 50%; cursor: pointer; display: grid; place-items: center; }
 .orb-core {
   position: absolute; inset: 0; border-radius: 50%;
@@ -129,12 +129,8 @@ body:not(.motion-off) button:active:not(:disabled) { transform: scale(0.96); }
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.22);
   transition: transform var(--t-med) var(--spring);
 }
-.orb-glow { position: absolute; inset: -3px; border-radius: 50%; opacity: 0; filter: blur(4px);
-  background: conic-gradient(from 0deg, #5e5ce6, #0a84ff, #64d2ff, #bf5af2, #5e5ce6); }
 .orb-ring { position: absolute; inset: -3px; border-radius: 50%; border: 2px solid transparent; }
 #orb:hover .orb-core { transform: scale(1.06); }
-body.motion-full #orb .orb-glow { opacity: 0.45; animation: spin 8s linear infinite; }
-body.motion-full #orb:hover .orb-glow { opacity: 0.8; }
 body.phase-error .orb-ring { border-color: var(--red); }
 body.thermal-hot .orb-ring, body.thermal-critical .orb-ring { border-color: var(--orange); }
 
@@ -604,7 +600,7 @@ kbd { font: 11px ui-monospace, "SF Mono", Consolas, monospace; padding: 1px 5px;
   background: var(--fill-2); border-radius: 19px; box-shadow: inset 0 0 0 0.5px var(--separator);
   transition: box-shadow var(--t-fast), background-color var(--t-fast);
 }
-.field-wrap:focus-within { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px var(--accent-soft); }
+.field-wrap:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
 #input { flex: 1; resize: none; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; padding: 6px 0; max-height: 140px; user-select: text; overflow-y: hidden; box-shadow: none; }
 #input::placeholder { color: var(--text-3); }
 button.round { width: 30px; height: 30px; border-radius: 50%; border: 0; display: grid; place-items: center; cursor: pointer; flex: none; background: transparent; color: var(--text-2); padding: 0; }
@@ -621,10 +617,10 @@ button.round svg { width: 17px; height: 17px; stroke-width: 2.1; }
 #composer:not(.voice) #btn-mic, #composer.has-text #btn-mic, #composer.generating #btn-mic { display: none; }
 body:not(.motion-off) #composer.has-text #btn-send, body:not(.motion-off) #composer.generating #btn-send { animation: pop-in var(--t-med) var(--spring); }
 #btn-mic.recording { background: var(--red); color: #fff; }
-body:not(.motion-off) #btn-mic.recording { animation: pulse-ring 1.3s ease-out infinite; }
-/* While listening the ring follows your voice (--mic-level, 0-1, set as Aeva hears you), so you
+body:not(.motion-off) #btn-mic.recording { animation: pulse 1.3s ease-in-out infinite; }
+/* While listening the red button grows with your voice (--mic-level, 0-1, set as Aeva hears you), so you
    can see she hears you; it stops pulsing once she has heard speech. */
-#btn-mic.recording { box-shadow: 0 0 0 calc(2px + var(--mic-level, 0) * 9px) color-mix(in srgb, var(--red) 35%, transparent); transition: box-shadow 80ms linear; }
+#btn-mic.recording { box-shadow: 0 0 0 calc(var(--mic-level, 0) * 6px) var(--red); transition: box-shadow 80ms linear; }
 body.heard-speech #btn-mic.recording { animation: none; }
 /* Writing down what was said: the button dims and breathes until the question is sent. */
 #btn-mic.hearing { opacity: 0.6; pointer-events: none; }
@@ -747,7 +743,7 @@ button.cell { cursor: pointer; }
 .t-teal { background: var(--teal); } .t-red { background: var(--red); }
 select { border: 0; background: var(--fill-2); color: var(--text); border-radius: 8px; padding: 5px 8px; font: inherit; font-size: 13px; }
 .field { width: 100%; border: 0; background: var(--fill-2); color: var(--text); border-radius: 10px; padding: 8px 11px; font: inherit; outline: none; user-select: text; }
-.field:focus { box-shadow: 0 0 0 3px var(--accent-soft), inset 0 0 0 1px var(--accent); }
+.field:focus { box-shadow: inset 0 0 0 1px var(--accent); }
 .cell.remote-pair { align-items: center; text-align: center; gap: 10px; padding: 18px 14px 14px; }
 .remote-qr { width: 176px; height: 176px; padding: 8px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 0.5px var(--separator); }
 .remote-qr svg { width: 100%; height: 100%; display: block; }
@@ -858,7 +854,6 @@ pre.plain { white-space: pre-wrap; word-break: break-word; font: 12px/1.55 ui-mo
 @keyframes sheet-out { to { opacity: 0; transform: translateY(18px); } }
 @keyframes page-push { from { transform: translateX(28%); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes page-pop { from { transform: translateX(-20%); opacity: 0; } to { transform: none; opacity: 1; } }
-@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 45%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 body.motion-reduced .msg.enter, body.motion-reduced .slot .widget.intro { animation-name: fade-in !important; }
@@ -1151,7 +1146,7 @@ body:not(.motion-off) #browser-frame { animation: fade-in var(--t-med) var(--eas
 #browser-bar .icon:disabled { opacity: 0.3; }
 #bw-reload.loading svg { animation: spin 1s linear infinite; }
 .bw-address { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0 6px; padding: 0 10px; height: 30px; border-radius: 9px; background: var(--fill-2); }
-.bw-address:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
+.bw-address:focus-within { box-shadow: 0 0 0 1px var(--accent); }
 #bw-url { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 12.5px; outline: none; user-select: text; }
 #bw-lock { font-size: 11px; flex: none; }
 #bw-lock.insecure { color: var(--orange); font-weight: 700; }
@@ -1260,7 +1255,7 @@ body.work-mode #browser-view, body.work-mode #bw-bookmarks, body.work-mode #bw-d
 .work-empty { color: var(--text-2); font-size: 13px; line-height: 1.5; padding: 18px 8px; }
 .work-head { display: flex; gap: 6px; }
 .work-name { flex: 1; min-width: 0; border: 0; border-radius: 8px; background: var(--fill-2); color: var(--text); font: inherit; font-size: 13px; font-weight: 600; padding: 5px 9px; outline: none; user-select: text; }
-.work-name:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.work-name:focus { box-shadow: 0 0 0 1px var(--accent); }
 .work-lang { flex: none; max-width: 140px; }
 .work-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .work-actions .btn { padding: 3px 9px; font-size: 12px; }
@@ -1268,7 +1263,7 @@ body.work-mode #browser-view, body.work-mode #bw-bookmarks, body.work-mode #bw-d
 .work-editor { flex: 1; min-height: 120px; resize: none; border: 0; border-radius: 12px; background: var(--fill-2); color: var(--text); padding: 12px; outline: none; user-select: text; tab-size: 2; }
 .work-editor.code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre; overflow: auto; }
 .work-editor.note { font: 14px/1.55 inherit; font-family: inherit; }
-.work-editor:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.work-editor:focus { box-shadow: 0 0 0 1px var(--accent); }
 .work-preview { flex: 1; min-height: 120px; overflow: auto; border: 0; border-radius: 12px; background: var(--fill-2); padding: 12px; }
 iframe.work-preview { background: #fff; padding: 0; }
 .work-output { flex: none; max-height: 35%; overflow: auto; margin: 0; padding: 8px 10px; border-radius: 10px; background: var(--fill-2); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; user-select: text; }
@@ -1296,7 +1291,7 @@ iframe.work-preview { background: #fff; padding: 0; }
 .queued-bar { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--text-2); margin-top: 3px; }
 .queued-bar .link { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 
-.work-editor.writing { box-shadow: 0 0 0 2px var(--accent-soft); }
+.work-editor.writing { box-shadow: 0 0 0 1px var(--accent); }
 
 .confirm-row { display: flex; flex-direction: column; gap: 4px; padding: 4px 0; }
 .confirm-row + .confirm-row { border-top: 1px solid var(--hairline); }

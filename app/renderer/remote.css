@@ -61,7 +61,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   flex: 1; min-width: 0; font: 600 22px ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.1em; text-align: center; text-transform: uppercase;
   border: 0; border-radius: 12px; padding: 12px; background: var(--cell); color: var(--text); outline: none;
 }
-#pair-code:focus { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+#pair-code:focus { box-shadow: 0 0 0 2px var(--accent); }
 #pair-btn { border: 0; border-radius: 12px; padding: 0 20px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
 #pair-btn:disabled { opacity: 0.5; }
 .pair-error { color: var(--red); font-size: 15px; min-height: 1.4em; max-width: 340px; }
@@ -266,7 +266,7 @@ body.busy .i-send { display: none; } body.busy .i-stop { display: inline; }
 .bs-foot { margin: 4px 4px 8px; font-size: 13px; line-height: 1.45; color: var(--text-3); }
 /* Voice: the mic button while recording */
 #btn-mic.rec { background: var(--red); color: #fff; animation: rec 1.2s ease-in-out infinite; }
-#btn-mic.rec { box-shadow: 0 0 0 calc(2px + var(--mic-level, 0) * 9px) color-mix(in srgb, var(--red) 35%, transparent); transition: box-shadow 80ms linear; }
+#btn-mic.rec { box-shadow: 0 0 0 calc(var(--mic-level, 0) * 6px) var(--red); transition: box-shadow 80ms linear; }
 @keyframes rec { 50% { opacity: .65; } }
 
 /* Button cells (Model, templates) */

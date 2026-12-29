@@ -74,7 +74,7 @@ const prettyKey = (a) => (a || '').replace('CommandOrControl', isMac ? '⌘' : '
 const cleanErr = (m) => String(m || '').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // ---------- motion: richer on capable devices ----------
-// Automatic: Full mode gets springs and glow, Standard gets short fades, Basic gets none.
+// Automatic: Full mode gets springs, Standard gets short fades, Basic gets none.
 // The computer's "reduce motion" setting always wins unless the user picked a level.
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 function motionLevel() {

@@ -987,6 +987,7 @@ async function modelText(messages, maxTokens, { json = null } = {}) {
 // kept encrypted on the drive; requests go through the network guard ('cloud' hosts).
 const Cloud = require('./lib/cloud');
 const Compact = require('./lib/compact');
+const WorkIntent = require('./lib/workintent');
 const MainChat = require('./lib/mainchat');
 const CompactView = require('./renderer/compact');
 const VaultFilesLib = require('./lib/vaultfiles');
@@ -1703,6 +1704,8 @@ const remote = new RemoteServer({
       voiceSpeed: settings.get().voiceSpeed,
       vault: state.vault.exists ? (state.vault.unlocked ? 'unlocked' : 'locked') : 'none',
       main: mainChatOn() ? chatVersion : 0,
+      // Why there is no main chat, when unlocking the vault is what opens it (nothing else is said).
+      mainClosed: mainChatLocked() ? 'locked' : '',
       webSearch: Boolean(settings.get().webSearch),
       computer: (state.hw && state.hw.identity && state.hw.identity.name) || '',
       live: { location: state.live.location ? state.live.location.short : '', weather: state.live.weather ? state.live.weather.short : '' },
@@ -1734,6 +1737,7 @@ const remote = new RemoteServer({
       return { v, ...MainChat.forPhone(await mainChat()) };
     },
     newMainChat,
+    addPhoneChat,
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
     // The phone's start screen: what the computer's widgets show (weather, today's events,
     // reminders, the morning summary), plus adding and removing reminders.
@@ -2904,6 +2908,7 @@ async function storedChat() {
 }
 ipcMain.handle('chat:load', storedChat);
 ipcMain.handle('chat:save', async (_e, history) => {
+  if (Array.isArray(history) && !history.length) stopCompacting(); // a new chat
   if (incognito) return true; // nothing from an incognito chat is written anywhere
   if (!vault.exists()) { writeJson(plainChat, history); return true; }
   if (!vault.unlocked) return false;
@@ -2920,6 +2925,8 @@ let chatVersion = Date.now(); // changes when the chat does, so phones know to l
 const chatSaved = [];         // waiting for the window to save the chat
 const unsaved = new MainChat.Unsaved();
 const mainChatOn = () => settings.get().mainChatPhone !== false && !incognito && vault.exists() && vault.unlocked && Boolean(win && !win.isDestroyed());
+// Closed only because the vault is locked. It stays closed: the phone is told, and has its own chat.
+const mainChatLocked = () => settings.get().mainChatPhone !== false && !incognito && vault.exists() && !vault.unlocked;
 const mainChat = async () => unsaved.merge(await storedChat());
 const MAIN_CLOSED = 'The main chat is closed: the vault is locked, or Incognito is on, on the computer.';
 async function askFromPhone({ mid, device, history, reply, ...rest }) {
@@ -2947,6 +2954,26 @@ async function newMainChat() {
   if (!await saved) return { error: 'The computer didn\'t start a new chat. Try again.' };
   unsaved.clear();
   return { ok: true };
+}
+
+// What a phone asked in its own chat while the vault was locked, added to the main chat because its
+// user pressed the button for it, once the vault is unlocked again (lib/mainchat.js fromPhone).
+async function addPhoneChat(messages, device) {
+  if (!mainChatOn()) return { error: MAIN_CLOSED };
+  if (active.size) return { error: 'Aeva is writing an answer. Try again when it is done.' };
+  const stored = await mainChat();
+  const have = new Set(stored.map((m) => m && m.mid).filter(Boolean));
+  const list = MainChat.fromPhone(messages, { device }).filter((x) => !have.has(x.user.mid));
+  let base = stored;
+  if (!mainChatOn()) return { error: MAIN_CLOSED }; // locked while the chat was read
+  for (const x of list) {
+    const done = { ...x, compact: null, base: base.length, last: CompactView.textOf(base[base.length - 1]) };
+    unsaved.add(done);
+    win.webContents.send('chat:arrived', done);
+    base = [...base, x.user, x.assistant];
+  }
+  console.log(`[remote] ${list.length} exchange(s) from a phone's own chat added to the main chat`);
+  return { ok: true, mids: list.map((x) => x.user.mid) };
 }
 
 ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct, cloud: askCloud, work, summary }) => {
@@ -3047,6 +3074,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     else signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
   active.set(id, controller);
+  stopCompacting(); // a question goes first; what is due is looked at again after its answer
   lastActivity = Date.now();
   const startedAt = Date.now(); // for "Waited … s": the time until the first word appears
   if (local) hidePoints();
@@ -3176,7 +3204,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // sending goes up to 2; a request the engine still refuses goes to 3 and 4 (only the start and end of the document).
     let squeeze = 0;
     const WORK_SHARE = [0.33, 0.2, 0.1, 0.05, 0.02];
-    let workText = local ? workNote(work || { closed: true }, useCloud ? 120000 : workChars(WORK_SHARE[0])) : '';
+    // A plain question with the Work tab closed: without the instructions for writing documents.
+    const recentAnswers = history.filter((m) => m.role === 'assistant').slice(-2).map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' '));
+    const chatOnly = local && !template && !wantsDraft && (!work || work.closed) && !(chosenSkill) && WorkIntent.chatOnly(questionText, recentAnswers);
+    const workNoteNow = (share) => (chatOnly ? WorkIntent.NOTE : workNote(work || { closed: true }, useCloud ? 120000 : workChars(share)));
+    let workText = local ? workNoteNow(WORK_SHARE[0]) : '';
     const keptNotes = () => {
       if (!notes || squeeze === 0) return notes;
       if (squeeze >= 2) return '';
@@ -3197,7 +3229,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     };
     const squeezeMore = () => {
       squeeze++;
-      if (workText) workText = workNote(work || { closed: true }, workChars(WORK_SHARE[Math.min(squeeze, WORK_SHARE.length - 1)]));
+      if (workText) workText = workNoteNow(WORK_SHARE[Math.min(squeeze, WORK_SHARE.length - 1)]);
     };
     // Designing (the Design skill, or Work → Design open): how to describe an app screen (screens.js).
     const screenNote = () => (local && ((activeSkill && activeSkill.id === 'design') || (work && work.design)) ? SCREEN_NOTE : '');
@@ -3220,29 +3252,39 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Automatic compaction (lib/compact.js, Settings → Answers → "Summarize long chats"): when the
     // chat fills most of what the AI answering can read (the model on this computer, or the online
     // AI's bigger context), that AI summarizes the older part, and the summary is read instead.
+    // The online AI is quick: before the answer. On this computer it takes up to a minute: after
+    // the answer (compactAfter), and this answer gets an outline of the older part instead.
     let chatSummary = summaryIn && typeof summaryIn.text === 'string' ? summaryIn.text.slice(0, 20000) : '';
     let summaryCount = summaryIn ? Number(summaryIn.count) || 0 : 0;
     let earlierSaid = summaryIn && Array.isArray(summaryIn.earlier) ? summaryIn.earlier.filter((x) => x && typeof x.q === 'string' && typeof x.a === 'string') : [];
+    let outline = '';
+    let compactNext = null; // what compactAfter needs once the answer is written
     if ((local || main) && !byWake && settings.get().compactChats !== false) {
       const ctx = useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens;
       const room = ctx - (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens)
         - textTokens(system) - textTokens(liveNote()) - textTokens(Compact.note(chatSummary, summaryCount)) - 64;
       const k = Compact.cutPoint(history, room);
-      if (k) {
+      if (!useCloud) compactNext = { history, room, previous: chatSummary, count: summaryCount, wasOpen: vault.unlocked };
+      if (k && !useCloud) {
+        outline = Compact.outline(history.slice(0, k));
+        earlierSaid = [...earlierSaid, ...CompactView.exchanges(history.slice(0, k))];
+        history = history.slice(k);
+        console.log(`[compact] ${k} older messages left out of this answer; summarized after it`);
+      } else if (k) {
         const t0 = Date.now();
         reply({ type: 'status', message: 'Summarizing the earlier part of this chat…' });
-        const words = useCloud ? 700 : ctx >= 32000 ? 400 : 250;
+        const words = 700;
         const messages = Compact.prompt({ messages: history.slice(0, k), previous: chatSummary, words, maxChars: Math.max(4000, Math.floor((ctx - 1200 - words * 2) * 3.2)) });
         try {
           let s = '';
-          for await (const d of (useCloud ? cloudChat : engine.chat)({ purpose: 'compacting', messages, maxTokens: words * 2 + 200, thinking: false, temperature: 0.2, signal: controller.signal, ...(useCloud ? { provider: cloudProvider } : {}) })) s += d.content || '';
+          for await (const d of cloudChat({ purpose: 'compacting', messages, maxTokens: words * 2 + 200, thinking: false, temperature: 0.2, signal: controller.signal, provider: cloudProvider })) s += d.content || '';
           s = s.replace(/<\/?think[^>]*>/gi, '').trim();
           if (s.length >= 40) {
             chatSummary = s;
             summaryCount += k;
             earlierSaid = [...earlierSaid, ...CompactView.exchanges(history.slice(0, k))];
             history = history.slice(k);
-            const by = useCloud ? cloud.label(cloudProvider) : plan.model.name;
+            const by = cloud.label(cloudProvider);
             reply({ type: 'compact', covers: k, text: s, count: summaryCount, by });
             console.log(`[compact] summarized ${k} older messages with ${by} in ${Date.now() - t0} ms (${s.length} characters)`);
           }
@@ -3253,7 +3295,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       }
     }
     // A summary leaves details out: the older exchanges this question is about go along word for word.
-    if (chatSummary && earlierSaid.length) {
+    if ((chatSummary || outline) && earlierSaid.length) {
       const said = await memory.earlierBlock(questionText, earlierSaid, plan.tierId).catch(() => '');
       if (said) { notes = [said, notes].filter(Boolean).join('\n\n'); console.log(`[memory] ${said.split('\n### ').length - 1} exchange(s) from earlier in this chat added`); }
     }
@@ -3261,7 +3303,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     let roomShort = 0; // tokens the engine said the request was over its room (then sent again smaller)
     let tooBigTries = 0;
     const build = (extraTokens = 0) => buildMessages({
-      system: chatSummary ? `${system}\n\n${Compact.note(chatSummary, summaryCount)}` : system, history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens + roomShort, liveNote: liveNote(),
+      system: withOlder(system, chatSummary, summaryCount, outline), history, contextTokens: useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens, maxAnswerTokens: (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens) + extraTokens + roomShort, liveNote: liveNote(),
     });
     let tokensPerSecond;
     let cloudUsage = null; // tokens and estimated cost when the online AI answered (lib/cloud.js)
@@ -3905,11 +3947,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       memoryBlock, notes, liveNote(),
     ].join('\n'));
     reply({
-      type: 'done', contacts, tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
+      type: 'done', plain: chatOnly, contacts, tokensPerSecond, cloud: cloudUsage, memory: memoryResults, files: fileResults, sources, actions: actionResults, drafts, searchFailed: searchFailed || null, direct, viaTor,
       skill: activeSkill ? { id: activeSkill.id, name: activeSkill.name, icon: activeSkill.icon, how: skillHow } : null,
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,
     });
+    if (compactNext && !controller.signal.aborted) compactAfter({ ...compactNext, answer: full, plan });
     // A correction ("no, I meant Spotify", "call me Arto from now on"): after the answer, the
     // model decides whether it is worth remembering (lib/corrections.js). Not awaited.
     if (local && !incognito && !ignored && Corrections.looksLikeCorrection(questionText) && corrections.enabled() && corrections.available) {
@@ -3929,6 +3972,47 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     warmSoon(4000); // only reads again if the instructions changed (a new memory, a habit)
   }
 }
+// The instructions with what stands for the older part of a long chat: its summary, and the outline
+// of messages after it that have none yet.
+const withOlder = (system, summary, count, outline = '') => [system, Compact.note(summary, count), outline].filter(Boolean).join('\n\n');
+
+// Summarizes the older part of a long chat after an answer, for the next questions (lib/compact.js).
+// In the background: a question, locking the vault, Incognito or a new chat stops it, and nothing
+// is kept of it then. The window puts the marker in, only if the chat still is the one it was made of.
+let compacting = null; // { timer, controller }
+function stopCompacting() {
+  if (!compacting) return;
+  clearTimeout(compacting.timer);
+  compacting.controller.abort();
+  compacting = null;
+}
+function compactAfter({ history, room, previous, count, wasOpen, answer, plan }) {
+  stopCompacting();
+  if (wasOpen && !vault.unlocked) return; // locked while the answer was written: the chat is put away
+  const [said] = require('./renderer/worktags').forModel([{ role: 'assistant', parts: [{ type: 'text', text: answer }] }]);
+  const whole = [...history, said];
+  const k = Compact.cutPoint(whole, room, { start: Compact.AHEAD });
+  if (!k || incognito) return;
+  const job = { controller: new AbortController(), timer: null };
+  const { signal } = job.controller;
+  compacting = job;
+  job.timer = setTimeout(async () => {
+    const t0 = Date.now();
+    try {
+      const ctx = plan.tier.contextTokens;
+      const words = ctx >= 32000 ? 400 : 250;
+      const messages = Compact.prompt({ messages: whole.slice(0, k), previous, words, maxChars: Math.max(4000, Math.floor((ctx - 1200 - words * 2) * 3.2)) });
+      const text = (await priority.run({ purpose: 'background', messages, maxTokens: words * 2 + 200, thinking: false, temperature: 0.2 }, signal)).replace(/<\/?think[^>]*>/gi, '').trim();
+      if (signal.aborted || incognito || text.length < 40 || !win || win.isDestroyed()) return;
+      const total = count + k;
+      win.webContents.send('chat:compacted', { covers: k, last: CompactView.sentText(whole[k - 1]), text, count: total, by: plan.model.name });
+      console.log(`[compact] summarized ${k} older messages with ${plan.model.name} in ${Date.now() - t0} ms (${text.length} characters), after the answer`);
+    } catch (err) {
+      if (!signal.aborted) console.log(`[compact] couldn't summarize: ${err.message}`); // tried again after the next answer
+    } finally { if (compacting === job) compacting = null; }
+  }, Number(process.env.PORTABLE_AI_COMPACT_MS) || 2500);
+}
+
 async function condenseDocuments(history, { plan, reply, signal }) {
   const last = history.length - 1;
   if (!history.some((m) => m.parts.some((p) => p.type === 'document'))) return history;
@@ -4200,6 +4284,7 @@ ipcMain.on('chat:stop', (_e, id) => { const c = active.get(id); if (c) c.abort()
 
 ipcMain.handle('incognito:set', (_e, on) => {
   incognito = Boolean(on);
+  stopCompacting();
   console.log(`[incognito] ${incognito ? 'on' : 'off'}`);
   publish({ incognito });
   return incognito;
@@ -5066,6 +5151,7 @@ function vaultState() {
 
 function lockVault(reason) {
   if (!vault.unlocked) return;
+  stopCompacting(); // it holds the main chat
   vault.lock();
   library.clear();
   publish({ vault: { ...vaultState(), lockedBecause: reason }, brief: briefStatus() });

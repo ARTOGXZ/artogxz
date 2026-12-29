@@ -9,6 +9,11 @@ const { estimateTokens, stripMedia } = require('./prompt');
 
 const START = 0.75; // compact when the chat fills this much of the room for it
 const KEEP = 0.35;  // and keep this much of the newest messages word for word
+// On this computer a summary takes the model up to a minute, so nobody waits for it: it is made
+// after an answer, from a little before it is needed (main.js compactAfter). A chat that is full
+// already is answered from its newest messages, the older exchanges that match the question
+// (memory.js earlierBlock) and an outline of the rest, and summarized after that answer.
+const AHEAD = 0.6;
 const MIN_SUMMARIZED = 4; // not worth it for fewer messages
 
 const cost = (m) => (m.parts || []).reduce((n, p) => n + estimateTokens(p), 0) + 8;
@@ -58,4 +63,21 @@ function note(summary, count) {
   return `[Summary of the earlier part of this chat${count ? ` (${count} older messages)` : ''}, written by you. The messages themselves are no longer shown to you; rely on this for what was said before:\n${summary}]`;
 }
 
-module.exports = { cutPoint, prompt, note, transcript, START, KEEP };
+// What stands for older messages that have no summary yet: what the user asked, in order, in at
+// most `max` characters. The first questions and the latest are kept when there are too many.
+function outline(messages, max = 1400) {
+  const asked = (messages || []).filter((m) => m && m.role === 'user').map((m) => {
+    const texts = (m.parts || []).filter((p) => p.type === 'text');
+    const t = (texts.length ? String(texts[texts.length - 1].text) : '').replace(/\s+/g, ' ').trim();
+    return t.length > 90 ? `${t.slice(0, 88)}…` : t;
+  }).filter(Boolean);
+  if (!asked.length) return '';
+  const first = asked.slice(0, 3);
+  const last = [];
+  let left = max - first.reduce((n, t) => n + t.length + 3, 0);
+  for (let i = asked.length - 1; i >= first.length && left - asked[i].length - 3 > 0; i--) { last.unshift(asked[i]); left -= asked[i].length + 3; }
+  const out = [...first, ...(first.length + last.length < asked.length ? ['…'] : []), ...last];
+  return `[This chat is longer than what is shown to you: ${messages.length} older messages are left out. In them the user said, in order:\n${out.map((t) => `- ${t}`).join('\n')}\nExact older passages that match the question are given separately. If the answer needs something from them that you are not given, say so instead of guessing.]`;
+}
+
+module.exports = { cutPoint, prompt, note, outline, transcript, START, KEEP, AHEAD };

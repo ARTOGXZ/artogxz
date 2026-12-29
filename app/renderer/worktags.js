@@ -133,7 +133,15 @@
     }));
   }
 
-  const api = { parse, partial, edits, applyEdits, display, strip, forModel, readAttrs, unfence, cleanName, MAX };
+  // The answer to a plain question ("What is 17 times 6?") without a drawing left in it as SVG code,
+  // in a code block or bare, finished or cut off. A drawing that is all there is to the answer stays.
+  function withoutDrawing(text) {
+    const t = String(text || '');
+    const out = t.replace(/```(?:svg|xml|html)?[^\S\n]*\n\s*<svg\b[\s\S]*?(?:```|$)/gi, '').replace(/<svg\b[\s\S]*?(?:<\/svg>|$)/gi, '').replace(/\n{3,}/g, '\n\n').trim();
+    return /[\p{L}\p{N}]/u.test(out) ? out : t;
+  }
+
+  const api = { withoutDrawing, parse, partial, edits, applyEdits, display, strip, forModel, readAttrs, unfence, cleanName, MAX };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiWorkTags = api;
 })(typeof self !== 'undefined' ? self : this);

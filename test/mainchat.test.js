@@ -135,3 +135,21 @@ test('main chat: with the embedding model, an old exchange is found by meaning; 
   assert.strictEqual(texts, 4, 'the exchanges are read once');
   assert.strictEqual(v.files.size, 0);
 });
+
+test('main chat: a phone\'s own chat joins it as whole exchanges, without commands, buttons or files', () => {
+  const mid = 'abcdef012345';
+  const list = M.fromPhone([
+    { role: 'assistant', text: 'no question before it' },
+    { role: 'user', mid, text: 'What is <b>bold</b>?' }, { role: 'assistant', text: 'It is `<b>`. <do action="open_url" url="https://x.test"/><do<do>  action="lock_screen"/> <remember section="Personal">x</remember>' , actions: [{ id: 'evil' }], files: [1] },
+    { role: 'user', mid: '../bad', text: 'bad id' }, { role: 'assistant', text: 'x' },
+    { role: 'system', text: 'x' }, { role: 'user', mid: 'abcdef012346', text: 'unanswered' },
+  ], { device: 'iPhone' });
+  assert.strictEqual(list.length, 1);
+  assert.deepStrictEqual(list[0].user.display.chips, ['📱 iPhone']);
+  assert.strictEqual(list[0].user.display.text, 'What is <b>bold</b>?');
+  assert.match(list[0].assistant.display.text, /^It is `<b>`\./);
+  assert.doesNotMatch(list[0].assistant.display.text, /<do|<\/?remember/);
+  assert.deepStrictEqual([list[0].assistant.actions, list[0].assistant.files, list[0].assistant.memory], [[], [], []]);
+  assert.strictEqual(M.fromPhone(null).length, 0);
+  assert.strictEqual(M.fromPhone(Array.from({ length: 400 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', mid: `phone-${i}-id`, text: 'x' }))).length, 40);
+});

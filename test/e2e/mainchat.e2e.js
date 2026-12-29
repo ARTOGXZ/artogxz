@@ -41,7 +41,7 @@ async function until(fn, what, ms = 15000) {
   const app = await _electron.launch({
     executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
-    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '1' },
+    env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '1', PORTABLE_AI_COMPACT_MS: '300' },
   });
   const errors = [];
   const win = await app.firstWindow();
@@ -55,6 +55,7 @@ async function until(fn, what, ms = 15000) {
     return win.evaluate(() => history[history.length - 1].display.text);
   };
   const texts = () => win.evaluate(() => history.map((m) => (m.role === 'compact' ? '--' : m.display.text)));
+  const summarized = () => until(() => win.evaluate(() => history.some((m) => m.role === 'compact')), 'the summary after the answer');
   const onPhone = () => phone.evaluate(() => [...document.querySelectorAll('#messages > .msg')].map((m) => m.innerText));
   const askPhone = async (text) => {
     await phone.fill('#input', text);
@@ -83,8 +84,12 @@ async function until(fn, what, ms = 15000) {
     await win.waitForTimeout(800);
     await win.evaluate((h) => { history = h; renderHistory(); return pai.saveChat(history); }, longChat(26));
 
-    // Summarized, and the detail the summary doesn't hold is looked up, in the same answer.
+    // Not summarized yet: the detail is looked up at once, and the summary is made after the answer.
     let t = await ask('Which hotel in Oslo, and the room?');
+    assert.doesNotMatch(t, /\[\[summary/);
+    assert.match(t, /earlier here: .*Hotel Kestrel, room 412\./);
+    await summarized();
+    t = await ask('And once more: which hotel in Oslo?');
     assert.match(t, /\[\[summary of \d+: /);
     assert.doesNotMatch(t.match(/\[\[summary[\s\S]*?\]\]/)[0], /Kestrel/);
     assert.match(t, /earlier here: .*Hotel Kestrel, room 412\./);
@@ -171,6 +176,17 @@ async function until(fn, what, ms = 15000) {
     assert.match(t, /earlier chats: /);
     ok(`a very long chat rolls over: ${after.count} messages summarized, ${after.n} still on screen, the summary goes on`);
 
+    // A question, or locking, stops a summary that is being made; nothing of it is kept.
+    await win.evaluate((h) => { history = h; renderHistory(); return pai.saveChat(history); }, longChat(26));
+    await ask('Which hotel in Oslo, before the lock?');
+    await win.evaluate(() => pai.vault('lock'));
+    await win.waitForTimeout(900);
+    assert.deepStrictEqual(await texts(), []);
+    await win.evaluate(() => pai.vault('unlock', 'correct horse battery'));
+    await until(() => win.evaluate(() => history.length > 3), 'the chat after unlocking');
+    assert.ok(!(await texts()).includes('--'), 'no summary of a chat that was locked away');
+    ok('locking the vault stops the summary being made');
+
     // Locked: gone from the phone.
     await phone.evaluate(() => refreshState());
     await win.evaluate(() => pai.vault('lock'));
@@ -180,8 +196,25 @@ async function until(fn, what, ms = 15000) {
     await phone.evaluate(() => refreshState());
     assert.ok((await onPhone()).some((x) => /my own chat/.test(x)) && !(await phone.evaluate(() => /Oslo/.test(document.body.innerText))));
     assert.strictEqual(await win.evaluate(() => document.querySelectorAll('.earlier').length), 0);
+    assert.match(await phone.innerText('#own-note'), /vault is locked on your computer/);
+    await shot(phone, 'phone-locked');
+    // Nothing gets into the main chat while it is locked, whatever a phone sends.
+    const add = () => phone.evaluate(async () => (await fetch('/api/main/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', mid: 'forced-1234', text: 'forced in' }, { role: 'assistant', mid: 'forced-1234', text: 'x' }] }) })).status);
+    assert.strictEqual(await add(), 409);
+    await askPhone('asked while locked');
     await win.evaluate(() => pai.vault('unlock', 'correct horse battery'));
     await until(() => win.evaluate(() => history.length > 3), 'the chat is back after unlocking');
+    await phone.evaluate(() => refreshState());
+    await win.waitForTimeout(400);
+    assert.ok(!(await texts()).some((x) => /asked while locked|forced in/.test(x)), 'not added by itself');
+    assert.match(await phone.innerText('#own-note'), /Add the question you asked while the vault was locked/);
+    await shot(phone, 'phone-add');
+    await phone.click('.own-add');
+    await until(async () => (await texts()).includes('asked while locked'), 'the exchange in the main chat');
+    await until(() => phone.evaluate(() => document.querySelector('#own-note').hidden), 'the offer is gone');
+    assert.strictEqual((await texts()).filter((x) => x === 'asked while locked').length, 1);
+    assert.ok(!(await phone.evaluate(() => sessionStorage.getItem('aeva-chat'))).includes('asked while locked'));
+    ok('locked: the phone says so; what it asked meanwhile joins the main chat after unlocking, only when Add is pressed');
     ok('with the vault locked, the main chat is neither on the phone nor on the computer; unlocking brings it back');
 
     // Switched off in Settings.

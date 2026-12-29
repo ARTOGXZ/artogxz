@@ -446,6 +446,14 @@ const W = (win) => win.evaluate(() => ({ mode: document.body.classList.contains(
     const s = await win.evaluate(() => ({ all: ws.docs.map(docPath), project: (curProject() || {}).name, shown: projDocs().map(docPath) }));
     assert.deepStrictEqual(s, { all: ['code.js', 'Todo.md', 'snippet.py', 'Test Bakery.svg', 'Recipes/Notes.md', 'Scenes/Scene 1.md', 'Test Bakery login.svg', 'Shopping.md', 'Scenes/Scene 2.md', 'Notes/Cast.md'], project: 'Rain', shown: ['Scenes/Scene 1.md', 'Test Bakery login.svg', 'Scenes/Scene 2.md', 'Notes/Cast.md'] });
     ok('the documents, projects and folders are saved and come back after a restart, in the same project');
+
+    // After a plain question, with the tab closed: nobody asked for a drawing, so one is left out.
+    await win.evaluate(() => { if (workMode) setWorkMode(false); history = []; });
+    const docsBefore = s.all.length;
+    const r = await ask(win, 'What is 17 times 6?');
+    assert.strictEqual(r.text, '17 times 6 is 102. Told not to draw.');
+    assert.strictEqual(await win.evaluate(() => ws.docs.length), docsBefore);
+    ok('a drawing nobody asked for, after a plain question, does not become a document');
   } finally {
     await app.close();
     srv.close();

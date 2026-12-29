@@ -87,6 +87,12 @@ body.speaking #btn-speak.on { animation: pulse 1.2s ease-in-out infinite; }
 
 .banner { margin: 8px 12px 0; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--orange) 16%, var(--cell)); font-size: 14px; }
 
+.own-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 8px 12px 0; padding: 10px 12px; border-radius: 12px; background: var(--cell); font-size: 14px; line-height: 1.35; }
+.own-note[hidden] { display: none; }
+.own-note span { flex: 1 1 100%; }
+.own-note button { border: 0; border-radius: 10px; min-height: 44px; padding: 0 16px; font: inherit; font-weight: 600; background: var(--fill); color: var(--accent); }
+.own-note .own-add { background: var(--accent); color: var(--on-accent); }
+
 .messages { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 12px 8px; overscroll-behavior: contain; }
 .welcome { text-align: center; color: var(--text-2); margin-top: 14vh; }
 .ideas { display: flex; flex-direction: column; gap: 8px; max-width: 360px; margin: 22px auto 0; }

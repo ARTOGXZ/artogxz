@@ -26,6 +26,9 @@ class VaultFiles {
 
   rel(p) { return `${FILES}/${p}`; }
 
+  // Whether a file or folder is at this path already.
+  has(p) { return Boolean(p && this.available && (this.vault.find(this.rel(p)) || this.isFolder(p))); }
+
   async keepVersion(rel) {
     if (!this.vault.find(rel)) return false;
     await this.vault.copy(rel, `${VERSIONS}/${rel} ${stamp(this.now())}`);

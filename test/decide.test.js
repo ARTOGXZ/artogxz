@@ -89,3 +89,19 @@ test('decision: only the skill, for a question with a file or page: the user\'s 
   assert.strictEqual(D.parseSkill('{"skill":"made-up"}', skills), null);
   assert.strictEqual(D.parseSkill('oops', skills), null);
 });
+
+test('decision: the second look at a picked skill', () => {
+  const skill = { id: 'script-writing', name: 'Script writing', when: 'when I ask you to write a script' };
+  const m = D.checkPrompt('Draft a resignation letter', skill);
+  assert.match(m[1].content, /^Skill: Script writing, for when the user ask you to write a script\.\nMessage: Draft a resignation letter$/);
+  assert.doesNotMatch(m[0].content, /earlier conversation/);
+  // A follow-up is judged with what came before, shortened as for the decision.
+  const f = D.checkPrompt('make it funnier', skill, [{ role: 'user', text: 'write a scene' }, { role: 'assistant', text: 'x'.repeat(5000) }]);
+  assert.match(f[0].content, /continues the earlier conversation/);
+  assert.match(f[1].content, /User: write a scene\nAeva: x+ \[…\] x+\n\nMessage: make it funnier$/);
+  assert.ok(f[1].content.length < 1200);
+  // Only a clear yes keeps the skill.
+  assert.deepStrictEqual(Object.keys(D.CHECK_SCHEMA.properties), ['fits']);
+  assert.strictEqual(D.parseCheck('{"fits":"yes"}'), true);
+  for (const t of ['{"fits":"no"}', '{"fits":true}', '{}', 'null', 'yes', '']) assert.strictEqual(D.parseCheck(t), false, t);
+});

@@ -728,6 +728,8 @@ npm test     # unit tests + engine tests against a stand-in llama-server
 # PORTABLE_AI_STT_DIR=<folder with the Moonshine tiny or Parakeet files> npm test   also runs the speech-to-text tests
 ```
 
+GitHub runs `npm test` on every pull request and on every push to `claude/portable-ai` (`.github/workflows/unit-tests.yml`): on Linux, with read-only access and no secrets. The two speech-to-text tests that need a model are skipped there, and the end-to-end tests don't run there.
+
 **Log:** the app writes what it does to `Aeva System/data/logs/aeva.log` (model ready, wake word heard, errors; 2 MB, then `aeva.old.log`). The log on the drive isn't encrypted, so lines about searches, actions, documents and calendar dates are left out and quoted text is blanked; the full messages only go to the console. Send this file when something doesn't work.
 
 **Icons:** the logo is a plain orange tile (`#FFA42E`). `scripts/make-icons.js` draws it and exports every file from one design: the macOS `.icns` (Apple's grid: an 824 px tile on 1024, with a soft shadow), the Windows `.ico` (16–256 px), the window and tray icons, and the phone icons and manifest. It needs Playwright with Chromium; the exported files are committed. After changing `icon.ico`, rebuild the Windows launcher with `bash scripts/build-windows-launcher.sh`. The Mac menu bar keeps its black-and-white outline icon, which macOS requires there.

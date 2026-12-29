@@ -3,6 +3,8 @@
 // test/e2e/browser.e2e.js; needs openssl (stand-in Gmail). Checks: a drafted email shows as an
 // editable card; Send sends the edited text from Gmail (stand-in SMTP) and it is in Activity;
 // "Open in Gmail" and a WhatsApp draft's "Open in WhatsApp" open in Aeva's browser with the text.
+// The web is a stand-in: no page is fetched from Google or WhatsApp (Gmail sends anyone who isn't
+// signed in on to accounts.google.com, so the real site can't be used here).
 const { _electron } = require('playwright');
 const assert = require('assert');
 const fs = require('fs');
@@ -11,6 +13,8 @@ const path = require('path');
 const http = require('http');
 const { makeCert, startImap } = require('../fixtures/mock-imap-server');
 const { startSmtp } = require('../fixtures/mock-smtp-server');
+
+const electronPath = require('../helpers/electron-path');
 
 const REPO = path.join(__dirname, '..', '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aeva-browser-e2e-'));
@@ -40,7 +44,7 @@ const ok = (m) => console.log(`ok - ${m}`);
 
 async function launch() {
   const app = await _electron.launch({
-    executablePath: path.join(REPO, 'node_modules/electron/dist/electron'),
+    executablePath: electronPath,
     args: [path.join(REPO, 'app'), `--engine-dir=${engine}`, '--no-sandbox'],
     env: { ...process.env, PORTABLE_AI_ROOT: root, MOCK_DEVICES: 'Metal: Apple M4 (16384 MiB, 12000 MiB free)', PORTABLE_AI_TEST_KEYSTORE: 'e2e-key', MOCK_WORD_MS: '2', PORTABLE_AI_DOWNLOADS_DIR: downloads },
   });
@@ -54,6 +58,22 @@ async function launch() {
   await win.evaluate(() => openPanelAndFocus());
   await win.waitForTimeout(500);
   return { app, win };
+}
+
+// Every https page in Aeva's browser is answered here with an empty page.
+const standInWeb = (app) => app.evaluate(({ session }) => {
+  session.fromPartition('aeva-browser').protocol.handle('https', () => new Response('<!doctype html><title>stand-in</title>', { headers: { 'Content-Type': 'text/html' } }));
+});
+// The address of the page in Aeva's browser, once it is on that site (or the last one seen).
+async function paneAt(win, host) {
+  let url = '';
+  for (let i = 0; i < 60; i++) {
+    url = (await win.evaluate(() => pai.browserState())).url;
+    if (URL.canParse(url) && new URL(url).hostname === host) break;
+    await win.waitForTimeout(250);
+  }
+  assert.ok(URL.canParse(url), `Aeva's browser opened a page (its address: "${url}")`);
+  return new URL(url);
 }
 
 const bounds = (app) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Aeva').getBounds());
@@ -86,6 +106,7 @@ async function ask(win, text) {
   Object.assign(process.env, { PORTABLE_AI_IMAP_HOST: '127.0.0.1', PORTABLE_AI_IMAP_PORT: String(imap.port), PORTABLE_AI_IMAP_CA: ca, PORTABLE_AI_SMTP_HOST: '127.0.0.1', PORTABLE_AI_SMTP_PORT: String(smtp.port) });
   fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false }));
   const { app, win } = await launch();
+  await standInWeb(app);
   assert.ok((await win.evaluate(() => pai.accounts('gmailConnect', 'me@gmail.com', 'abcdabcdabcdabcd'))).ok);
   await win.waitForTimeout(500);
   win.on('dialog', (d) => d.accept());
@@ -125,16 +146,14 @@ async function ask(win, text) {
 
   const e2 = await ask(win, 'write an email to sam@example.com about the review on Friday');
   await win.click('.msg:last-child .message-card .btn.ghost');
-  await win.waitForTimeout(1500);
-  const g = new URL((await win.evaluate(() => pai.browserState())).url);
+  const g = await paneAt(win, 'mail.google.com');
   assert.strictEqual(g.hostname, 'mail.google.com');
   assert.strictEqual(g.searchParams.get('to'), 'sam@example.com');
   ok('"Open in Gmail" opened the compose page in Aeva\'s browser, filled in');
 
   await ask(win, 'draft a whatsapp to Ravi on +91 98765 43210 saying I am late');
   await win.click('.msg:last-child .message-card .btn:not(.ghost)');
-  await win.waitForTimeout(1500);
-  const w = new URL((await win.evaluate(() => pai.browserState())).url);
+  const w = await paneAt(win, 'web.whatsapp.com');
   assert.deepStrictEqual([w.hostname, w.pathname, w.searchParams.get('phone'), w.searchParams.get('text')], ['web.whatsapp.com', '/send', '919876543210', 'Running 10 minutes late!']);
   assert.strictEqual(smtp.mails.length, 1, 'nothing else was sent');
   ok('"Open in WhatsApp" opened WhatsApp Web in Aeva\'s browser with the number and the message; nothing sent by itself');

@@ -14,6 +14,9 @@
     return (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
   }
 
+  // The text the model was sent of a message, to tell whether a chat still is the one it read.
+  const sentText = (m) => ((m && m.parts) || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+
   // [{ q, a }]: each question with its answer.
   function exchanges(messages) {
     const out = [];
@@ -57,7 +60,7 @@
     return cut > 0 ? { old: history.slice(0, cut), kept: history.slice(cut) } : null;
   }
 
-  const api = { forModel, insert, exchanges, textOf, roll };
+  const api = { forModel, insert, exchanges, textOf, sentText, roll };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaiCompact = api;
 })(typeof self !== 'undefined' ? self : this);

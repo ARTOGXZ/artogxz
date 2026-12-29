@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('pai', {
   onChat: on('chat:event'),
   // One main chat (lib/mainchat.js): an exchange from a paired phone, and its "New chat".
   onArrived: on('chat:arrived'),
+  onCompacted: on('chat:compacted'), // the older part was summarized after an answer (main.js compactAfter)
   onNewFromPhone: on('chat:new'),
   setMode: (mode) => ipcRenderer.send('win:mode', mode),
   // Orb <-> panel: the page hides itself before the window changes size (main.js whileHidden).

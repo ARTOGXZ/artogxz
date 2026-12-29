@@ -44,6 +44,7 @@ async function refreshState() {
     info = await res.json();
     renderHeader(true);
     if ((info.main || 0) !== mainV) await syncMain();
+    renderOwnNote();
   } catch (err) {
     if (err.message === 'not paired') return;
     info = null;
@@ -85,6 +86,41 @@ async function syncMain() {
   if (same) return;
   if (!history.length || (before && before.length && !r.left && history[0].parts[0].text !== before[0].parts[0].text)) earlier = { chats: [], next: 0, more: true };
   renderAll();
+}
+
+// While the vault is locked on the computer, this phone says so: what is asked now is a chat of its
+// own. Unlocked again, that chat can be added to the main one; only when its user presses Add.
+const ownWhileLocked = () => loadHistory().filter((m) => m.locked);
+function renderOwnNote() {
+  const box = $('#own-note');
+  const kind = !info ? '' : info.mainClosed === 'locked' ? 'locked' : mainV && ownWhileLocked().length > 1 ? 'add' : '';
+  if (box.dataset.kind === kind && kind !== 'add') return;
+  box.dataset.kind = kind;
+  box.hidden = !kind;
+  box.replaceChildren();
+  if (kind === 'locked') box.append(el('span', null, '🔒 The vault is locked on your computer, so your main chat is closed. This is a separate chat until you unlock it there.'));
+  if (kind !== 'add') return;
+  const n = ownWhileLocked().filter((m) => m.role === 'user').length;
+  const add = el('button', 'own-add', 'Add');
+  const no = el('button', 'own-no', 'Not now');
+  // Kept in this tab as before; not offered again.
+  no.onclick = () => { dropOwn(new Set()); renderOwnNote(); };
+  add.onclick = async () => {
+    add.disabled = true;
+    try {
+      const messages = ownWhileLocked().map((m) => ({ role: m.role, mid: m.mid, text: (m.parts || []).filter((x) => x.type === 'text').map((x) => x.text).join('\n') }));
+      const r = await (await api('/api/main/add', { method: 'POST', body: JSON.stringify({ messages }) })).json();
+      if (r.error) { toast(r.error); return; }
+      dropOwn(new Set(r.mids));
+      setTimeout(refreshState, 600); // the computer has saved it by then
+    } catch { toast('Can\'t reach the computer.'); } finally { add.disabled = false; renderOwnNote(); }
+  };
+  box.append(el('span', null, `Add ${n === 1 ? 'the question' : `the ${n} questions`} you asked while the vault was locked to your main chat?`), add, no);
+}
+// Those now in the main chat leave this tab's own chat; the rest stay in it, no longer offered.
+function dropOwn(mids) {
+  const left = loadHistory().filter((m) => !(m.locked && mids.has(m.mid))).map(({ locked, ...m }) => m);
+  try { sessionStorage.setItem('aeva-chat', JSON.stringify(left)); } catch { /* storage unavailable */ }
 }
 
 async function loadEarlier() {
@@ -566,7 +602,8 @@ async function send({ byVoice = false, audio = null, follow = false, text: queue
     }
   }
   const inMain = Boolean(mainV);
-  const userMsg = { role: 'user', parts, ...(inMain ? { mid: idFor() } : {}) };
+  const locked = !inMain && Boolean(info && info.mainClosed === 'locked');
+  const userMsg = { role: 'user', parts, ...(inMain || locked ? { mid: idFor() } : {}), ...(locked ? { locked: true } : {}) };
   const usedTpl = tpl;
   if (usedTpl) userMsg.template = `${usedTpl.icon || ''} ${usedTpl.name}`.trim();
   setTemplate(null);
@@ -590,7 +627,7 @@ async function send({ byVoice = false, audio = null, follow = false, text: queue
   const controller = new AbortController();
   const speak = speakOn || byVoice;
   renderQueued(); // what is still queued stays under the new question
-  current = { mid: userMsg.mid || '', text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), docs: sentDocs, tpl: usedTpl } };
+  current = { mid: userMsg.mid || '', locked, text: '', sources: [], wrap, bubble, controller, userEl, speak, byVoice, restore: { text, images: parts.filter((p) => p.type === 'image').map((p) => p.url), docs: sentDocs, tpl: usedTpl } };
   updateSend();
   if (speak) speaker.begin();
   saveHistory();
@@ -707,7 +744,7 @@ function finish(ev) {
   } else {
     const text = c.text.trim() || '(no answer)';
     const failed = (ev.memory || []).filter((r) => !r.ok && !r.pending && r.error !== 'not found');
-    const msg = { role: 'assistant', mid: c.mid, parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [], files: ev.files || [] };
+    const msg = { role: 'assistant', mid: c.mid, ...(c.locked ? { locked: true } : {}), parts: [{ type: 'text', text }], sources: ev.sources || c.sources, skill: ev.skill || c.skill || null, drafts: ev.drafts || [], searchFailed: ev.searchFailed || null, viaTor: Boolean(ev.viaTor || c.viaTor), memory: ev.memory || [], files: ev.files || [] };
     if (ev.stopped) msg.note = 'Stopped';
     else if (failed.length) msg.note = failed[0].error === 'locked' ? 'Not saved: the vault is locked on the computer' : 'Not saved to the vault';
     history.push(msg);

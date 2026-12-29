@@ -487,6 +487,15 @@ class RemoteServer {
       return;
     }
 
+    // This device's own chat from while the vault was locked, into the main chat (the user pressed Add).
+    if (p === '/api/main/add' && req.method === 'POST') {
+      if (!this.handlers.addPhoneChat) { this.json(res, 404, { error: 'Not available.' }); return; }
+      const body = JSON.parse((await readBody(req, 1024 * 1024)) || '{}');
+      const r = await this.handlers.addPhoneChat(body.messages, device.name);
+      this.json(res, r.error ? 409 : 200, r);
+      return;
+    }
+
     if (p === '/api/chat' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
       const history = cleanHistory(body.history);

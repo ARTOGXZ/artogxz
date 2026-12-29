@@ -165,6 +165,12 @@ const ok = (m) => console.log(`ok - ${m}`);
       assert.deepStrictEqual(r, { one, docs: 1 }, `${w} px`);
       await win.evaluate(() => renderWork());
     }
+    // Drawn while out of sight, then back at the same width before the next frame.
+    for (let i = 0; i < 5; i++) {
+      await win.evaluate(async () => { const f = document.querySelector('#browser-frame'); f.style.display = 'none'; renderWork(); await null; await null; f.style.display = ''; });
+      await win.waitForTimeout(100);
+      assert.ok(await win.evaluate(() => document.querySelector('#work-docs').parentElement.classList.contains('work-head')), 'one row after being drawn out of sight');
+    }
     assert.ok(await win.evaluate(() => !/ 60px/.test(getComputedStyle(document.querySelector('#panel')).boxShadow)), 'no large shadow over the canvas');
     ok('Work tab: one row of controls when wide, two when narrow; no shadow over the canvas');
 

@@ -1257,6 +1257,28 @@ function addArrived() {
   rollChat();
 }
 pai.onArrived((x) => { arrived.push(x); addArrived(); });
+// The older part of this chat was summarized after an answer (main.js compactAfter): the marker
+// goes in where it ends, if this still is the chat it was made of. Not during an answer, which
+// counts its messages from the newest marker: it is made again after that one.
+pai.onCompacted((ev) => {
+  if (current || app.incognito) return;
+  const from = history.length - PaiCompact.forModel(history).history.length;
+  const at = from + Number(ev.covers || 0);
+  if (!(at > from) || at > history.length) return;
+  const [sent] = PaiFileTags.forModel(PaiWorkTags.forModel(PaiDoTags.forModel([history[at - 1]])));
+  if (PaiCompact.sentText(sent) !== ev.last) return;
+  putMarker(from, ev);
+  pai.saveChat(history);
+  setTimeout(rollChat, 0);
+});
+function putMarker(from, ev) {
+  const at = Math.max(0, Math.min(history.length, from + Number(ev.covers || 0)));
+  history = PaiCompact.insert(history, from, Number(ev.covers || 0), { text: String(ev.text || ''), covers: ev.covers, count: ev.count, by: ev.by, at: Date.now() });
+  const before = messagesEl.querySelectorAll(':scope > .msg:not(.dictation):not(.queued)')[at];
+  const node = renderMessage(history[at]);
+  if (before) messagesEl.insertBefore(node, before);
+  return at;
+}
 pai.onNewFromPhone(() => { if (!current && !app.incognito) { addArrived(); $('#btn-new').onclick(); } });
 
 function scrollDown(force) {
@@ -1601,12 +1623,7 @@ pai.onChat((ev) => {
   }
   if (ev.type === 'compact') {
     // The older part was summarized (main.js, lib/compact.js): a marker goes in where it ends.
-    const at = Math.max(0, Math.min(history.length, c.sentFrom + Number(ev.covers || 0)));
-    history = PaiCompact.insert(history, c.sentFrom, Number(ev.covers || 0), { text: String(ev.text || ''), covers: ev.covers, count: ev.count, by: ev.by, at: Date.now() });
-    const before = messagesEl.querySelectorAll(':scope > .msg:not(.dictation):not(.queued)')[at];
-    const node = renderMessage(history[at]);
-    if (before) messagesEl.insertBefore(node, before);
-    c.sentFrom = at + 1;
+    c.sentFrom = putMarker(c.sentFrom, ev) + 1;
     return;
   }
   if (ev.type === 'sources') {

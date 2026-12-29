@@ -40,3 +40,17 @@ test('compact (renderer): only what follows the newest marker is sent, with its 
   const ins = R.insert([msg('user', 1), msg('assistant', 1), msg('user', 1)], 0, 2, { text: 's' });
   assert.deepStrictEqual(ins.map((m) => m.role), ['user', 'assistant', 'compact', 'user']);
 });
+
+test('compact: the outline of what has no summary yet: the questions in order, the first and the latest when there are too many', () => {
+  const C = require('../app/lib/compact');
+  const u = (t) => ({ role: 'user', parts: [{ type: 'text', text: 'File "x.txt": secret' }, { type: 'text', text: t }] });
+  const a = { role: 'assistant', parts: [{ type: 'text', text: 'an answer' }] };
+  const few = C.outline([u('first?'), a, u('second?'), a]);
+  assert.match(few, /4 older messages are left out/);
+  assert.match(few, /- first\?\n- second\?/);
+  assert.doesNotMatch(few, /an answer|secret/);
+  const many = C.outline(Array.from({ length: 200 }, (_, i) => u(`question ${i} ${'long '.repeat(40)}`)));
+  assert.match(many, /- question 0 [\s\S]*- question 2 [\s\S]*- …[\s\S]*- question 199 /);
+  assert.ok(many.length < 2000, String(many.length));
+  assert.strictEqual(C.outline([a]), '');
+});

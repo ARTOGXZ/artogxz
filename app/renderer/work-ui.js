@@ -492,8 +492,9 @@ function workApply(text, key) {
   if (typeof PaiWorkTags === 'undefined') return [];
   const items = PaiWorkTags.parse(text);
   // The last words of a tag still open when the answer ended: in before it is marked cut off
-  // (streaming only shows what had arrived at the last screen refresh).
-  if (workLive && workLive.key === key && PaiWorkTags.partial(text)) workStream(text, key);
+  // (streaming only shows what had arrived at the last screen refresh, which for a quick answer can
+  // be none of it).
+  if ((!workLive || workLive.key === key) && PaiWorkTags.partial(text)) workStream(text, key);
   const live = workLive && workLive.key === key ? workLive : null;
   workLive = null;
   for (const d of ws.docs) d.writing = false;
@@ -536,6 +537,7 @@ function workApply(text, key) {
     projectFor(it);
     if (it.lang === 'screen' && typeof PaiScreens !== 'undefined') it.name = screenName(it.name);
     let d = findDoc(it.name);
+    if (!d && it.mode === 'edit') { toast(`There is no document called "${it.name}" in the Work tab, so Aeva's changes to it were left out.`, 'warn', 5000); continue; }
     if (!d) { const sp = splitPath(it.name); const fo = sp.folder ? addFolder(sp.folder) : ''; d = newDoc(isNote(langOf(sp.name, it.lang)) ? 'note' : 'code', sp.name, it.lang, '', fo); }
     const before = live && d.id in live.base ? live.base[d.id] : d.text;
     if (screenItem(it, d)) {
@@ -1259,7 +1261,11 @@ function docsHome() {
 function placeDocs() {
   const docs = $('#work-docs');
   const pane = $('#work-pane');
-  if (!docs || !pane || pane.hidden) return;
+  if (!docs || !pane) return;
+  // Drawn while out of sight (the orb, another tab): no width to go by yet. The observer only tells
+  // of a size other than the last one it saw, so a pane that comes back as wide as before would
+  // stay on two rows: observed anew, it tells of the first width there is.
+  if (!pane.clientWidth) { paneSize.unobserve(pane); paneSize.observe(pane); return; }
   const head = $('#work-body > .work-head');
   const into = head && pane.clientWidth >= ONE_ROW ? head : null;
   if (into ? docs.parentElement === into : docs.parentElement === pane) return;
@@ -1269,7 +1275,8 @@ function placeDocs() {
   if (strip) showActiveTab(strip);
   if (had) had.focus({ preventScroll: true });
 }
-new ResizeObserver(() => placeDocs()).observe($('#work-pane'));
+const paneSize = new ResizeObserver(() => placeDocs());
+paneSize.observe($('#work-pane'));
 
 function renderWork() {
   const pane = $('#work-pane');

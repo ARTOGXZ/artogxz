@@ -1702,7 +1702,8 @@ pai.onChat((ev) => {
       tps: ev.tokensPerSecond, cloud: ev.cloud || null, waitMs: ev.waitMs, promptTokens: ev.promptTokens, promptMs: ev.promptMs, stopped: Boolean(ev.stopped), talkedOver: Boolean(ev.stopped && Date.now() - lastBargeAt < 5000), warn: failed.length ? why(failed[0].error) : (ev.note || ''),
       actions: ev.actions || [], files: ev.files || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text, { known: Array.isArray(ev.contacts) ? ev.contacts : null }), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
-    const notDone = msg.actions.filter((x) => !x.ok && !x.pending);
+    // Not one the user never asked for (lib/asked.js): the list under the answer shows it, that's enough.
+    const notDone = msg.actions.filter((x) => !x.ok && !x.pending && !x.unasked);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
     memoryByLink.set(c.wrap, msg.memory);
     history.push(msg);

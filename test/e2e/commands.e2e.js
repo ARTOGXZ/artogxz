@@ -253,6 +253,24 @@ async function ask(win, text) {
   ok('"how do I open spotify?": no command, only an answer');
   await win.evaluate(() => pai.cancelTimers && pai.cancelTimers());
 
+  // A command the model adds by itself (lib/asked.js): not carried out for a question; for words
+  // that don't clearly ask for it, only after Confirm.
+  const timers = () => win.evaluate(() => (app.timers || []).length);
+  const had = await timers();
+  const ask1 = await ask(win, 'why do people study with kitchen timers?');
+  assert.deepStrictEqual(ask1.actions.map((x) => [x.action, x.ok, Boolean(x.pending)]), [['timer', false, false]], JSON.stringify(ask1.actions));
+  assert.match(ask1.actions[0].message, /you didn't ask for this/);
+  assert.strictEqual(await timers(), had, 'no timer was started');
+  assert.strictEqual(await win.evaluate(() => history[history.length - 1].warn), '', 'the answer is not marked as failed (nor said aloud to be)');
+  const ask2 = await ask(win, 'my sister loves kitchen timers');
+  assert.deepStrictEqual(ask2.actions.map((x) => [x.action, x.ok, Boolean(x.pending)]), [['timer', false, true]], JSON.stringify(ask2.actions));
+  assert.strictEqual(await timers(), had, 'no timer before Confirm');
+  await win.click('.msg:last-of-type .confirm-card .btn:not(.ghost)');
+  for (let i = 0; i < 20 && (await timers()) === had; i++) await win.waitForTimeout(150);
+  assert.strictEqual(await timers(), had + 1, 'Confirm starts it');
+  ok('a command nobody asked for: not carried out for a question, and only after Confirm when unclear');
+  await win.evaluate(() => pai.cancelTimers && pai.cancelTimers());
+
   // A question that isn't a command gets no action.
   const r3 = await ask(win, 'what does inflation mean');
   assert.strictEqual(r3.actions.length, 0, JSON.stringify(r3.actions) + r3.text);

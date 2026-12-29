@@ -45,6 +45,10 @@ test('skills: picked by name, by shared words, or by meaning; off skills are nev
   assert.strictEqual(m.skill.id, 'weekly');
   assert.strictEqual(m.how, 'meaning');
   assert.strictEqual(await s.match('Tell me a joke', { embedder }), null);
+  // The full stop at the end is left out of the question (it changes the scores).
+  const seen = [];
+  await s.match('How does my Monday schedule look...', { embedder: { ...embedder, embed: async (texts) => { seen.push(...texts); return texts.map(concept); } } });
+  assert.strictEqual(seen.pop(), 'q: How does my Monday schedule look');
   // The embedding model failing falls back to words.
   const broken = { ...embedder, embed: async () => { throw new Error('down'); } };
   assert.strictEqual((await s.match('find the budget document on this computer', { embedder: broken })).how, 'words');

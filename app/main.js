@@ -3935,7 +3935,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       waitMs: firstWordAt ? firstWordAt - startedAt : undefined,
       promptTokens: prompt ? prompt.tokens : undefined, promptMs: prompt ? prompt.ms : undefined,
     });
-    if (compactNext && !controller.signal.aborted) compactAfter({ ...compactNext, answer: full, system, plan });
+    if (compactNext && !controller.signal.aborted) compactAfter({ ...compactNext, answer: full, plan });
     // A correction ("no, I meant Spotify", "call me Arto from now on"): after the answer, the
     // model decides whether it is worth remembering (lib/corrections.js). Not awaited.
     if (local && !incognito && !ignored && Corrections.looksLikeCorrection(questionText) && corrections.enabled() && corrections.available) {
@@ -3969,7 +3969,7 @@ function stopCompacting() {
   compacting.controller.abort();
   compacting = null;
 }
-function compactAfter({ history, room, previous, count, wasOpen, answer, system, plan }) {
+function compactAfter({ history, room, previous, count, wasOpen, answer, plan }) {
   stopCompacting();
   if (wasOpen && !vault.unlocked) return; // locked while the answer was written: the chat is put away
   const [said] = require('./renderer/worktags').forModel([{ role: 'assistant', parts: [{ type: 'text', text: answer }] }]);
@@ -3990,11 +3990,6 @@ function compactAfter({ history, room, previous, count, wasOpen, answer, system,
       const total = count + k;
       win.webContents.send('chat:compacted', { covers: k, last: CompactView.sentText(whole[k - 1]), text, count: total, by: plan.model.name });
       console.log(`[compact] summarized ${k} older messages with ${plan.model.name} in ${Date.now() - t0} ms (${text.length} characters), after the answer`);
-      // Read ahead what the next question starts with, as warmPrompts does.
-      if (settings.get().coolMode || ['hot', 'critical'].includes(thermal.level) || !userHere()) return;
-      const t1 = Date.now();
-      await priority.run({ purpose: 'background', maxTokens: 1, thinking: false, temperature: 0, messages: buildMessages({ system: withOlder(system, text, total), history: [...whole.slice(k), { role: 'user', parts: [{ type: 'text', text: 'Hello' }] }], contextTokens: ctx, maxAnswerTokens: plan.tier.maxAnswerTokens }) }, signal);
-      console.log(`[engine] read the shortened chat ahead in ${Date.now() - t1} ms`);
     } catch (err) {
       if (!signal.aborted) console.log(`[compact] couldn't summarize: ${err.message}`); // tried again after the next answer
     } finally { if (compacting === job) compacting = null; }

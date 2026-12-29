@@ -34,6 +34,9 @@ const LIMITS = {
   standard: { aboutChars: 2000, indexEntries: 50, relevantChars: 2500 },
   full: { aboutChars: 4000, indexEntries: 100, relevantChars: 6000 },
 };
+const MAX_CHATS = 500;    // saved chats searched by shared words
+const MEANING_CHATS = 60; // of these, the newest also by meaning (their vectors are kept in the vault)
+const MAX_EARLIER = 400;  // exchanges of the current chat looked through
 const MAX_ACTIONS = { remember: 10, forget: 10, save: 5 };
 const SAVED_SUFFIX = /\s*\(saved \d{4}-\d{2}-\d{2}\)\s*$/;
 const STOP = new Set(('the and for are but not you your with this that what when where which who how can could would should '
@@ -44,6 +47,19 @@ const pad = (n) => String(n).padStart(2, '0');
 const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const localStamp = (d) => `${localDate(d)} ${pad(d.getHours())}-${pad(d.getMinutes())}`;
 const humanDate = (d) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d);
+
+// At most max characters of a text: from its start, or around the question's words when they
+// only come later (a detail deep in a long message).
+function excerpt(text, max, wanted) {
+  const s = String(text || '');
+  if (s.length <= max) return s;
+  const lower = s.toLowerCase();
+  const hits = [...wanted].map((w) => lower.indexOf(w)).filter((i) => i >= 0);
+  const first = hits.length ? Math.max(...hits) : 0;
+  if (first < max * 0.8) return `${s.slice(0, max)}…`;
+  const from = Math.max(0, Math.min(s.length - max, first - Math.floor(max / 2)));
+  return `…${s.slice(from, from + max)}${from + max < s.length ? '…' : ''}`;
+}
 
 // A name that is safe as one part of a path, on every system.
 function safeName(s, max = 60) {
@@ -90,7 +106,9 @@ class Memory {
     this.embedder = null; // set by setEmbedder: finds notes by meaning, not only by words
     this.vectors = null;  // rel -> { mtime, v }, loaded from the vault while it is unlocked
     this.indexing = null;
-    if (typeof vault.onLock === 'function') vault.onLock(() => { this.vectors = null; });
+    this.chatCache = new Map();   // rel -> { mtime, exchanges }: saved chats already read
+    this.earlierVectors = new Map(); // text -> vector, for this chat's older part; never written down
+    if (typeof vault.onLock === 'function') vault.onLock(() => { this.vectors = null; this.chatCache.clear(); this.earlierVectors.clear(); });
   }
 
   // embedder: { ready(): bool, embed(texts): Promise<number[][]>, queryPrefix, documentPrefix, minSimilarity }
@@ -328,6 +346,13 @@ class Memory {
     return this.vault.list(`${CHATS}/`).filter((it) => /\.md$/i.test(it.rel)).map((it) => ({ rel: it.rel, mtime: it.mtime }));
   }
 
+  // [{ role, text }] from a saved chat's Markdown.
+  static messagesOf(text) {
+    return String(text || '').split(/\n(?=\*\*(?:You|Aeva):\*\* )/)
+      .map((block) => block.match(/^\*\*(You|Aeva):\*\* ([\s\S]*)$/)).filter(Boolean)
+      .map((m) => ({ role: m[1] === 'You' ? 'user' : 'assistant', text: m[2].trim() }));
+  }
+
   // [{ q, a }] from a saved chat's Markdown.
   static exchanges(text) {
     const out = [];
@@ -341,15 +366,22 @@ class Memory {
     return out.filter((x) => x.q && x.a);
   }
 
-  async chatExchanges(limit = 60) {
+  // Newest first. byMeaning: among the newest chats, the ones that also get vectors.
+  async chatExchanges(limit = MAX_CHATS) {
     const list = this.listChats().sort((a, b) => b.mtime - a.mtime).slice(0, limit);
+    const live = new Set(list.map((c) => c.rel));
+    for (const rel of [...this.chatCache.keys()]) if (!live.has(rel)) this.chatCache.delete(rel);
     const out = [];
-    for (const c of list) {
+    for (const [n, c] of list.entries()) {
+      const cached = this.chatCache.get(c.rel);
+      if (cached && cached.mtime === c.mtime) { for (const x of cached.exchanges) out.push({ ...x, byMeaning: n < MEANING_CHATS }); continue; }
       let text = '';
       try { text = (await this.vault.readText(c.rel)) || ''; } catch { continue; }
       const title = (text.match(/^#\s+(.*)$/m) || [])[1] || '';
       const when = (c.rel.match(/(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})/) || []);
-      Memory.exchanges(text).forEach((x, i) => out.push({ key: `${c.rel}#${i}`, rel: c.rel, mtime: c.mtime, title, when: when[1] ? `${when[1]} ${when[2]}:${when[3]}` : '', ...x }));
+      const exchanges = Memory.exchanges(text).map((x, i) => ({ key: `${c.rel}#${i}`, rel: c.rel, mtime: c.mtime, title, when: when[1] ? `${when[1]} ${when[2]}:${when[3]}` : '', ...x }));
+      if (this.available) this.chatCache.set(c.rel, { mtime: c.mtime, exchanges });
+      for (const x of exchanges) out.push({ ...x, byMeaning: n < MEANING_CHATS });
     }
     return out;
   }
@@ -366,13 +398,13 @@ class Memory {
     if (this.embedder && this.embedder.ready()) {
       try {
         await this.loadVectors();
-        const todo = all.filter((x) => !this.chatVectors.has(x.key) || this.chatVectors.get(x.key).mtime !== x.mtime).slice(0, 48);
+        const todo = all.filter((x) => x.byMeaning).filter((x) => !this.chatVectors.has(x.key) || this.chatVectors.get(x.key).mtime !== x.mtime).slice(0, 48);
         for (let i = 0; i < todo.length; i += 8) {
           const batch = todo.slice(i, i + 8);
           const vs = await this.embedder.embed(batch.map((x) => `${this.embedder.documentPrefix}${x.title}\n${x.q}\n${x.a.slice(0, 1500)}`));
           batch.forEach((x, k) => this.chatVectors.set(x.key, { mtime: x.mtime, v: normalise(vs[k]) }));
         }
-        const live = new Set(all.map((x) => x.key));
+        const live = new Set(all.filter((x) => x.byMeaning).map((x) => x.key));
         for (const k of [...this.chatVectors.keys()]) if (!live.has(k)) this.chatVectors.delete(k);
         if (todo.length) await this.saveVectors();
         const [qv] = await this.embedder.embed([`${this.embedder.queryPrefix}${String(question).slice(0, 2000)}`]);
@@ -403,6 +435,67 @@ class Memory {
     return parts.length ? `[From earlier chats saved in the vault, with their dates; they may be relevant. Use them if they help, and say when something was said in an earlier chat.]\n${parts.join('\n\n')}` : '';
   }
 
+  // The older part of the chat being held, which the model reads only as a summary: the
+  // exchanges closest to the question, word for word, or ''. exchanges: [{ q, a }], oldest first.
+  // Needs no vault: this is the chat itself.
+  async earlierBlock(question, exchanges, tierId) {
+    const all = (Array.isArray(exchanges) ? exchanges : []).slice(-MAX_EARLIER);
+    const q = new Set(words(question));
+    if (!all.length || !String(question || '').trim()) return '';
+    let sims = null;
+    if (this.embedder && this.embedder.ready()) {
+      try {
+        const textOf = (x) => `${this.embedder.documentPrefix}${x.q}\n${x.a.slice(0, 1500)}`;
+        const todo = all.map(textOf).filter((t) => !this.earlierVectors.has(t)).slice(-48);
+        for (let i = 0; i < todo.length; i += 8) {
+          const batch = todo.slice(i, i + 8);
+          const vs = await this.embedder.embed(batch);
+          batch.forEach((t, k) => this.earlierVectors.set(t, normalise(vs[k])));
+        }
+        const live = new Set(all.map(textOf));
+        for (const k of [...this.earlierVectors.keys()]) if (!live.has(k)) this.earlierVectors.delete(k);
+        const [qv] = await this.embedder.embed([`${this.embedder.queryPrefix}${String(question).slice(0, 2000)}`]);
+        const nq = normalise(qv);
+        sims = all.map((x) => { const v = this.earlierVectors.get(textOf(x)); return v ? dot(nq, v) : 0; });
+      } catch { sims = null; }
+    }
+    const minSim = (this.embedder && this.embedder.minSimilarity) || 0.6;
+    const need = Math.min(2, q.size);
+    const scored = [];
+    all.forEach((x, i) => {
+      const xs = new Set(words(`${x.q} ${x.a}`));
+      let shared = 0;
+      for (const w of q) if (xs.has(w)) shared++;
+      const sim = sims ? sims[i] : 0;
+      const rank = (sim >= minSim ? 10 * sim : 0) + (need && shared >= need ? shared : 0);
+      if (rank > 0) scored.push({ ...x, i, rank });
+    });
+    scored.sort((a, b) => b.rank - a.rank || b.i - a.i);
+    let budget = Math.round((LIMITS[tierId] || LIMITS.standard).relevantChars * 0.6);
+    const picked = [];
+    for (const x of scored.slice(0, 3)) {
+      if (budget < 250) break;
+      const text = `You: ${excerpt(x.q, 300, q)}\nAeva: ${excerpt(x.a, Math.max(200, Math.min(900, budget - 300)), q)}`;
+      budget -= text.length;
+      picked.push({ i: x.i, text });
+    }
+    picked.sort((a, b) => a.i - b.i); // in the order they were said
+    return picked.length ? `[From the earlier part of this chat, word for word; exact details here count over your summary. Use them if they help.]\n${picked.map((x) => `### Earlier in this chat\n${x.text}`).join('\n\n')}` : '';
+  }
+
+  // The saved chats, newest first, to scroll back through: [{ title, when, messages }].
+  async earlierChats(offset = 0, count = 5) {
+    const list = this.listChats().sort((a, b) => (a.rel < b.rel ? 1 : -1));
+    const chats = [];
+    for (const c of list.slice(offset, offset + count)) {
+      let text = '';
+      try { text = (await this.vault.readText(c.rel)) || ''; } catch { /* unreadable: shown empty */ }
+      const when = c.rel.match(/(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})/) || [];
+      chats.push({ rel: c.rel, title: (text.match(/^#\s+(.*)$/m) || [])[1] || '', when: when[1] ? `${when[1]} ${when[2]}:${when[3]}` : '', messages: Memory.messagesOf(text) });
+    }
+    return { chats, next: offset + chats.length, more: offset + chats.length < list.length };
+  }
+
   // ---------- carrying out the model's actions ----------
 
   async apply(actions) {
@@ -431,7 +524,10 @@ class Memory {
     const firstQ = turns.find((m) => m.role === 'user' && m.display && m.display.text);
     let title = safeName(firstQ ? firstQ.display.text : 'Chat', 200) || 'Chat';
     if (title.length > 50) title = `${title.slice(0, 50).replace(/\s+\S*$/, '')}…`;
-    const rel = `${CHATS}/${localDate(now).slice(0, 7)}/${localStamp(now)} ${title}.md`;
+    // Two chats that begin the same way in the same minute both stay.
+    const base = `${CHATS}/${localDate(now).slice(0, 7)}/${localStamp(now)} ${title}`;
+    let rel = `${base}.md`;
+    for (let n = 2; this.vault.find(rel); n++) rel = `${base} (${n}).md`;
     const lines = [`# ${title}`, '', `_Chat with Aeva, saved ${humanDate(now)}._`, ''];
     for (const m of turns) {
       const d = m.display || {};

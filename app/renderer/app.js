@@ -295,6 +295,7 @@ function applyState(s) {
   if (!history.length && !current && welcomeKey !== lastWelcomeKey) renderWelcome();
   else if (!history.length && !current) refreshWidgets();
   lastWelcomeKey = welcomeKey;
+  if (messagesEl.firstChild) showEarlierBar(); // the vault or Incognito may have changed
   if (!$('#sheet-settings').hidden) refreshSettings(true);
   if (typeof renderVault === 'function') renderVault({ passive: true });
   listener.refresh().catch(() => {}); // the wake word may have started or stopped
@@ -911,6 +912,7 @@ function renderWelcome() {
     w.append(hint);
   }
   messagesEl.append(w);
+  showEarlierBar();
   for (const k of Object.keys(widgetKeys)) delete widgetKeys[k];
   introWidgets = true;
   refreshWidgets(true);
@@ -1158,9 +1160,104 @@ function renderHistory() {
   messagesEl.replaceChildren();
   if (!history.length) { renderWelcome(); return; }
   history.forEach((m) => renderMessage(m));
+  showEarlierBar();
   renderQueue();
   scrollDown(true);
 }
+
+// ---------- one main chat ----------
+// The chats before this one (saved in the vault) can be scrolled back to, above the messages:
+// "New chat" starts a new part of the same long chat. Read-only, newest nearest to this chat.
+let earlierEl = null; // stays while the messages under it are drawn again
+let earlierNext = 0;
+function closeEarlier() {
+  if (earlierEl) earlierEl.remove();
+  earlierEl = null;
+  earlierNext = 0;
+}
+function showEarlierBar() {
+  const v = app.vault || {};
+  if (!v.unlocked || app.incognito) { closeEarlier(); return; }
+  if (!earlierEl) {
+    earlierEl = el('div', 'earlier');
+    const b = el('button', 'earlier-more', 'Show earlier chats');
+    b.type = 'button';
+    b.onclick = () => loadEarlier(b);
+    earlierEl.append(b);
+  }
+  if (messagesEl.firstChild !== earlierEl) messagesEl.prepend(earlierEl);
+}
+async function loadEarlier(button) {
+  const box = earlierEl;
+  button.disabled = true;
+  const r = await pai.vault('earlier', earlierNext);
+  if (box !== earlierEl || !box) return; // locked or a new chat meanwhile
+  button.disabled = false;
+  if (!r || r.error) { toast((r && r.error) || 'The earlier chats couldn\'t be read.', 'error'); return; }
+  const below = messagesEl.scrollHeight - messagesEl.scrollTop;
+  for (const c of r.chats) {
+    const part = el('div', 'earlier-chat');
+    part.append(el('div', 'earlier-title', [c.when, c.title].filter(Boolean).join(' · ')));
+    for (const m of c.messages) {
+      const wrap = el('div', `msg ${m.role}`);
+      const b = el('div', 'bubble');
+      if (m.role === 'user') b.textContent = m.text;
+      else { b.innerHTML = answerHtml(m.text, null, []).html; svgDecorate(b); }
+      wrap.append(b);
+      part.append(wrap);
+    }
+    button.after(part); // older ones above newer ones
+  }
+  earlierNext = r.next;
+  if (!r.more) button.replaceWith(el('div', 'earlier-end', r.next ? 'This is where your chats begin' : 'No earlier chats yet'));
+  messagesEl.scrollTop = messagesEl.scrollHeight - below; // what was on screen stays there
+}
+
+// A chat that goes on and on: what lies far behind its newest summary moves to the saved chats
+// (compact.js roll), where it is shown and looked up like any other.
+let rolling = false;
+async function rollChat() {
+  const r = PaiCompact.roll(history);
+  const v = app.vault || {};
+  if (!r || rolling || current || !v.unlocked || app.incognito || !settings.saveChats) return;
+  rolling = true;
+  try {
+    const kept = await pai.vault('archive', r.old);
+    // Only when it was written, and the chat is still the same one.
+    if (typeof kept !== 'string' || current || app.incognito || history[r.old.length] !== r.kept[0]) return;
+    history = history.slice(r.old.length);
+    pai.saveChat(history);
+    closeEarlier();
+    renderHistory();
+  } finally { rolling = false; }
+}
+
+// Exchanges from a paired phone, which uses this same chat (main.js askFromPhone). One that comes
+// while an answer is being written here waits for its end.
+let arrived = [];
+function addArrived() {
+  if (current || !arrived.length) return;
+  const list = arrived;
+  arrived = [];
+  const v = app.vault || {};
+  if (!v.unlocked) return; // locked since: it stays on the phone
+  const aside = Boolean(app.incognito); // the main chat is put aside: it goes there, not in the incognito one
+  let chat = aside ? chatBeforeIncognito || [] : history;
+  const redraw = !chat.length || list.some((x) => x.compact);
+  for (const x of list) {
+    const same = chat.length >= x.base && x.base > 0 && PaiCompact.textOf(chat[x.base - 1]) === x.last;
+    if (x.compact && same) chat = PaiCompact.insert(chat, x.compact.from, x.compact.covers, { text: x.compact.text, covers: x.compact.covers, count: x.compact.count, by: x.compact.by, at: Date.now() });
+    chat = [...chat, x.user, x.assistant];
+  }
+  if (aside) { chatBeforeIncognito = chat; return; }
+  history = chat;
+  if (redraw) renderHistory();
+  else { for (const x of list) { renderMessage(x.user); renderMessage(x.assistant); } renderQueue(); scrollDown(false); }
+  pai.saveChat(history);
+  rollChat();
+}
+pai.onArrived((x) => { arrived.push(x); addArrived(); });
+pai.onNewFromPhone(() => { if (!current && !app.incognito) { addArrived(); $('#btn-new').onclick(); } });
 
 function scrollDown(force) {
   const near = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
@@ -1444,7 +1541,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   parts.push({ type: 'text', text: text || (extraParts ? 'Answer the question in this voice message.' : 'Describe what you see and anything notable.') });
 
   const userMsg = { role: 'user', parts, display: { text, thumbs: thumbs.slice(0, 8), chips }, screen };
-  if (!history.length) messagesEl.replaceChildren();
+  if (!history.length) { messagesEl.replaceChildren(); showEarlierBar(); }
   history.push(userMsg);
   const userEl = renderMessage(userMsg, true);
   const restore = { text: spoken != null ? '' : input.value, pending };
@@ -1478,7 +1575,7 @@ function send(extraParts, extraDisplay, byVoice = false, byWake = false, spoken 
   const compacted = PaiCompact.forModel(history);
   current.sentFrom = history.length - compacted.history.length;
   renderQueue(); // what is still queued stays under the new question
-  pai.send(id, PaiFileTags.forModel(PaiWorkTags.forModel(PaiDoTags.forModel(compacted.history))), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null, compacted.summary ? { text: compacted.summary, count: compacted.count } : null);
+  pai.send(id, PaiFileTags.forModel(PaiWorkTags.forModel(PaiDoTags.forModel(compacted.history))), Boolean(settings.thinking), byWake, tpl && !isSkill ? tpl.id : null, byVoice, isSkill ? tpl.id : null, direct, cloudOn && !byWake, typeof workContext === 'function' ? workContext(text) : null, compacted.summary ? { text: compacted.summary, count: compacted.count, earlier: compacted.earlier } : null);
   return { msg: userMsg, el: userEl };
 }
 
@@ -1493,7 +1590,7 @@ function paint() {
 }
 
 // When an answer ends (done, stopped or failed), the next queued message goes.
-pai.onChat(() => { if (queued.length) setTimeout(() => { if (!current) { queueWaitFrom = Date.now(); sendNextQueued(); } else renderQueue(); }, 150); });
+pai.onChat(() => { if (arrived.length) setTimeout(addArrived, 0); if (queued.length) setTimeout(() => { if (!current) { queueWaitFrom = Date.now(); sendNextQueued(); } else renderQueue(); }, 150); });
 pai.onChat((ev) => {
   if (!current || ev.id !== current.id) return;
   const c = current;
@@ -1617,6 +1714,7 @@ pai.onChat((ev) => {
     if (typeof workDecorate === 'function') workDecorate(c.bubble);
     addMeta(c.wrap, msg);
     pai.saveChat(history);
+    setTimeout(rollChat, 0);
     if (r.points.length && c.screen) {
       pointsByLink.set(c.wrap, { points: r.points, screen: c.screen });
       if (!ev.stopped) showPointsOnScreen(c.screen, r.points);
@@ -1948,6 +2046,7 @@ async function setIncognito(on, byVoice = false) {
     await pai.setIncognito(true);
     chatBeforeIncognito = history;
     history = [];
+    closeEarlier();
     pending = [];
     renderPending();
     renderWelcome();
@@ -2731,6 +2830,7 @@ async function tailscaleSection(info) {
 
 async function renderRemoteSetting() {
   $('#set-remote').checked = Boolean(settings.remoteAccess);
+  $('#set-main-phone').checked = settings.mainChatPhone !== false;
   const body = $('#remote-body');
   if (!settings.remoteAccess) { body.replaceChildren(); return; }
   if (remoteBusy) return;
@@ -3261,6 +3361,8 @@ function onVaultLocked(reason) {
   // The chat is saved in the vault; take it off the screen so nobody else can read it.
   if (current) pai.stop(current.id);
   history = [];
+  arrived = [];
+  closeEarlier();
   pending = [];
   renderPending();
   closeViewer();
@@ -3302,6 +3404,7 @@ $('#btn-new').onclick = async () => {
     if (settings.saveChats) toast('Chat saved in your vault', 'ok', 2200);
   }
   history = [];
+  closeEarlier(); // opened again, it starts with the chat just saved
   pending = [];
   renderPending();
   pai.saveChat(history);
@@ -3389,6 +3492,7 @@ $('#set-thinking').onchange = (e) => saveSetting({ thinking: e.target.checked })
 $('#set-remote').onchange = async (e) => { await saveSetting({ remoteAccess: e.target.checked }); setTimeout(renderRemoteSetting, 400); };
 $('#set-websearch').onchange = (e) => { saveSetting({ webSearch: e.target.checked }); $('#set-factcheck').disabled = !e.target.checked; };
 $('#set-factcheck').onchange = (e) => saveSetting({ factCheck: e.target.checked });
+$('#set-main-phone').onchange = (e) => saveSetting({ mainChatPhone: e.target.checked });
 $('#set-compact-chats').onchange = (e) => saveSetting({ compactChats: e.target.checked });
 $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.checked }); renderTorSetting(); };
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });

@@ -229,6 +229,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   confirmSmall: false,  // ask before small tasks too (lib/smalltasks.js); off: they run at once when nothing outside is in the answer
   compactChats: true,   // long chats: the older part is summarized by the AI answering (lib/compact.js)
   reuseWords: true,     // the engine guesses the next words from the chat for the model to check (lib/engine.js LOOKUP); same answers, sooner
+  mainChatPhone: true,  // paired phones use the computer's main chat while the vault is unlocked (lib/mainchat.js)
   compactMemory: true,  // the engine keeps the conversation at 8 bits (about half the memory; lib/engine.js COMPACT)
   wakeSensitivity: 'normal', // 'low' | 'normal' | 'high'
   speechToText: true,   // write down spoken questions (lib/stt.js); needed for voice in Basic mode
@@ -985,6 +986,8 @@ async function modelText(messages, maxTokens, { json = null } = {}) {
 // kept encrypted on the drive; requests go through the network guard ('cloud' hosts).
 const Cloud = require('./lib/cloud');
 const Compact = require('./lib/compact');
+const MainChat = require('./lib/mainchat');
+const CompactView = require('./renderer/compact');
 const VaultFilesLib = require('./lib/vaultfiles');
 const FileTags = require('./renderer/filetags');
 const cloudKeys = new SecretFile({ dir: paths.data, name: 'cloud', cipher: keystore });
@@ -1698,6 +1701,7 @@ const remote = new RemoteServer({
       voiceName: settings.get().voiceName,
       voiceSpeed: settings.get().voiceSpeed,
       vault: state.vault.exists ? (state.vault.unlocked ? 'unlocked' : 'locked') : 'none',
+      main: mainChatOn() ? chatVersion : 0,
       webSearch: Boolean(settings.get().webSearch),
       computer: (state.hw && state.hw.identity && state.hw.identity.name) || '',
       live: { location: state.live.location ? state.live.location.short : '', weather: state.live.weather ? state.live.weather.short : '' },
@@ -1716,11 +1720,19 @@ const remote = new RemoteServer({
         options: state.plan.options.map(({ id, name, tier, sizeGB, fits, note }) => ({ id, name, tier, sizeGB, fits, note })),
       } : null,
     }),
-    chat: ({ history, thinking, voice, follow, template, skill, direct, reply, signal, cloud: askCloud }) => {
+    chat: ({ history, thinking, voice, follow, template, skill, direct, reply, signal, cloud: askCloud, main, mid, device }) => {
       const t = template ? templates.get(template) : null;
       if (t && t.screen) { reply({ type: 'error', message: 'That template needs a screenshot of the computer, so it works only there.' }); return null; }
-      return runChat({ id: `remote-${++remoteChats}`, history, thinking, voice, wake: follow ? 'follow' : false, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false, cloud: askCloud === true });
+      const asked = { id: `remote-${++remoteChats}`, history, thinking, voice, wake: follow ? 'follow' : false, template: t, skill: skill ? skills.get(skill) : null, direct: Boolean(direct), reply, signal, local: false, cloud: askCloud === true };
+      return main ? askFromPhone({ ...asked, mid, device }) : runChat(asked);
     },
+    mainChat: async (from) => {
+      if (!mainChatOn()) return { error: MAIN_CLOSED };
+      if (from != null) return memory.earlierChats(from, 5);
+      const v = chatVersion;
+      return { v, ...MainChat.forPhone(await mainChat()) };
+    },
+    newMainChat,
     templates: () => templates.list().filter((t) => !t.screen).map(({ id, icon, name }) => ({ id, icon, name })),
     // The phone's start screen: what the computer's widgets show (weather, today's events,
     // reminders, the morning summary), plus adding and removing reminders.
@@ -2879,18 +2891,56 @@ ipcMain.handle('live:setLocation', async (_e, loc) => {
 
 // The current chat lives in the vault once there is one (and only while it is unlocked).
 const plainChat = path.join(paths.chats, 'current.json');
-ipcMain.handle('chat:load', async () => {
+async function storedChat() {
   if (!vault.exists()) return readJson(plainChat, []);
   if (!vault.unlocked) return [];
   try { return JSON.parse((await vault.readText(CURRENT_CHAT)) || '[]'); } catch { return []; }
-});
+}
+ipcMain.handle('chat:load', storedChat);
 ipcMain.handle('chat:save', async (_e, history) => {
   if (incognito) return true; // nothing from an incognito chat is written anywhere
   if (!vault.exists()) { writeJson(plainChat, history); return true; }
   if (!vault.unlocked) return false;
   await vault.writeText(CURRENT_CHAT, JSON.stringify(history), 'application/json');
+  chatVersion++;
+  for (const done of chatSaved.splice(0)) done();
   return true;
 });
+
+// One main chat: a paired phone uses the computer's chat (lib/mainchat.js) while the vault is
+// unlocked. Otherwise, and in Incognito, the phone has a chat of its own, in its browser tab.
+let chatVersion = Date.now(); // changes when the chat does, so phones know to load it again
+const chatSaved = [];         // waiting for the window to save the chat
+const unsaved = new MainChat.Unsaved();
+const mainChatOn = () => settings.get().mainChatPhone !== false && !incognito && vault.exists() && vault.unlocked && Boolean(win && !win.isDestroyed());
+const mainChat = async () => unsaved.merge(await storedChat());
+const MAIN_CLOSED = 'The main chat is closed: the vault is locked, or Incognito is on, on the computer.';
+async function askFromPhone({ mid, device, history, reply, ...rest }) {
+  if (!mainChatOn()) { reply({ type: 'error', message: MAIN_CLOSED }); return null; }
+  const stored = await mainChat();
+  const question = history[history.length - 1];
+  const c = MainChat.conversation(stored, question);
+  const exchange = new MainChat.Exchange({ stored, sentFrom: c.sentFrom, length: c.history.length, question, mid, device });
+  return runChat({
+    ...rest, history: c.history, summary: c.summary, main: true,
+    reply: (ev) => {
+      const done = exchange.event(ev);
+      // Locked or Incognito since: the exchange stays on the phone only.
+      if (done && mainChatOn()) { unsaved.add(done); win.webContents.send('chat:arrived', done); }
+      reply(ev);
+    },
+  });
+}
+async function newMainChat() {
+  if (!mainChatOn()) return { error: MAIN_CLOSED };
+  if (settings.get().saveChats === false) return { error: 'The computer doesn\'t keep chats, so a new one would delete this one. Start it on the computer.' };
+  if (active.size) return { error: 'Aeva is writing an answer. Try again when it is done.' };
+  const saved = new Promise((r) => { chatSaved.push(() => r(true)); setTimeout(() => r(false), 4000); });
+  win.webContents.send('chat:new');
+  if (!await saved) return { error: 'The computer didn\'t start a new chat. Try again.' };
+  unsaved.clear();
+  return { ok: true };
+}
 
 ipcMain.on('chat:send', (e, { id, history, thinking, wake: byWake, template, voice: byVoice, skill, direct, cloud: askCloud, work, summary }) => {
   const reply = (msg) => { if (!e.sender.isDestroyed()) e.sender.send('chat:event', { id, ...msg }); };
@@ -2946,7 +2996,7 @@ ipcMain.handle('work:run', (_e, code) => WorkRun.run(String(code || ''), { Brows
 
 // One answer, for the chat window or a paired phone. reply() gets status, delta,
 // sources and finally done or error. signal: the caller went away (phone closed).
-async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false, cloud: cloudAsked = false, work = null, summary: summaryIn = null }) {
+async function runChat({ id, history, thinking, reply: send, signal, local = true, wake: byWake = false, voice: byVoice = false, template = null, skill: chosenSkill = null, direct = false, cloud: cloudAsked = false, work = null, summary: summaryIn = null, main = false }) {
   // A question picked up by the wake word may not have been meant for Aeva. The model is
   // told to answer <ignore/> then; nothing is shown until the start of the answer says which.
   let gate = byWake ? { held: [] } : null;
@@ -3021,7 +3071,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const designQuery = designing && lastUserText.length < 120 && work && work.text
       ? `${lastUserText}\n(${work.lang === 'screen' ? `${/device:\s*web/i.test(work.text) ? 'website landing page' : 'phone app screen'} design: ${String(work.name || '').replace(/\.svg$/i, '')}; ${(work.text.match(/^(\w+):/gm) || []).slice(0, 12).join(' ')}` : 'graphic design'})`
       : lastUserText;
-    const { memoryBlock, notes, useMemory, guidePages } = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud, designing, guideQuery: designQuery });
+    const remembered = await memoryFor(lastUserText, { plan, local, useCloud, shareWithCloud, designing, guideQuery: designQuery });
+    const { memoryBlock, useMemory, guidePages } = remembered;
+    let { notes } = remembered;
     const canSearch = Boolean(settings.get().webSearch) || encyclopedia.ready; // the web, or the offline encyclopedia
     const canAct = local && Boolean(settings.get().computerActions);
     // A skill: the one the user chose, or one that matches the question (not with a template).
@@ -3161,7 +3213,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // AI's bigger context), that AI summarizes the older part, and the summary is read instead.
     let chatSummary = summaryIn && typeof summaryIn.text === 'string' ? summaryIn.text.slice(0, 20000) : '';
     let summaryCount = summaryIn ? Number(summaryIn.count) || 0 : 0;
-    if (local && !byWake && settings.get().compactChats !== false) {
+    let earlierSaid = summaryIn && Array.isArray(summaryIn.earlier) ? summaryIn.earlier.filter((x) => x && typeof x.q === 'string' && typeof x.a === 'string') : [];
+    if ((local || main) && !byWake && settings.get().compactChats !== false) {
       const ctx = useCloud ? CLOUD_CONTEXT : plan.tier.contextTokens;
       const room = ctx - (useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens)
         - textTokens(system) - textTokens(liveNote()) - textTokens(Compact.note(chatSummary, summaryCount)) - 64;
@@ -3178,6 +3231,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           if (s.length >= 40) {
             chatSummary = s;
             summaryCount += k;
+            earlierSaid = [...earlierSaid, ...CompactView.exchanges(history.slice(0, k))];
             history = history.slice(k);
             const by = useCloud ? cloud.label(cloudProvider) : plan.model.name;
             reply({ type: 'compact', covers: k, text: s, count: summaryCount, by });
@@ -3188,6 +3242,11 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           console.log(`[compact] couldn't summarize: ${err.message}`); // the oldest messages are left out instead, as before
         }
       }
+    }
+    // A summary leaves details out: the older exchanges this question is about go along word for word.
+    if (chatSummary && earlierSaid.length) {
+      const said = await memory.earlierBlock(questionText, earlierSaid, plan.tierId).catch(() => '');
+      if (said) { notes = [said, notes].filter(Boolean).join('\n\n'); console.log(`[memory] ${said.split('\n### ').length - 1} exchange(s) from earlier in this chat added`); }
     }
     // extraTokens: room kept free for the search turns added after the history.
     let roomShort = 0; // tokens the engine said the request was over its room (then sent again smaller)
@@ -4142,12 +4201,12 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   if ('font' in patch && !['terminal', 'system'].includes(patch.font)) delete patch.font;
   const allowed = ['motion', 'font', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'mainChatPhone', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
-  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
+  for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'mainChatPhone', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('cloudProvider' in patch && !['claude', 'gemini', 'openai'].includes(patch.cloudProvider)) delete patch.cloudProvider;
   if ('freeMemoryMinutes' in patch && ![0, 5, 10, 30, 60].includes(Number(patch.freeMemoryMinutes))) delete patch.freeMemoryMinutes;
   else if ('freeMemoryMinutes' in patch) patch.freeMemoryMinutes = Number(patch.freeMemoryMinutes);
@@ -5154,6 +5213,7 @@ vaultCall('attach', async (rel) => {
   if (item.size > 30 * 1024 * 1024) return { error: 'This file is too large to share with the AI.' };
   return { name: rel.split('/').pop(), type: item.type, base64: (await vault.readBuffer(rel)).toString('base64') };
 });
+vaultCall('earlier', (offset) => memory.earlierChats(Math.max(0, Number(offset) || 0), 5));
 vaultCall('archive', async (history) => {
   if (incognito || !settings.get().saveChats || !Array.isArray(history)) return null;
   const readable = (t) => Points.extract(MemTags.display(t, { linkable: false }).text, { linkable: false }).text;

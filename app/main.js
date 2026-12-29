@@ -3756,7 +3756,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       }
     }
     // The decision picked no skill for a plain answer: one that clearly fits is still used.
-    if (skillAuto && decided && !activeSkill && !searchTurns.length) {
+    if (skillAuto && decided && !activeSkill && !(decision && decision.skillRefused) && !searchTurns.length) {
       const m = await skills.match(questionText, { embedder, minSimilarity: 0.7 });
       if (m) { activeSkill = m.skill; skillHow = m.how; skillShown(); console.log(`[skills] "${m.skill.name}" fits (${m.how}${m.score < 1 ? ` ${m.score.toFixed(2)}` : ''})`); }
     }
@@ -4292,7 +4292,29 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
     console.log(`[decide] could not decide first: ${err.message}`);
     return { next: 'answer', query: '', action: null, skill: '' };
   }
-  return Decide.parse(text, { canAct, canSearch, skills: offer.map((x) => x.id) });
+  const d = Decide.parse(text, { canAct, canSearch, skills: offer.map((x) => x.id) });
+  // The picked skill is looked at once more by itself; no clear yes, no skill.
+  if (d.skill && !(await skillFits(question, offer.find((x) => x.id === d.skill), recent, signal))) Object.assign(d, { skill: '', skillRefused: true });
+  return d;
+}
+
+// Whether the skill the decision picked is for what the message asks (lib/decide.js checkPrompt).
+async function skillFits(question, skill, recent, signal) {
+  let text = '';
+  const t0 = Date.now();
+  try {
+    for await (const x of engine.chat({
+      purpose: 'planning', messages: Decide.checkPrompt(question, skill, recent), maxTokens: 20, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: 'check', schema: Decide.CHECK_SCHEMA } },
+    })) text += x.content || '';
+  } catch (err) {
+    if (signal && signal.aborted) throw err;
+    console.log(`[skills] could not check the pick: ${err.message}`);
+    return false;
+  }
+  const fits = Decide.parseCheck(text);
+  console.log(`[skills] ${skill.id} ${fits ? 'fits' : 'does not fit, so no skill'} (${Date.now() - t0} ms)`);
+  return fits;
 }
 
 

@@ -280,6 +280,10 @@ async function ask(win, text) {
   const r4 = await ask(win, 'tell me a joke');
   assert.doesNotMatch(r4.text, /skill:/, r4.text);
   ok('"what does inflation mean" uses Explain simply, chosen in the decision; a joke uses no skill');
+  // The decision takes Script writing for the word "draft"; the second look drops it.
+  const r5 = await ask(win, 'draft a resignation letter');
+  assert.doesNotMatch(r5.text, /skill:/, r5.text);
+  ok('a skill the decision picked but that does not fit is dropped');
   // With a file attached there is no decision: the model picks only the skill, from the typed
   // words alone (lib/decide.js skillPrompt). What the file says picks nothing and does nothing.
   const withFile = async (q) => {

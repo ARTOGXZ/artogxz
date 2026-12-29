@@ -325,6 +325,8 @@ http.createServer((req, res) => {
           text = JSON.stringify(!hasImage ? { done: true, say: 'NO SCREENSHOT' } : n <= steps.length ? steps[n - 1] : { done: true, say: 'The PDF is exported.' });
           guideCalls.push({ n, cache: r.cache_prompt !== false });
         }
+        // The second look at a picked skill (lib/decide.js checkPrompt).
+        if (/^You check whether a skill was picked rightly/.test(r.messages[0].content)) text = JSON.stringify({ fits: /resignation letter/i.test(said) ? 'no' : 'yes' });
         // The decision before an answer (lib/decide.js): answer, search or a command.
         if (/You decide what an assistant called Aeva does first/.test(r.messages[0].content)) {
           const sys = r.messages[0].content;
@@ -341,7 +343,7 @@ http.createServer((req, res) => {
           if (/^how do i open spotify/i.test(q)) d = { next: 'answer', query: '', action: none };
           // The skill, when offered (lib/decide.js): explaining for "what does X mean", none otherwise.
           const skillEnum = ((r.response_format.json_schema.schema.properties || {}).skill || {}).enum;
-          if (skillEnum) d.skill = /what does .* mean/i.test(q) && skillEnum.includes('explain-simply') ? 'explain-simply' : /tax document/i.test(q) && skillEnum.includes('find-open-file') ? 'find-open-file' : /^tidy this up/i.test(q) && skillEnum.includes('coding') ? 'coding' : 'none';
+          if (skillEnum) d.skill = /what does .* mean/i.test(q) && skillEnum.includes('explain-simply') ? 'explain-simply' : /tax document/i.test(q) && skillEnum.includes('find-open-file') ? 'find-open-file' : /^tidy this up/i.test(q) && skillEnum.includes('coding') ? 'coding' : /resignation letter/i.test(q) && skillEnum.includes('script-writing') ? 'script-writing' : 'none';
           text = JSON.stringify(d);
         }
         // A correction (lib/corrections.js): lasting for "I meant Spotify", not for a wrong fact.

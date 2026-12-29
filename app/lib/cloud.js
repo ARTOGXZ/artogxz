@@ -10,6 +10,8 @@
 // Keys: an API key from the provider, kept encrypted on the drive (main.js). Claude Pro/Max
 // sign-in can't be used by other apps; Gemini's Google AI Pro plan isn't an API plan.
 
+const { redactMessages } = require('./sensitive');
+
 const CLAUDE_MODELS = [
   // Per million tokens, in US dollars (Anthropic's price list, November 2026; for estimates only).
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', input: 4, output: 20, fallbacks: true },
@@ -173,7 +175,11 @@ class CloudAI {
 
   // Same arguments as Engine.chat. effort: 'low' for short JSON decisions, else from thinking.
   // provider: a service by name (from pick()); the chosen one when left out.
-  async *chat({ messages, maxTokens = 1200, thinking = false, signal, responseFormat = null, provider = null }) {
+  // Card numbers, keys and the like are taken out of the text first (lib/sensitive.js): the first
+  // piece then says which ({ hidden: [...] }).
+  async *chat({ messages: given, maxTokens = 1200, thinking = false, signal, responseFormat = null, provider = null }) {
+    const { messages, found } = redactMessages(given);
+    if (found.length) yield { hidden: found };
     const c = this.config(provider);
     if (!this.isReady(c)) throw new Error(c.provider === 'gemini' && c.apiKey ? 'Choose a Gemini model in Settings → Online AI.' : 'Online AI isn\'t set up. Add an API key in Settings → Online AI.');
     if (c.provider === 'claude') yield* this.chatClaude(c, { messages, maxTokens, thinking, signal, responseFormat });

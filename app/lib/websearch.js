@@ -159,6 +159,10 @@ async function readLimited(res, maxBytes) {
   return new TextDecoder().decode(Buffer.concat(chunks.map((c) => Buffer.from(c))).subarray(0, maxBytes));
 }
 
+const { defuse, hostile } = require('./outsidetext');
+const { redact } = require('./sensitive');
+const web = (s) => defuse(s, { page: true });
+
 class WebSearch {
   // ddgUrl / wikiUrl: other addresses for the two services (the tests use local stand-ins).
   // slow(): true while requests go through Tor, which adds a few seconds each: longer timeouts.
@@ -250,6 +254,15 @@ class WebSearch {
   // plus the note the model reads.
   async lookup(query, { tier = 'standard', first = 1, signal } = {}) {
     const lim = LIMITS[tier] || LIMITS.standard;
+    // Search words leave this computer: card numbers, keys and the like are taken out first.
+    const clean = redact(query);
+    if (clean.found.length) {
+      query = clean.text.replace(/\[[^\]]* removed\]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (words(query).length < 2) {
+        const why = `the search held only private details (${clean.found.join(', ')}), so it was not sent`;
+        return { query: '', sources: [], source: '', error: why, fellBack: '', hidden: clean.found, hostile: false, note: formatNote('(private details)', [], why, new Date(this.now())) };
+      }
+    }
     const { results, source, error, fellBack = '' } = await this.search(query, signal);
     const sources = results.slice(0, lim.results).map((r, i) => ({ ...r, n: first + i }));
     const pages = await Promise.all(sources.slice(0, lim.pages).map((s) => this.readPage(s.url, query, lim.pageChars, signal).catch((err) => {
@@ -257,7 +270,8 @@ class WebSearch {
       return '';
     })));
     pages.forEach((text, i) => { sources[i].excerpt = text; });
-    return { query, sources, source, error, fellBack, note: formatNote(query, sources, error, new Date(this.now()), Boolean(fellBack)) };
+    const bad = sources.some((s) => hostile(`${s.title}\n${s.snippet || ''}\n${s.excerpt || ''}`));
+    return { query, sources, source, error, fellBack, hidden: clean.found, hostile: bad, note: formatNote(query, sources, error, new Date(this.now()), Boolean(fellBack)) };
   }
 }
 
@@ -276,9 +290,9 @@ function formatNote(query, sources, error, date = new Date(), onlyWikipedia = fa
   ];
   if (onlyWikipedia) lines.push('The web search did not work, so these come from Wikipedia only and may be out of date or off the question. If they do not state the answer, say you could not confirm it; do not fill it in.');
   for (const s of sources) {
-    lines.push('', `[${s.n}] ${s.title} (${s.url})`);
-    if (s.snippet) lines.push(`Summary: ${s.snippet}`);
-    if (s.excerpt) lines.push(`From the page:\n${s.excerpt}`);
+    lines.push('', `[${s.n}] ${web(s.title)} (${s.url})`);
+    if (s.snippet) lines.push(`Summary: ${web(s.snippet)}`);
+    if (s.excerpt) lines.push(`From the page:\n${web(s.excerpt)}`);
   }
   return lines.join('\n');
 }

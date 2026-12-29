@@ -43,7 +43,7 @@ function isPrivateHost(host) {
     return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
       || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
   }
-  if (h.includes(':')) return h === '::' || h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith('::ffff:');
+  if (h.includes(':')) return /^64:ff9b:/.test(h) || h === '::' || h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith('::ffff:');
   return false;
 }
 
@@ -106,11 +106,21 @@ class NetGuard {
   // A fetch that only reaches the hosts allowed for this purpose. transport does one
   // request without following redirects; they are followed here, so each new address
   // is checked too. A redirect never carries a request body on.
-  fetcher(purpose, transport = nodeTransport) {
+  // resolve(host) -> [addresses]: for a host that isn't on a list (a search result), where its name
+  // leads is looked at too, so a public name can't be used to reach the router or another device.
+  // A name that can't be looked up is left to the request itself, which fails the same way.
+  fetcher(purpose, transport = nodeTransport, { resolve = null } = {}) {
+    const inside = async (host) => {
+      if (!resolve || (this.hosts[purpose] && this.hosts[purpose].has(host))) return;
+      let found = [];
+      try { found = await resolve(host) || []; } catch { return; }
+      if (found.some((a) => isPrivateHost(a))) throw this.refuse(purpose, host, 'its name leads inside the home network');
+    };
     return async (url, opts = {}) => {
       let target = this.check(purpose, url);
       let o = { ...opts };
       for (let hop = 0; hop < 6; hop++) {
+        await inside(target.hostname.toLowerCase());
         this.record(purpose, target.hostname, true);
         const res = await transport(target.toString(), o);
         const loc = res.status >= 300 && res.status < 400 && res.headers.get('location');

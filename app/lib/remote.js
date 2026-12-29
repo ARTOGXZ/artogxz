@@ -31,6 +31,7 @@ const CODE_TRIES = 5;
 const COOKIE = 'aeva_device';
 const MAX_BODY = 24 * 1024 * 1024;
 const MAX_DEVICES = 20;
+const UNUSED_MS = 90 * 24 * 3600 * 1000; // a phone not used for this long pairs again (it may be lost or sold)
 
 const STATIC = {
   '/': ['remote.html', 'text/html; charset=utf-8'],
@@ -258,7 +259,13 @@ class RemoteServer {
     const token = cookies(req)[COOKIE];
     if (!token) return null;
     const hash = sha(token);
-    return this.devices.find((d) => d.hash === hash) || null;
+    const d = this.devices.find((x) => x.hash === hash) || null;
+    if (d && this.now() - (d.lastSeen || d.added || 0) > UNUSED_MS) {
+      this.log('[remote] a device not used for 90 days was removed; it can pair again');
+      this.removeDevice(d.id);
+      return null;
+    }
+    return d;
   }
 
   // host: '0.0.0.0' (reachable on the local network) or '127.0.0.1' (only through Tailscale).

@@ -409,6 +409,8 @@ http.createServer((req, res) => {
         const broken = asked.match(/^open broken (\w+)/i);
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
         if (/^set a timer/i.test(asked)) text = 'Timer set. <do action="timer" seconds="2" label="Tea"/>';
+        // A file that tries to command an AI (test/e2e/safety.e2e.js): the app said so, and the user asked for a timer.
+        if (/text in what you just read is written to command an AI/.test(said) && /set a timer for 3 minutes\s*$/i.test(said)) text = 'Timer set. <do action="timer" minutes="3" label="Tea"/>';
         // A command nobody asked for, as a small model adds to a plain question (lib/asked.js).
         if (/kitchen timers/i.test(asked)) text = 'They split the work into sessions. <do action="timer" minutes="25" label="Study"/>';
         if (/^take a note/i.test(asked)) text = 'Go ahead. <do action="dictate"/>';

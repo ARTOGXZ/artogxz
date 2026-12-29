@@ -11,6 +11,7 @@
 //   maxTokens()     how many tokens the model can read and write together (0: no limit that matters)
 //   gmail()         { user, password } or null
 //   send({ to, subject, text })  sends a mail (lib/smtp.js)
+//   stopped()       true after the emergency stop: nothing runs
 //   perform(action) carries out one routine step: { ok, label, message }
 //   notify(title, body, open)   a notification (open: what clicking it shows)
 //   log(text), now()
@@ -26,7 +27,7 @@ const RETRY_MS = 10 * 60 * 1000;
 
 class AutomationRunner {
   constructor(deps) {
-    Object.assign(this, { log: () => {}, maxTokens: () => 0, now: () => new Date(), notify: () => {} }, deps);
+    Object.assign(this, { stopped: () => false, log: () => {}, maxTokens: () => 0, now: () => new Date(), notify: () => {} }, deps);
     this.queue = Promise.resolve();
     this.running = null;
     this.refused = new Set(); // ids whose start couldn't be saved, already logged
@@ -55,6 +56,8 @@ class AutomationRunner {
   async runOne(id, reason) {
     const a = this.automations.get(id);
     if (!a) return { ok: false, message: 'That automation no longer exists.' };
+    // The emergency stop (lib/safety.js): not run and not marked as run.
+    if (this.stopped()) return { ok: false, message: 'Aeva is stopped. Press Resume first.' };
     this.running = a.id;
     const started = Date.now();
     let out;

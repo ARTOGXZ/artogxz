@@ -2,13 +2,15 @@
 // Some models (MiMo) were trained to call tools in a format of their own, and at times write that
 // instead of Aeva's <do> tags, whatever the instructions say:
 //   <tool_call><function=find_file><parameter=query>budget</parameter></function></tool_call>
+//   <tool_call><function=do action="copy" text="Hello"/></function></tool_call>   (half its own, half Aeva's)
 // Unread, the command is not carried out and the raw text is shown. Here it becomes the tag Aeva
 // knows (<do action="find_file" query="budget"/>, or <search>…</search>) while the answer comes in,
 // so everything after it (lib/asked.js, lib/safety.js, Confirm) works on it as on any other tag.
 // Used only for models marked "nativeCalls" in catalog.json.
 
 const START = /<tool_call\b[^>]*>|<function\s*=/i;
-const CALL = /<function\s*=\s*([^>\s]*)\s*>([\s\S]*?)<\/function\s*>/gi;
+const CALL = /<function\s*=\s*([^>\s/]*)([^>]*)>([\s\S]*?)<\/function\s*>/gi;
+const ATTR = /([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const PARAM = /<parameter\s*=\s*([^>\s]*)\s*>([\s\S]*?)<\/parameter\s*>/gi;
 const SEARCHES = ['search', 'web_search', 'websearch'];
 const MAX_HELD = 20000; // a call longer than this is not one
@@ -22,8 +24,9 @@ function attr(key, value) {
 // The finished calls in a block -> Aeva's tags. A call that was cut off gives nothing.
 function toTags(block) {
   const out = [];
-  for (const [, name, body] of block.matchAll(CALL)) {
+  for (const [, name, attrs, body] of block.matchAll(CALL)) {
     const params = {};
+    for (const [, k, a, b] of attrs.matchAll(ATTR)) params[k.toLowerCase()] = a != null ? a : b;
     for (const [, k, v] of body.matchAll(PARAM)) if (/^[\w-]+$/.test(k)) params[k.toLowerCase()] = v;
     // <function=do><parameter=action>timer</parameter>… : the tag's own name used as the tool's.
     let action = name.toLowerCase();

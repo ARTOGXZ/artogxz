@@ -64,6 +64,7 @@ const OutsideText = require('./lib/outsidetext');
 const Sensitive = require('./lib/sensitive');
 const SafetyStop = require('./renderer/safetystop');
 const MessageTagsLib = require('./renderer/messagetags');
+const ToolCalls = require('./lib/toolcalls');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, momentReminder, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
 const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
 const Decide = require('./lib/decide');
@@ -3948,7 +3949,9 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       let text = '';
       let found = null;
       try {
-        for await (const d of (useCloud ? cloudChat : engine.chat)({ purpose: 'answer', messages, maxTokens, thinking: think, signal: req.signal, ...(useCloud ? { provider: cloudProvider } : {}) })) {
+        const answering = (useCloud ? cloudChat : engine.chat)({ purpose: 'answer', messages, maxTokens, thinking: think, signal: req.signal, ...(useCloud ? { provider: cloudProvider } : {}) });
+        // MiMo's own way of writing a command becomes Aeva's (lib/toolcalls.js).
+        for await (const d of !useCloud && plan.model.nativeCalls ? ToolCalls.translate(answering) : answering) {
           if (d.hidden) hiddenOut.push(...d.hidden);
           if (d.usage) cloudUsage = addUsage(cloudUsage, d.usage);
           if (d.tokensPerSecond) tokensPerSecond = d.tokensPerSecond;

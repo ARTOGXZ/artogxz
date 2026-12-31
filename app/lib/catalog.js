@@ -33,7 +33,7 @@ const better = (a, b) => ((b.quality != null ? b.quality : b.needGB) - (a.qualit
 function plan(catalog, installed, budget, overrideId, { cool = false } = {}) {
   if (installed.length === 0) return null;
   const bySize = [...installed].sort(better);
-  // Models marked "manual" (the uncensored one) are never picked automatically.
+  // Models marked "manual" (the uncensored one, MiMo) are never picked automatically.
   let autoList = bySize.filter((m) => !m.manual);
   if (cool && autoList.some((m) => m.tier !== 'full')) autoList = autoList.filter((m) => m.tier !== 'full');
   const pool = autoList.length ? autoList : bySize;

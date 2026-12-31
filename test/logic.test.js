@@ -196,6 +196,23 @@ test('every catalog model has a known tier and plausible sizes', () => {
   assert.ok(path.isAbsolute(__dirname));
 });
 
+test('MiMo 9B is used only when chosen: Qwen3.5 9B stays the automatic choice', () => {
+  const { plan: makePlan, smallerWhy } = require('../app/lib/catalog');
+  const [mimo, qwen] = [byId('mimo-9b'), byId('qwen35-9b')];
+  assert.ok(mimo.manual && mimo.optional);
+  assert.ok(mimo.note.includes('only when you choose'));
+  const budget = { accel: 'metal', budgetGB: 12 }; // like a 16 GB Mac
+  for (const installed of [[mimo, qwen], [qwen, mimo]]) {
+    const p = makePlan(catalog, installed, budget, null);
+    assert.strictEqual(p.model.id, 'qwen35-9b');
+    assert.strictEqual(p.options.find((o) => o.id === 'mimo-9b').fits, true);
+    const chosen = makePlan(catalog, installed, budget, 'mimo-9b');
+    assert.deepStrictEqual([chosen.model.id, chosen.overridden, chosen.tier.contextTokens], ['mimo-9b', true, 16384]);
+    // No "a better model would fit" message while it runs.
+    assert.strictEqual(smallerWhy({ installed, budget, loadedId: 'mimo-9b', overrideId: 'mimo-9b' }), null);
+  }
+});
+
 test('the uncensored model is used only when chosen, and shares the official vision file', () => {
   const { plan: makePlan, modelFiles } = require('../app/lib/catalog');
   const cat = require('../app/catalog.json');

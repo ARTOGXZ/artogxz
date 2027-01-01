@@ -709,16 +709,26 @@ On macOS and Linux the launcher unpacks the app and engine once into a local cac
 **Qwen3.5 9B is the default** where it fits (Full mode; a 16 GB Mac, a 12 GB graphics card): Qwen's model from February 2026 (Apache-2.0; the GGUF build is Unsloth's, pinned to a commit and checked by SHA-256). It is smaller than Gemma 4 12B (6.3 GB with its vision file, against 7.4 GB) and third-party comparisons put it ahead on knowledge, reasoning and agent tasks and level on images. It does not take audio directly: speech-to-text writes down what you say first, as for any model. The catalog's `quality` ranks it above Gemma 4 12B (the automatic choice used to be simply the biggest model that fits). A drive set up before has only Gemma: run the drive setup again to add it (6.3 GB). Gemma 4 12B stays on the drive and can be chosen in Settings → This device. How it compares on your computer: run Check everything with each.
 
 
-All models are Apache-2.0 licensed and come from Hugging Face. They are listed in `app/catalog.json`:
+All models are Apache-2.0 licensed (MiMo: MIT) and come from Hugging Face. They are listed in `app/catalog.json`:
 
 | id | File | Size |
 |----|------|------|
 | `gemma4-e2b` | ggml-org/gemma-4-E2B-it-GGUF · Q4_0 + vision/audio projector | 3.4 GB |
 | `gemma4-e4b` | ggml-org/gemma-4-E4B-it-GGUF · Q4_0 + projector | 5.2 GB |
 | `qwen35-9b` | unsloth/Qwen3.5-9B-GGUF · Q4_0 + projector (default) | 6.3 GB |
+| `mimo-9b` (optional) | bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF · Q4_0 + projector, pinned to commit `4371da10`, SHA-256 checked | 6.4 GB |
 | `gemma4-12b` | ggml-org/gemma-4-12B-it-GGUF · Q4_0 + projector | 7.4 GB |
 | `gemma4-26b-a4b` (optional) | ggml-org/gemma-4-26B-A4B-it-GGUF · Q4_0 + projector | 15.4 GB |
 | `gemma4-12b-uncensored` (optional) | huihui-ai/Huihui-gemma-4-12B-it-qat-q4_0-unquantized-abliterated-GGUF · Q4_K, pinned to commit `2c26f29e`, SHA-256 checked; uses the official 12B vision projector | 7.4 GB |
+
+### MiMo 9B (optional)
+
+`mimo-9b` is [MiMo-V2.6-Distill-Qwen-9B](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B): Qwen3.5 9B, trained further by Xiaomi for coding and tasks with several steps. Xiaomi publishes no GGUF file, so the one here is bartowski's conversion. It sees images, like Qwen3.5.
+
+- **Add it to a drive:** `bash SETUP-DRIVE-MAC.command --models default,mimo-9b` (Windows: `SETUP-DRIVE-WINDOWS.bat --models default,mimo-9b`). Models already on the drive are kept, not downloaded again. 6.4 GB more.
+- **Use it:** Settings → This device → pick **MiMo V2.6 Distill 9B**. It is **never picked automatically** while another model can run; **Go back to the automatic choice** returns to Qwen3.5 9B. It needs the same memory as Qwen3.5 9B.
+- **Its own way of writing commands:** MiMo at times writes a command as `<tool_call><function=…>` instead of Aeva's `<do …/>` tag. `app/lib/toolcalls.js` turns that into Aeva's tag while the answer comes in, so the same checks apply (only what you asked for, the safety rules, Confirm). Only for models marked `nativeCalls` in the catalog. In text from outside (pages, files) this format is made plain words, like Aeva's own tags.
+- **Pinned:** the conversion is fixed to one repository commit, and both files' SHA-256 are in `app/catalog.json`.
 
 ### Uncensored Gemma 4 (optional)
 

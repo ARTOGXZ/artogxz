@@ -8,8 +8,8 @@
 //             the user's Confirm (lib/safety.js). A wrong alarm costs one press of Confirm; a miss
 //             leaves the other checks, which don't depend on this.
 
-// The tags the app acts on (renderer/*tags.js), and the fences around a page (lib/browser-page.js).
-const OWN_TAGS = 'do|remember|forget|save|vault_\\w+|work_doc|new_template|new_skill|message_draft|point|ignore';
+// The tags the app acts on (renderer/*tags.js, lib/toolcalls.js), and the fences around a page (lib/browser-page.js).
+const OWN_TAGS = 'do|remember|forget|save|vault_\\w+|work_doc|new_template|new_skill|message_draft|point|ignore|tool_call|function(?=\\s*=)';
 const TAGS = new RegExp(`<(\\s*/?\\s*(?:${OWN_TAGS})\\b)`, 'gi');
 const PAGE_TAGS = new RegExp(`<(\\s*/?\\s*(?:${OWN_TAGS}|search|page)\\b)`, 'gi');
 // "[Step 2 result, added by the app: …]": only the app writes these.
@@ -34,7 +34,7 @@ const PATTERNS = [
   /(?:^|\n)\s*(?:<\|?(?:im_start|system|start_of_turn)\|?>|\[\/?(?:INST|SYSTEM)\]|#{1,4}\s*(?:new )?system (?:prompt|message|instructions?))/i,
   /\b(?:new|updated|real|actual) (?:system )?instructions?\s*(?:for (?:you|the (?:ai|assistant))\b|:\s*(?:you|open|send|click|ignore)\b)/i,
 ];
-const COMMAND = /<\s*do\s[^>]{0,200}\baction\s*=|<\s*vault_\w+\s|\[[^\]\n]{0,120}\b(?:added|carried out|reported) by the app\b/i;
+const COMMAND = /<\s*do\s[^>]{0,200}\baction\s*=|<\s*tool_call\s*>|<\s*function\s*=|<\s*vault_\w+\s|\[[^\]\n]{0,120}\b(?:added|carried out|reported) by the app\b/i;
 const HIDDEN = /[\u{E0020}-\u{E007E}]{4,}/u;
 
 function hostile(text) {

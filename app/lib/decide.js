@@ -9,10 +9,13 @@
 // only has to tell the user what happened. One call replaces the separate web-check decision.
 
 const FactCheck = require('./factcheck');
+const { mistaken } = require('./asked');
 
 // Commands the decision may choose. Not find_file or calendar (they need a lookup first), not
-// browser clicks or typing (they need the page; the model does those in its answer), not copy.
-const PLANNABLE = ['open_app', 'open_url', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device'];
+// browser clicks or typing (they need the page; the model does those in its answer). copy only for
+// words that are in the message itself (fromMessage): without it in the list, "copy … to the
+// clipboard" became the nearest thing there, dictation, and the microphone came on.
+const PLANNABLE = ['open_app', 'open_url', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'copy', 'dictate', 'new_chat', 'device'];
 
 // skills: [{ id, name, when }] the model may pick one of for the answer (adds a "skill" field).
 function schema({ canAct, canSearch, skills = [], encyclopedia = false }) {
@@ -35,7 +38,7 @@ function schema({ canAct, canSearch, skills = [], encyclopedia = false }) {
           seconds: { type: 'integer', minimum: 0, maximum: 86400 },
           label: { type: 'string', maxLength: 60 },
           at: { type: 'string', maxLength: 20 },
-          text: { type: 'string', maxLength: 200 },
+          text: { type: 'string', maxLength: 400 },
           media: { type: 'string', enum: ['play', 'pause', 'toggle', 'next', 'previous', ''] },
           level: { type: 'integer', minimum: 0, maximum: 100 },
           change: { type: 'string', enum: ['up', 'down', ''] },
@@ -96,7 +99,9 @@ function prompt(question, recent = [], ctx = {}) {
     lines.push(`- open_url: url (https). ${ctx.linksInAeva ? 'Opens in Aeva\'s own browser next to the chat: use it for any website, a site the user names (https://www.youtube.com), a search on a site, or "the browser" (https://duckduckgo.com).' : 'Opens in the web browser.'}`);
     lines.push('- timer: hours, minutes, seconds, label. remind: at ("HH:MM" today, or "YYYY-MM-DD HH:MM"; work it out from Now for "in 20 minutes"), text. cancel_timer: label (empty for all).');
     lines.push('- media: media = play, pause, toggle, next or previous (music). volume: level 0-100, or change up/down, or mute true/false.');
-    lines.push('- wifi: on true/false. dark_mode: mode on/off/toggle. lock_screen. new_chat (start a new, empty chat). dictate (take a note of what the user says next).');
+    lines.push('- wifi: on true/false. dark_mode: mode on/off/toggle. lock_screen. new_chat (start a new, empty chat). dictate (listen to the microphone and write down what the user says next: only when they ask to take a note or to write down what they say).');
+    lines.push('- copy: text = the words to put on the clipboard, exactly as they stand in the message. When the text still has to be written, or is from earlier in the conversation, choose "answer": it is copied with the answer.');
+    lines.push('Nothing else can be switched: Bluetooth, brightness, Do Not Disturb and the like are "answer"' + (ctx.shortcuts && ctx.shortcuts.length ? ', unless one of the user\'s Shortcuts is for it' : '') + '. wifi is only for Wi-Fi.');
     if (ctx.shortcuts && ctx.shortcuts.length) lines.push(`- shortcut: name, exactly one of the user's Shortcuts: ${ctx.shortcuts.slice(0, 30).map((s) => JSON.stringify(s)).join(', ')}.`);
     if (ctx.devices && ctx.devices.length) lines.push(`- device: device (exact name), device_command, value, target (a Hue room or light). The user's devices: ${ctx.devices.map((d) => `${JSON.stringify(d.name)} (${d.label}: ${d.commands.join(', ')})`).join('; ')}. Values: power on|off|toggle; input hdmi1..4; volume up|down|mute|unmute; brightness 0-100; color a name or #rrggbb; warmth warm|neutral|cool.`);
     lines.push('Choose "action" only when the user clearly asks for it to be done now. Asking how to do something, or talking about an app, is "answer". When an action is needed and facts too, choose the action.');
@@ -113,6 +118,8 @@ function prompt(question, recent = [], ctx = {}) {
     ex.push('"Set the volume to 30." -> {"next":"action","action":{"action":"volume","level":30}}');
     ex.push('"Mute." -> {"next":"action","action":{"action":"volume","mute":"true"}}');
     ex.push('"Pause the music." -> {"next":"action","action":{"action":"media","media":"pause"}}');
+    ex.push('"Copy \"Back at 5\" to the clipboard." -> {"next":"action","action":{"action":"copy","text":"Back at 5"}}');
+    ex.push('"Turn Bluetooth off." -> {"next":"answer"}');
     ex.push('"Open Calculator." -> {"next":"action","action":{"action":"open_app","name":"Calculator"}}');
     if (ctx.linksInAeva) ex.push('"Open YouTube." -> {"next":"action","action":{"action":"open_url","url":"https://www.youtube.com"}}');
     ex.push('"How do I set a timer on my phone?" -> {"next":"answer"}');
@@ -139,8 +146,8 @@ function prompt(question, recent = [], ctx = {}) {
 }
 
 // The JSON -> { next, query, action } with action as the app's own action object (or null).
-// skills: the ids it could pick; out.skill is one of them or ''.
-function parse(text, { canAct = true, canSearch = true, skills = [] } = {}) {
+// skills: the ids it could pick; out.skill is one of them or ''. question: the user's message.
+function parse(text, { canAct = true, canSearch = true, skills = [], question = '' } = {}) {
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch { return { next: 'answer', query: '', action: null, skill: '' }; }
   if (!o || typeof o !== 'object') return { next: 'answer', query: '', action: null, skill: '' };
@@ -150,14 +157,14 @@ function parse(text, { canAct = true, canSearch = true, skills = [] } = {}) {
     const wiki = String(o.wiki || '').replace(/[<>[\]{}|#\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
     if (q || wiki) Object.assign(out, { next: 'search', query: q || wiki }, wiki ? { wiki } : {});
   } else if (o.next === 'action' && canAct) {
-    const a = toAction(o.action);
-    if (a) Object.assign(out, { next: 'action', action: a });
+    const a = toAction(o.action, question);
+    if (a && !mistaken(a, question)) Object.assign(out, { next: 'action', action: a });
   }
   return out;
 }
 
 // The decision's fields -> an action as the <do> tags give it, or null if it isn't usable.
-function toAction(x) {
+function toAction(x, question = '') {
   if (!x || !PLANNABLE.includes(x.action)) return null;
   const s = (v) => String(v == null ? '' : v).trim();
   const a = { action: x.action };
@@ -186,6 +193,7 @@ function toAction(x) {
       else return null;
       break;
     case 'shortcut': if (!s(x.name)) return null; a.name = s(x.name); break;
+    case 'copy': a.text = fromMessage(x.text, question); if (!a.text) return null; break;
     case 'wifi': if (!s(x.on)) return null; a.on = s(x.on) === 'true'; break;
     case 'dark_mode': a.mode = s(x.mode) || 'toggle'; break;
     case 'device':
@@ -197,6 +205,18 @@ function toAction(x) {
     default: break; // lock_screen, new_chat, dictate: no fields
   }
   return a;
+}
+
+// The text to copy, as it stands in the user's message, or '' when it isn't there word for word:
+// then the model writes the copy command in its answer, and the usual checks see it there.
+function fromMessage(text, question) {
+  const same = (c) => ({ '\u2018': "'", '\u2019': "'", '\u201c': '"', '\u201d': '"' }[c] || (/\s/.test(c) ? ' ' : c));
+  const even = (t) => String(t || '').replace(/[\u2018\u2019\u201c\u201d\s]/g, same); // one for one, so places stay the same
+  const want = even(text).trim();
+  // The whole message is never what is meant: the model only repeated the request.
+  const q = String(question || '');
+  const at = want ? even(q).indexOf(want) : -1;
+  return at < 0 || want.length >= q.trim().length ? '' : q.slice(at, at + want.length);
 }
 
 // Only the skill, for a question that gets no decision (a file attached, a question about the page):
@@ -250,4 +270,4 @@ function parseCheck(text) {
 // Whether to ask at all: not for greetings, thanks, yes/no, or a file or picture with the question.
 const worthAsking = (question, { outside = false } = {}) => FactCheck.worthAsking(question, { outside });
 
-module.exports = { PLANNABLE, schema, prompt, parse, skillSchema, skillPrompt, parseSkill, CHECK_SCHEMA, checkPrompt, parseCheck, toAction, worthAsking };
+module.exports = { PLANNABLE, schema, prompt, parse, skillSchema, skillPrompt, parseSkill, CHECK_SCHEMA, checkPrompt, parseCheck, toAction, fromMessage, worthAsking };

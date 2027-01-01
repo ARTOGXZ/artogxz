@@ -1729,7 +1729,7 @@ pai.onChat((ev) => {
       actions: ev.actions || [], files: ev.files || [], drafts: ev.drafts || [], messages: PaiMessageTags.parse(text, { known: Array.isArray(ev.contacts) ? ev.contacts : null }), skill: ev.skill || c.skill || null, searchFailed: ev.searchFailed || null, direct: Boolean(ev.direct), viaTor: Boolean(ev.viaTor),
     };
     // Not one the user never asked for (lib/asked.js): the list under the answer shows it, that's enough.
-    const notDone = msg.actions.filter((x) => !x.ok && !x.pending && !x.unasked);
+    const notDone = msg.actions.filter((x) => !x.ok && !x.pending && !x.unasked && !x.repeat);
     if (notDone.length && !msg.warn) msg.warn = `${notDone[0].label}: ${notDone[0].message}`;
     memoryByLink.set(c.wrap, msg.memory);
     history.push(msg);

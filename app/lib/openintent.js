@@ -53,19 +53,26 @@ function pickLink(question, texts) {
 }
 
 // A command asked for in so many words ("open Safari", "set a timer", "new chat")...
-const ASKS = /\b(open|launch|start|run|show me|bring up|pull up|go to|play|pause|resume|skip|next song|previous song|set|turn|switch|mute|unmute|lock|remind|cancel|volume|louder|quieter|dark mode|light mode|wi-?fi|new chat|clear the chat|start over|take a note|note down)\b/i;
+const ASKS = /\b(open|launch|start|run|show me|bring up|pull up|go to|play|pause|resume|skip|next song|previous song|set|turn|switch|mute|unmute|lock|remind|cancel|copy|volume|louder|quieter|dark mode|light mode|wi-?fi|new chat|clear the chat|start over|take a note|note down)\b/i;
 function asksAction(question) {
   return ASKS.test(String(question || ''));
 }
 // ...and an answer that says it is being done ("Opening Safari. Here it is to confirm").
-const CLAIMS = /\b(?:opening|launching|starting|playing|pausing|resuming|skipping|setting|turning|switching|muting|unmuting|locking|cancell?ing|here it is to confirm|timer (?:is )?set|reminder (?:is )?set|i(?:'ve| have) (?:opened|set|started|turned|switched|locked|muted|paused)|(?:i'll|i will|let me) (?:open|launch|start|set|play|turn|pull up|bring up))\b|\bgo ahead\.?\s*$/im;
+const CLAIMS = /\b(?:opening|launching|starting|playing|pausing|resuming|skipping|setting|turning|switching|muting|unmuting|locking|cancell?ing|copying|copied|here it is to confirm|timer (?:is )?set|reminder (?:is )?set|i(?:'ve| have) (?:opened|set|started|turned|switched|locked|muted|paused|put|added|cancell?ed)|(?:i'll|i will|let me) (?:open|launch|start|set|play|turn|pull up|bring up))\b|\bgo ahead\.?\s*$/im;
 function claimsAction(answer) {
   return CLAIMS.test(String(answer || ''));
 }
-// What the app may carry out from a restated answer. Not open_url, open_file, browser commands or copy:
-// an address or a text the model restates could be made up (links come from pickLink, which
-// only takes addresses already in the conversation).
-const RESTATABLE = ['open_app', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device'];
+// An answer that says it is done ("I've set a timer", "Timer set", "Copied to the clipboard."),
+// not one that only offers it or says it can't.
+const DONE = /\b(?:i(?:'ve| have)(?: just| now| already)? (?:opened|launched|set|started|turned|switched|locked|unlocked|muted|unmuted|paused|resumed|copied|cancell?ed|clicked|typed|filled in)|(?:timer|reminder|alarm)(?: is| has been)?(?: now)? (?:set|started|running|cancell?ed)|(?:is|are|has been|have been) (?:now )?(?:copied|opened|locked|muted|turned (?:on|off)|switched (?:on|off)|set for you)|copied (?:it |that |this |the (?:text|sentence) )?to (?:your|the) clipboard|done[.!]\s*$)/im;
+const NOT_DONE = /\b(?:can(?:'t|not)|couldn(?:'t| not)|could not|unable|wasn't|was not|isn't|not (?:able|done|possible)|don't have|no way to)\b/i;
+function claimsDone(answer) {
+  return String(answer || '').replace(/[\u2018\u2019]/g, "'").split(/(?<=[.!?])\s+|\n+/).some((s) => DONE.test(s) && !NOT_DONE.test(s));
+}
+// What the app may carry out from a restated answer. Not open_url, open_file or browser commands:
+// an address the model restates could be made up (links come from pickLink, which only takes
+// addresses already in the conversation). copy only with words that stand in the chat (main.js).
+const RESTATABLE = ['open_app', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'copy', 'dictate', 'new_chat', 'device'];
 
 // Web browser apps: with "Open links in Aeva's browser" on, asking for one opens Aeva's own
 // browser pane instead (main.js), and "the browser" means that pane.
@@ -97,4 +104,4 @@ function siteNamedIn(url, question) {
   return name.length >= 3 && new RegExp(`\\b${name.replace(/[-]/g, '[- ]?')}\\b`).test(q);
 }
 
-module.exports = { wantsToOpen, linksIn, pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser };
+module.exports = { wantsToOpen, linksIn, pickLink, asksAction, claimsAction, claimsDone, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser };

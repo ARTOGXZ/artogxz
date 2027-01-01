@@ -96,3 +96,32 @@ test('the model is told to run commands one at a time, and to check facts by sea
   assert.match(searching, /at most 3 times per answer/);
   assert.match(systemPrompt(base), /When you are not sure a fact is right or current, say so plainly instead of guessing/);
 });
+
+const { sameThing } = require('../app/lib/steps');
+test('steps: the same timer, reminder or copy written differently is done once, and nothing is reported as failed', async () => {
+  const { r, done } = runner({ words: () => 'Set a timer for 3 minutes' });
+  await r.step({ action: 'timer', minutes: 3 });
+  const again = await r.step({ action: 'timer', seconds: '180', label: '3-minute timer' });
+  assert.strictEqual(done.length, 1);
+  assert.strictEqual(again.result.repeat, true);
+  assert.match(again.note, /already in this answer/);
+  assert.doesNotMatch(again.note, /FAILED/);
+  assert.ok(r.didAlready({ action: 'timer', minutes: '3' }));
+  assert.ok(!r.didAlready({ action: 'timer', minutes: 5 }));
+  // One that failed was not done.
+  await r.step({ action: 'copy', text: 'x', fail: 1 });
+  assert.ok(!r.didAlready({ action: 'copy', text: 'X.' }));
+});
+
+test('steps: what the user did ask for twice is two things', () => {
+  const t = (label, minutes) => ({ action: 'timer', label, minutes });
+  assert.ok(!sameThing(t('Eggs', 5), t('tea', 5), 'two 5 minute timers, eggs and tea'));
+  assert.ok(sameThing(t('Eggs', 5), t('Egg timer', 5), 'a 5 minute timer called eggs'));
+  assert.ok(!sameThing(t('', 3), t('', 5), 'timers for 3 and 5 minutes'));
+  const m = (at, text) => ({ action: 'remind', at, text });
+  assert.ok(sameThing(m('18:00', 'Call Mom'), m('2027-01-01 18:00', 'Call your mom'), 'Remind me to call Mom at 6 pm'));
+  assert.ok(!sameThing(m('18:00', 'Call Mom'), m('18:00', 'buy milk'), 'At 6 remind me to call Mom and to buy milk'));
+  assert.ok(!sameThing(m('2027-01-01 09:00', 'x'), m('2027-01-02 09:00', 'x'), ''));
+  assert.ok(!sameThing({ action: 'remind', when: 'back', text: 'x' }, m('00:00', 'x'), ''));
+  assert.ok(!sameThing({ action: 'volume', level: 20 }, { action: 'volume', level: 30 }, ''));
+});

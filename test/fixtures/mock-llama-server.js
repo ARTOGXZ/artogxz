@@ -338,6 +338,8 @@ http.createServer((req, res) => {
           if (/how tall is the eiffel tower/i.test(q) && /next="search"/.test(sys)) d = { next: 'search', query: 'Eiffel Tower height', action: none, ...(/wiki: with next="search"/.test(sys) ? { wiki: 'Eiffel Tower' } : {}) };
           const t = q.match(/^set a timer for (\d+) minutes/i);
           if (t && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'timer', minutes: Number(t[1]), label: 'Tea' } };
+          const cp = q.match(/^copy "([^"]+)" to the clipboard/i);
+          if (cp && /- copy: text/.test(sys)) d = { next: 'action', query: '', action: { action: 'copy', text: cp[1] } };
           if (/^launch youtube/i.test(q) && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'open_app', name: 'YouTube' } };
           if (/^launch spotify/i.test(q) && /next="action"/.test(sys)) d = { next: 'action', query: '', action: { action: 'open_app', name: 'Spotify' } };
           if (/^how do i open spotify/i.test(q)) d = { next: 'answer', query: '', action: none };
@@ -405,6 +407,8 @@ http.createServer((req, res) => {
         if (/^show me the browser/i.test(asked)) text = 'Opening Safari for you.';
         // The user names Safari: the app is Safari (real Safari, after Confirm).
         if (/^open youtube in safari/i.test(asked)) text = 'Opening YouTube in Safari. <do action="open_url" url="https://www.youtube.com"/>';
+        // Says it is done and writes no command, which can't be restated either.
+        if (/^turn the disco lights on/i.test(asked)) text = 'I\'ve turned the disco lights on.';
         if (/^new chat please/i.test(asked)) text = 'Starting a new chat.';
         const broken = asked.match(/^open broken (\w+)/i);
         if (broken) text = `Opening ${broken[1]}. <do action="open_ap" name="${broken[1]}"/> and <do action="dance"/>`;
@@ -547,7 +551,8 @@ http.createServer((req, res) => {
       }
       // After the app carried out the decided command: say what happened, briefly.
       if (/\[The app carried out this command for the user before your answer/.test(said)) {
-        text = `Done as decided (${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting for Confirm'}).`;
+        // As a small model does: the same timer once more, under a name of its own.
+        text = /action="timer" minutes="4"/.test(String((r.messages[r.messages.length - 2] || {}).content)) && !/already in this answer/.test(said) ? 'Setting it. <do action="timer" seconds="240" label="4-minute timer"/>' : `Done as decided (${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting for Confirm'}).`;
       }
       // Automations (lib/automations.js): a digest from the results, a scheduled mail's body.
       if (/^You write a short daily digest/.test(r.messages[0].content)) {

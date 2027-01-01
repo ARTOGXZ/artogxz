@@ -132,7 +132,9 @@ test('situation: the clipboard only when the question is about it, marked as out
 test('situation: which questions are about the clipboard or the screen', () => {
   for (const q of ['translate what I copied', 'summarise my clipboard', "what's copied", 'I just copied an address, where is it', 'fix the text I copied'])
     assert.ok(refersToClipboard(q), q);
-  for (const q of ['open Notes', 'copy the report to my drive']) assert.ok(!refersToClipboard(q), q);
+  for (const q of ['what is on my clipboard', 'What did I put on my clipboard?', 'translate what I copied and put it on the clipboard', 'add my clipboard to the note']) assert.ok(refersToClipboard(q), q);
+  // Only where something goes: what is on it now isn't read.
+  for (const q of ['open Notes', 'copy the report to my drive', 'Copy "Back at 5" to the clipboard', 'put that on my clipboard please', 'write a haiku and copy it to clipboard']) assert.ok(!refersToClipboard(q), q);
   for (const q of ["what's on my screen", 'look at this', 'what does this error mean', 'can you see my screen', 'what am I looking at', 'explain this chart', 'what is the thing in front of me'])
     assert.ok(refersToScreen(q), q);
   for (const q of ['what is the weather', 'open Figma', 'tell me about screens', 'set a timer']) assert.ok(!refersToScreen(q), q);

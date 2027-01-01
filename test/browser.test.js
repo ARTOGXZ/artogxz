@@ -330,3 +330,25 @@ test('downloads: programs and scripts are never opened; a burst of downloads is 
   assert.strictEqual(cancelled, 2);
   assert.strictEqual(blocked, 2);
 });
+
+const { namedIn, resolve } = require('../app/lib/browser-page');
+test('what the user names on the page is listed and pointed out, also beyond the first ones', () => {
+  const elements = Array.from({ length: 120 }, (_, i) => ({ n: i + 1, role: 'link', label: i === 99 ? 'Norway' : i === 4 ? 'Norwegian Sea' : `Place ${i}` }));
+  const note = formatSnapshot({ url: 'https://x.org', title: 'Oslo', text: '', elements }, { maxElements: 80, question: 'Click the Norway link' });
+  assert.match(note, /\[100\] link "Norway"/);
+  assert.match(note, /Named in the user's message: \[100\]\n<\/page>/);
+  assert.match(note, /\(39 more not listed/);
+  assert.doesNotMatch(formatSnapshot({ elements }, { question: 'thanks' }), /Named in/);
+  assert.deepStrictEqual(namedIn([{ n: 1, label: 'Save profile' }, { n: 2, label: 'Profile picture help centre' }], 'save my profile').map((e) => e.n), [1]);
+});
+
+test('a right name with a wrong number: the thing with that name, or nothing when it isn\'t clear', () => {
+  const els = [{ n: 1, label: 'Help' }, { n: 2, label: 'Norway' }, { n: 3, label: 'Save profile' }, { n: 4, label: 'Edit' }, { n: 5, label: 'Edit' }];
+  assert.strictEqual(resolve(els, '2', '').e.n, 2);
+  assert.strictEqual(resolve(els, '3', 'Save').e.n, 3);
+  assert.strictEqual(resolve(els, '1', 'norway').e.n, 2);
+  assert.strictEqual(resolve(els, '40', 'Norway').e.n, 2);
+  assert.match(resolve(els, '1', 'Edit').error, /number 1 is "Help", not "Edit"; that name is on number 4, 5/);
+  assert.match(resolve(els, '1', 'Pay').error, /nothing on the page has that name/);
+  assert.match(resolve(els, '9').error, /there is no number 9/);
+});

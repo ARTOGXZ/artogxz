@@ -253,6 +253,29 @@ async function ask(win, text) {
   ok('"how do I open spotify?": no command, only an answer');
   await win.evaluate(() => pai.cancelTimers && pai.cancelTimers());
 
+  // The model writes the same timer again in other words: one timer, and no "failed" line.
+  const count = () => win.evaluate(() => (app.timers || []).length);
+  await win.waitForTimeout(500);
+  const none = await count();
+  const d4 = await ask(win, 'set a timer for 4 minutes');
+  assert.deepStrictEqual(d4.actions.map((x) => [x.action, x.ok, Boolean(x.repeat)]), [['timer', true, false], ['timer', false, true]], JSON.stringify(d4.actions));
+  assert.strictEqual(await count(), none + 1, 'one timer');
+  assert.strictEqual(await win.evaluate(() => history[history.length - 1].warn), '');
+  assert.doesNotMatch(await win.evaluate(() => document.querySelector('.msg:last-of-type').innerText), /✗/);
+  ok('"set a timer for 4 minutes", written twice by the model: one timer, nothing shown as failed');
+  await win.evaluate(() => pai.cancelTimers && pai.cancelTimers());
+  // Copying: at once, never dictation, and what was on the clipboard before is not read.
+  await app.evaluate(({ clipboard }) => clipboard.writeText('something old'));
+  const d5 = await ask(win, 'Copy "Meeting moved to 4 pm" to the clipboard');
+  assert.deepStrictEqual(d5.actions.map((x) => [x.action, x.ok]), [['copy', true]], JSON.stringify(d5.actions));
+  assert.strictEqual(await app.evaluate(async ({ clipboard }) => clipboard.readText()), 'Meeting moved to 4 pm');
+  ok('copying words from the message: on the clipboard at once, no Confirm');
+  // "I've turned it on" with no command carried out: the chat says that nothing was done.
+  const d6 = await ask(win, 'turn the disco lights on');
+  assert.strictEqual(d6.actions.length, 1, JSON.stringify(d6.actions));
+  assert.match(await win.evaluate(() => history[history.length - 1].warn), /Nothing was done: Aeva said it was/);
+  ok('an answer that says something was done when nothing was: the chat says so');
+
   // A command the model adds by itself (lib/asked.js): not carried out for a question; for words
   // that don't clearly ask for it, only after Confirm.
   const timers = () => win.evaluate(() => (app.timers || []).length);

@@ -141,6 +141,7 @@
       const r = results ? results[i++] : null; // one result per tag, usable or not
       const a = toAction(attrs);
       if (!a && !r) return '';
+      if (r && r.repeat) return ''; // done once already in this answer: shown there
       const mark = r ? (r.pending ? ' (confirm below)' : r.ok ? ' ✓' : ' ✗') : '';
       const label = r && r.label ? r.label : a ? describe(a) : 'An action';
       return `\n\n*${ICON[(r && r.action) || (a && a.action)] || '⚙️'} ${esc(label)}${mark}*\n\n`;
@@ -157,11 +158,12 @@
   // the model only sees its own "Opening …" and later says it worked even when it failed.
   function outcomeNote(results) {
     if (!Array.isArray(results) || !results.length) return '';
-    const lines = results.map((r) => {
+    const lines = results.filter((r) => !r.repeat).map((r) => {
       const what = r.label || r.action || 'action';
       if (r.pending) return `- ${what}: waiting for the user to confirm`;
       return r.ok ? `- ${what}: done${r.message ? ` (${r.message})` : ''}` : `- ${what}: FAILED (${r.message || 'no reason given'})`;
     });
+    if (!lines.length) return '';
     return `[What happened to the computer actions in your previous answer (reported by the app):\n${lines.join('\n')}\nIf one failed, it did not happen: never say it worked.]`;
   }
 

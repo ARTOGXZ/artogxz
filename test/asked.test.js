@@ -98,3 +98,14 @@ test('the note for the model goes only with a question about something it has a 
   for (const q of ['Is dark mode better for your eyes?', 'Does turning the wifi off save power?']) assert.ok(tempts(q), q);
   for (const q of ['What does inflation mean?', 'Turn on dark mode', 'What is open?']) assert.ok(!tempts(q), q);
 });
+
+test('a command that is only the nearest one is never carried out, even when the decision chose it', () => {
+  const chose = (action) => ({ decision: { next: 'action', action: { action } } });
+  assert.strictEqual(judge({ action: 'wifi', on: 'true' }, 'Turn on Bluetooth', chose('wifi')), 'no');
+  assert.strictEqual(judge({ action: 'wifi', on: 'true' }, 'Turn on Bluetooth'), 'no');
+  assert.strictEqual(judge({ action: 'dictate' }, 'Copy "See you at 6" to the clipboard', chose('dictate')), 'no');
+  assert.strictEqual(judge({ action: 'dark_mode', mode: 'on' }, 'Turn the brightness up', chose('dark_mode')), 'no');
+  assert.strictEqual(judge({ action: 'dark_mode', mode: 'on' }, 'Dim the screen with dark mode', chose('dark_mode')), 'yes');
+  assert.strictEqual(judge({ action: 'dictate' }, 'Write down what I say', chose('dictate')), 'yes');
+  assert.strictEqual(judge({ action: 'wifi', on: 'false' }, 'Turn the wifi and bluetooth off', chose('wifi')), 'yes');
+});

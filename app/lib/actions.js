@@ -721,7 +721,7 @@ function missedPrompt(question, answer) {
       role: 'system',
       content: 'You restate one computer action as JSON. Actions: open_app (name), open_file (path), timer (hours, minutes, seconds, label), '
         + 'remind (at as HH:MM or YYYY-MM-DD HH:MM, text; or app, or when="back", instead of at), cancel_timer (label), media (command), volume (level, or change, or mute), '
-        + 'shortcut (name), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat, device (device, command, value), open_url (url: a website the user named, such as https://www.youtube.com). '
+        + 'shortcut (name), copy (text: the exact words, as they stand in the conversation), wifi (on), dark_mode (mode), lock_screen, dictate, new_chat, device (device, command, value), open_url (url: a website the user named, such as https://www.youtube.com). '
         + 'The assistant said it would do something but did not write the command. Give the action the user asked for and the assistant said it was doing. '
         + 'If it is not clearly one of these actions, use {"action": "none"}.',
     },

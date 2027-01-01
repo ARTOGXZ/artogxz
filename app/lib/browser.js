@@ -20,7 +20,7 @@
 
 const EventEmitter = require('events');
 const crypto = require('crypto');
-const { agentCode, formatSnapshot } = require('./browser-page');
+const { resolve, agentCode, formatSnapshot } = require('./browser-page');
 const { BLOCKED } = require('./actions');
 
 const PARTITION = 'aeva-browser'; // no "persist:": nothing written to disk by Chromium
@@ -104,6 +104,7 @@ class AevaBrowser extends EventEmitter {
     this.nextDownload = 1;
     this.view = null;
     this.attached = false;
+    this.question = '';         // the user's message, for what it names on the page (main.js)
     this.snap = null;           // the last snapshot Aeva read: { id, url, title, elements }
     this.pending = new Map();   // clicks waiting for Confirm
     this.cookies = new Map();   // a copy of the session's cookies, to save
@@ -635,9 +636,9 @@ class AevaBrowser extends EventEmitter {
 
   async snapshot() {
     const lim = { maxText: 8000, maxElements: 120, ...this.limits() };
-    const s = await this.run('snapshot', { maxText: 8000, maxElements: lim.maxElements + 40 });
+    const s = await this.run('snapshot', { maxText: 8000, maxElements: 500 });
     this.snap = s;
-    return formatSnapshot(s, lim);
+    return formatSnapshot(s, { ...lim, question: this.question });
   }
 
   element(n) {
@@ -678,8 +679,8 @@ class AevaBrowser extends EventEmitter {
     // The rest use a number from the last snapshot.
     if (!this.snap) return fail('read the page first (browser_read): there are no numbers yet');
     if (this.snap.url !== wc.getURL()) { this.snap = null; return fail('the page changed since it was read: read it again (browser_read)'); }
-    const e = this.element(a.n);
-    if (!e) return fail(`there is no number ${a.n} on the page: read it again (browser_read)`);
+    const { e, error } = resolve(this.snap.elements, a.n, a.label);
+    if (error) return fail(error);
     // Secret fields: refused here, before anything runs in the page.
     if (e.secret) return fail(`number ${e.n} is a secret field (password, code or card). Only the user types into it: ask them to`);
     const at = { id: this.snap.id, n: e.n };

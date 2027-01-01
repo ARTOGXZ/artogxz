@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('pai', {
   learnedList: () => ipcRenderer.invoke('learned:list'),
   learnedRemove: (id) => ipcRenderer.invoke('learned:remove', id),
   captureScreen: () => ipcRenderer.invoke('screen:capture'),
+  screenAnswer: (id, how) => ipcRenderer.invoke('screen:answer', String(id), String(how)),
   showPoints: (req) => ipcRenderer.invoke('points:show', req),
   guide: (cmd) => ipcRenderer.invoke('guide:control', cmd),
   onGuide: on('guide'),

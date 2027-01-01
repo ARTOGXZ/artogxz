@@ -54,7 +54,7 @@ async function ask(win, text) {
 }
 
 (async () => {
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false, coolMode: true }));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false, coolMode: true, screenAccess: 'allow' }));
   const { app, win } = await launch();
   try {
     const model = () => win.evaluate(() => app.plan && app.plan.model.name);

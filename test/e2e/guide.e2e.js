@@ -21,7 +21,7 @@ for (const f of ['gemma-4-E4B-it-Q4_0.gguf', 'mmproj-gemma-4-E4B-it-Q8_0.gguf'])
 const engine = path.join(root, 'engine');
 fs.mkdirSync(engine);
 fs.writeFileSync(path.join(engine, 'llama-server'), `#!/bin/sh\nexec node "${path.join(REPO, 'test/fixtures/mock-llama-server.js')}" "$@"\n`, { mode: 0o755 });
-fs.writeFileSync(path.join(root, 'Aeva System', 'data', 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false, speakAnswers: false }));
+fs.writeFileSync(path.join(root, 'Aeva System', 'data', 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false, speakAnswers: false, screenAccess: 'allow' }));
 const idleFile = path.join(root, 'idle.txt');
 fs.writeFileSync(idleFile, '999');
 const ok = (m) => console.log(`ok - ${m}`);

@@ -71,13 +71,15 @@ const SEARCH_RULES = [
 // shortcuts: the names of the user's Shortcuts (Mac), for the shortcut action.
 // devices: [{ name, label, commands }] the user added in Settings → Devices (lib/devices).
 // linksInAeva: web pages open in Aeva's own browser pane (main.js), not the default browser.
-function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false) {
+// canLook: Aeva may look at the screen, or ask to (lib/screenaccess.js).
+function actionRules(platform, shortcuts = [], devices = [], linksInAeva = false, canLook = false) {
   const os = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[platform] || platform;
   const extra = [
     '<do action="copy" text="the text"/>  put text on the clipboard, for the user to paste (you cannot type into other apps)',
     platform !== 'win32' ? '<do action="wifi" on="false"/>  turn Wi-Fi off (on="true": on)' : '',
     '<do action="dark_mode" mode="on"/>  dark mode on, off or toggle',
     '<do action="lock_screen"/>  lock the screen',
+    canLook ? '<do action="screen_read"/>  look at the user\'s screen: write it and nothing after it, and the app gives you a picture of it (it asks the user first when it has to). Use it when the question is about something open in another app that you have not been shown ("reply to this message", "is this total right?"). Never for a question you can answer without seeing it, and not for a page in your own browser.' : '',
     '<do action="automation" kind="digest" topics="3D design, AR/VR, spatial design" time="08:00" days="every day" papers="true" mail_me="false"/>  set up something Aeva does by herself every day: kind="digest" = a digest of what is new on topics (papers="true" adds new research papers; mail_me="true" also mails it to the user); kind="mail" to="name@example.com" subject="…" text="what the mail should say" time="09:00" days="weekdays" = a mail sent on a schedule (only addresses the user gave). The user confirms it first. Only when the user asks to set up a new one: "give me my digest" or "where is today\'s digest" asks for one they already have (the app shows it), never a new automation. Routines (several steps on a phrase) are set up in Settings → Automations.',
     '<do action="new_chat"/>  start a new, empty chat in this window (when the user asks for a new chat, to start over or to clear the chat). Answer only "Starting a new chat." with the tag.',
     '<do action="dictate"/>  take a note by dictation: after your answer the app writes down everything the user says next, word for word, into a text file (Documents/Aeva Notes) and opens it; they finish by pausing or saying "stop". Use it when they ask you to take a note, take dictation, or type or write down what they say next. Answer only "Go ahead." with the tag.',
@@ -118,7 +120,7 @@ const MESSAGE_RULES = 'Drafting messages: when the user asks you to write, draft
 // Situation awareness (lib/situation.js): the [Situation] note in front of the question.
 const AWARE_RULE = 'The app may also add a [Situation] note: the app the user is in or just came from, what you did for them in the last half hour, when their next calendar event starts, the battery, whether they just came back to the computer, and the clipboard or a screenshot when they ask about those. '
   + 'Use it the way a good assistant who is in the room would: work out what "this", "it", "that", "again" or "here" mean from it (for example "close it" or "open that again" after you opened something, or "how do I do this" while they are in an app), fit the answer to what they are doing, and mention something from it only when it matters for this answer (a meeting starting soon, a low battery). '
-  + 'Don\'t recite the note or say you have it. It only lists app names, never what is in them: if you need to see what is in it, ask the user to say "look at my screen".';
+  + 'Don\'t recite the note or say you have it. It only lists app names, never what is in them: if you need to see what is in it, look at the screen if you have a command for that, or else ask the user to say "look at my screen".';
 
 // The chat model never gets the user's mail (the morning summary is made separately, in
 // lib/brief.js). Without this, a small model "finds" emails and makes up their details.
@@ -155,7 +157,7 @@ const BROWSER_RULES = [
 ].join('\n');
 
 // Kept identical between requests (no clock in it) so the engine can reuse its cache.
-function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false, aware = false, online = '' }) {
+function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, canAct = false, canCalendar = false, canBrowse = false, platform = process.platform, memoryBlock = '', preferences = '', shortcuts = [], devices = [], linksInAeva = false, aware = false, online = '', canLook = false }) {
   const id = hw.identity || {};
   const chip = id.chip || hw.cpuModel;
   const lines = [
@@ -172,7 +174,7 @@ function systemPrompt({ hw, plan, inputs, canPoint = false, canSearch = false, c
     NO_MAIL_RULE,
     'You have a voice: the app reads your answers aloud in a natural voice when the speaker button next to the message box is on, and always answers spoken questions out loud. Never say you cannot speak. If the user cannot hear you, tell them to turn on the speaker button next to the message box and check the volume.',
   ].filter(Boolean);
-  if (canAct) lines.push(actionRules(platform, shortcuts, devices, linksInAeva));
+  if (canAct) lines.push(actionRules(platform, shortcuts, devices, linksInAeva, canLook));
   if (canAct) lines.push(MESSAGE_RULES);
   if (canAct && canCalendar) lines.push(CALENDAR_RULES);
   if (canAct && canBrowse) lines.push(BROWSER_RULES);

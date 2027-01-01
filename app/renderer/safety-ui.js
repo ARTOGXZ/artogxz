@@ -18,7 +18,7 @@ async function resumeSafety() {
 }
 
 const SAFETY_WORDS = {
-  stopped: 'Stopped', resumed: 'Resumed', hostile: 'Found text written to command an AI',
+  stopped: 'Stopped', resumed: 'Resumed', hostile: 'Found text written to command an AI', looked: 'Looked at your screen', screenNo: 'Asked to look at your screen: not allowed',
   how: { button: 'with the button', words: 'by typing or saying it', keys: 'with the keys', menu: 'from the menu', phone: 'from a phone' },
   code: {
     stopped: 'Aeva was stopped', unknown: 'not an action she knows', locked: 'the screen was locked', tooMany: 'too many actions in a minute',

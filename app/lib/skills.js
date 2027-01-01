@@ -26,7 +26,7 @@ const MAX_SKILLS = 30;
 // The computer commands a skill may be allowed (lib/actions.js and dotags.js).
 const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
   'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'automation', 'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
-  'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git'];
+  'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git', 'screen_read'];
 // How closely a question must match a skill (0 to 1). Measured with the real note-search model:
 // tools/measure-skills.js, README "Skills". The lowest value, in steps of 0.01, at which no test
 // question got a wrong skill, with example user skills added too. Most questions that fit are still missed, which matters less than

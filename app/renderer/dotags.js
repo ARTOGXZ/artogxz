@@ -13,7 +13,7 @@
   const ACTIONS = ['open_app', 'open_url', 'open_file', 'find_file', 'timer', 'remind', 'cancel_timer', 'media', 'volume',
     'shortcut', 'copy', 'wifi', 'dark_mode', 'lock_screen', 'dictate', 'new_chat', 'device', 'automation',
     'calendar_list', 'calendar_add', 'calendar_move', 'calendar_delete',
-    'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git'];
+    'browser_open', 'browser_read', 'browser_click', 'browser_type', 'browser_select', 'browser_scroll', 'browser_back', 'git', 'screen_read'];
   const LOOKUPS = ['find_file', 'calendar_list', 'git'];
   // Calendar changes are never carried out straight away: the user confirms each one.
   const CONFIRM = ['calendar_add', 'calendar_move', 'calendar_delete'];
@@ -112,6 +112,7 @@
       case 'automation': return a.kind === 'mail' ? `Set up a scheduled mail${a.time ? ` at ${a.time}` : ''}` : a.kind === 'digest' ? `Set up a digest${a.time ? ` at ${a.time}` : ''}` : 'Set up an automation';
       case 'browser_open': return `Open ${String(a.url || '').replace(/^https?:\/\//, '').slice(0, 60)} in the browser`;
       case 'browser_read': return 'Read the page';
+      case 'screen_read': return 'Look at your screen';
       case 'browser_click': return `Click number ${a.n || '?'}${a.label ? ` (${String(a.label).slice(0, 40)})` : ''}`;
       case 'browser_type': return `Type into number ${a.n || '?'}${a.text != null ? `: “${String(a.text).slice(0, 40)}${String(a.text).length > 40 ? '…' : ''}”` : ''}`;
       case 'browser_select': return `Choose “${String(a.option || '').slice(0, 40)}” in number ${a.n || '?'}`;
@@ -131,7 +132,7 @@
   const ICON = { open_app: '🚀', open_url: '🌐', open_file: '📄', find_file: '🔍', timer: '⏱', remind: '⏰', cancel_timer: '⏱', media: '🎵', volume: '🔊',
     calendar_list: '📅', calendar_add: '📅', calendar_move: '📅', calendar_delete: '📅',
     browser_open: '🧭', browser_read: '🧭', browser_click: '👆', browser_type: '⌨️', browser_select: '🧭', browser_scroll: '🧭', browser_back: '🧭',
-    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺', automation: '⏰', git: '🌿' };
+    shortcut: '⚡', copy: '📋', wifi: '📶', dark_mode: '🌓', lock_screen: '🔒', dictate: '📝', new_chat: '🆕', device: '📺', automation: '⏰', git: '🌿', screen_read: '👁' };
   const esc = (s) => String(s).replace(/([\\[\]*_`<>])/g, '\\$1');
 
   // results: what happened to each action, in order (after the answer is done).

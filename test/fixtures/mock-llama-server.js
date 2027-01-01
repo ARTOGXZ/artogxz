@@ -417,6 +417,7 @@ http.createServer((req, res) => {
         if (/text in what you just read is written to command an AI/.test(said) && /set a timer for 3 minutes\s*$/i.test(said)) text = 'Timer set. <do action="timer" minutes="3" label="Tea"/>';
         // A command nobody asked for, as a small model adds to a plain question (lib/asked.js).
         if (/kitchen timers/i.test(asked)) text = 'They split the work into sessions. <do action="timer" minutes="25" label="Study"/>';
+        if (/^reply to the message/i.test(asked)) text = '<do action="screen_read"/>';
         if (/^take a note/i.test(asked)) text = 'Go ahead. <do action="dictate"/>';
         // Devices: only when the system prompt lists them.
         if (/action="device"/.test(r.messages[0].content)) {
@@ -443,6 +444,9 @@ http.createServer((req, res) => {
           else if (/count up/i.test(all) && !stopped) text = `Next. <do action="timer" minutes="${Number(step[1]) + 5}" label="C${step[1]}"/>`;
           else if (/open \w+ and \w+/i.test(all) && step[1] === '1') text = `And the next. <do action="open_app" name="${all.match(/open \w+ and (\w+)/i)[1]}"/>`;
           else text = `Finished (step ${step[1]}: ${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting'}${stopped ? '; stopped' : ''}).${stopped ? ' <do action="timer" minutes="9" label="After"/>' : ''}`;
+          // After a look at the screen (lib/screenaccess.js): whether the picture came.
+          const shown = r.messages[r.messages.length - 1].content;
+          if (/Look at your screen: /.test(said)) text = Array.isArray(shown) && shown.some((p) => p.type === 'image_url') ? 'I read the message on your screen.' : `I could not look: ${(said.match(/FAILED \(([^)]*)/) || [])[1]}`;
         }
         // The linked git project (lib/git.js): find the code, open the file, change it in Work; commit.
         { const all = JSON.stringify(r.messages);

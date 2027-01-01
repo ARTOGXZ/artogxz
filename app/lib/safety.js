@@ -18,7 +18,7 @@
 //   change  opens something, or changes something outside Aeva
 //   commit  sends, books, saves for good
 const LEVEL = {
-  find_file: 'look', calendar_list: 'look', browser_read: 'look', browser_scroll: 'look', git: 'look',
+  find_file: 'look', calendar_list: 'look', browser_read: 'look', browser_scroll: 'look', git: 'look', screen_read: 'look',
   timer: 'small', remind: 'small', cancel_timer: 'small', media: 'small', volume: 'small', dark_mode: 'small',
   lock_screen: 'small', dictate: 'small', new_chat: 'small', browser_back: 'small', device: 'small',
   open_app: 'change', open_url: 'change', open_file: 'change', shortcut: 'change', copy: 'change', wifi: 'change', automation: 'change',
@@ -30,7 +30,7 @@ const WHILE_LOCKED = ['timer', 'remind', 'cancel_timer', 'media', 'volume', 'loc
 // What the user set up to run by itself goes on while the screen is locked.
 const BY_ITSELF = ['routine', 'automation'];
 // After Aeva has read something from outside, what it says could end up in these.
-const ASK_AFTER_OUTSIDE = ['copy', 'wifi'];
+const ASK_AFTER_OUTSIDE = ['copy', 'wifi', 'screen_read'];
 // The window carries these out by itself, so they can't wait for a Confirm.
 const CANT_WAIT = ['new_chat', 'dictate'];
 const ON_PAGE = ['browser_click', 'browser_type', 'browser_select'];
@@ -93,7 +93,7 @@ class Safety {
     if (this.isStopped && source !== 'undo') return no('stopped');
     if (locked && !BY_ITSELF.includes(source) && !WHILE_LOCKED.includes(action)) return no('locked');
     if (hostile && source === 'chat' && ON_PAGE.includes(action)) return no('hostilePage');
-    if (hostile && source === 'chat' && CANT_WAIT.includes(action)) return no('hostile');
+    if (hostile && source === 'chat' && (CANT_WAIT.includes(action) || action === 'screen_read')) return no('hostile');
     if (level !== 'look') {
       const t = this.now();
       this.times = this.times.filter((x) => t - x < WINDOW_MS);

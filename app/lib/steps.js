@@ -20,6 +20,33 @@ function signature(a) {
   return JSON.stringify(Object.keys(a).sort().map((k) => [k, String(a[k]).trim().toLowerCase()]));
 }
 
+// The same thing once more, written differently: the app sets the timer before the answer, and the
+// model then writes it again with a name of its own ("3-minute timer"). words: the user's message;
+// two timers of the same length, or two reminders at the same time, only when it names both.
+const plain = (s) => String(s == null ? '' : s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const NUMBER = (v) => Number(v) || 0;
+function sameThing(a, b, words = '') {
+  if (!a || !b || a.action !== b.action) return false;
+  if (signature(a) === signature(b)) return true;
+  const said = ` ${plain(words)} `;
+  const bothNamed = (x, y) => plain(x) !== plain(y) && [x, y].every((t) => plain(t) && said.includes(` ${plain(t)} `));
+  if (a.action === 'timer') {
+    const length = (t) => NUMBER(t.hours) * 3600 + NUMBER(t.minutes) * 60 + NUMBER(t.seconds);
+    return length(a) > 0 && length(a) === length(b) && !bothNamed(a.label, b.label);
+  }
+  if (a.action === 'remind') {
+    const time = (t) => (String(t.at || '').match(/(\d{1,2}:\d{2})\s*$/) || [])[1];
+    const day = (t) => (String(t.at || '').match(/^\d{4}-\d{2}-\d{2}/) || [])[0];
+    const moment = (t) => `${plain(t.app)}|${plain(t.when)}`;
+    if (!time(a) && !time(b)) return moment(a) === moment(b) && !bothNamed(a.text, b.text);
+    if (!time(a) || !time(b)) return false;
+    return NUMBER(String(time(a)).replace(':', '')) === NUMBER(String(time(b)).replace(':', ''))
+      && (!day(a) || !day(b) || day(a) === day(b)) && !bothNamed(a.text, b.text);
+  }
+  if (a.action === 'copy') return plain(a.text) === plain(b.text);
+  return false;
+}
+
 class StepRunner {
   // perform(action) -> Promise<{ action, label, ok, pending?, message, note? }>; note: extra
   //   text for the model (a file list, calendar events).
@@ -27,10 +54,11 @@ class StepRunner {
   // describe(action) -> a short label.
   // repeatable(action): true for commands that may be written again with the same settings
   //   (the browser's "read the page", "scroll", "click number 3" on a page that changed).
-  constructor({ perform, allows = () => '', describe = (a) => (a && a.action) || 'An action', max = MAX_STEPS, maxFailures = MAX_FAILURES, repeatable = () => false } = {}) {
-    Object.assign(this, { perform, allows, describe, max, maxFailures, repeatable });
+  constructor({ perform, allows = () => '', describe = (a) => (a && a.action) || 'An action', max = MAX_STEPS, maxFailures = MAX_FAILURES, repeatable = () => false, words = () => '' } = {}) {
+    Object.assign(this, { perform, allows, describe, max, maxFailures, repeatable, words });
     this.results = [];
     this.seen = new Set();
+    this.carriedOut = [];  // commands that worked, or wait for Confirm
     this.steps = 0;      // commands carried out (or prepared for Confirm)
     this.failures = 0;
     this.repeats = 0;
@@ -38,6 +66,9 @@ class StepRunner {
   }
 
   get canAct() { return !this.stopped; }
+
+  // Whether this was done (or prepared for Confirm) in this answer already.
+  didAlready(action) { return Boolean(action) && !this.repeatable(action) && this.carriedOut.some((a) => sameThing(a, action, this.words())); }
 
   stop(why) { if (!this.stopped) this.stopped = why; }
 
@@ -55,6 +86,7 @@ class StepRunner {
     if (this.stopped) result = refuse(`not done: ${this.stopped}`, 'none');
     else if (signal && signal.aborted) { this.stop('stopped by you'); result = refuse('not done: stopped by you', 'none'); }
     else if (!action) result = refuse('the request was not understood');
+    else if (this.didAlready(action)) result = { ...refuse('already done in this answer, so not repeated', 'repeat'), repeat: true };
     else if (this.seen.has(signature(action)) && !this.repeatable(action)) result = refuse('already done in this answer, so not repeated', 'repeat');
     else if (this.steps >= this.max) { this.stop(`the limit of ${this.max} steps was reached`); result = refuse(`not done: ${this.stopped}`, 'none'); }
     else {
@@ -69,6 +101,7 @@ class StepRunner {
           result = { action: action.action, label: r.label || label, ok: Boolean(r.ok), message: r.message || '' };
           for (const k of ['pending', 'confirmId', 'confirmText', 'unasked']) if (r[k] != null) result[k] = r[k];
           if (!result.ok && !result.pending) this.failures++;
+          else this.carriedOut.push(action);
         } catch (err) {
           result = refuse(err.message || 'it failed');
         }
@@ -84,7 +117,8 @@ class StepRunner {
   // What the model reads after a step.
   note(r, extra = '') {
     const n = this.results.length;
-    const outcome = r.pending ? `prepared, waiting for the user to press Confirm. It is NOT done yet; say it needs their confirmation and don't write it again`
+    const outcome = r.repeat ? 'this was carried out (or prepared for Confirm) already in this answer, so it was not done a second time. Nothing failed; don\'t mention it'
+      : r.pending ? `prepared, waiting for the user to press Confirm. It is NOT done yet; say it needs their confirmation and don't write it again`
       : r.ok ? `done${r.message ? ` (${r.message})` : ''}`
         : `FAILED (${r.message || 'no reason given'}). It did not happen`;
     const lines = [`[Step ${n} result, added by the app: ${r.label}: ${outcome}.]`];
@@ -116,4 +150,4 @@ function deviceAsksFirst({ privateData, searches, outsideInQuestion }) {
   return Boolean(privateData || searches > 0 || outsideInQuestion);
 }
 
-module.exports = { StepRunner, signature, hasOutsideContent, deviceAsksFirst, MAX_STEPS, MAX_FAILURES };
+module.exports = { StepRunner, signature, sameThing, hasOutsideContent, deviceAsksFirst, MAX_STEPS, MAX_FAILURES };

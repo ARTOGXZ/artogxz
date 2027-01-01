@@ -69,8 +69,11 @@ function parseWinBattery(out) {
 
 // The question is about the clipboard: "summarise what I copied", "translate my clipboard".
 const CLIPBOARD_RE = /\b(clip ?board|paste ?board|(i('ve| have)?|i just|just) copied|copied text|the text i copied|what('s| is| i) copied)\b/i;
+// Only as the place to put something ("copy this to the clipboard"): what is on it now isn't asked
+// about, so it isn't read (reading it also made the copy wait for Confirm, as outside content).
+const TO_CLIPBOARD_RE = /(?<!\b(?:i|i've|i have|did i|have i) (?:just )?)\b(copy|put|place|save|add|send)\b([^?]*?)\b(?:to|on|onto|in|into) (?:the |my |your )?(?:clip ?board|paste ?board)\b/gi;
 function refersToClipboard(text) {
-  return CLIPBOARD_RE.test(String(text || ''));
+  return CLIPBOARD_RE.test(String(text || '').replace(/[\u2018\u2019]/g, "'").replace(TO_CLIPBOARD_RE, '$1$2'));
 }
 
 // The question is about what is on the screen: "what's on my screen", "look at this",

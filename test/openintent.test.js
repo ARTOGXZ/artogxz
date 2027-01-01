@@ -52,8 +52,8 @@ test('a missed command: asked for, and the answer claims it (the self-test case)
   assert.ok(!claimsAction('You can change it in the settings app.'));
 });
 
-test('restated commands never include links, files, browser commands or copy', () => {
-  for (const a of ['open_url', 'open_file', 'copy', 'browser_open', 'browser_type', 'browser_click']) assert.ok(!RESTATABLE.includes(a), a);
+test('restated commands never include links, files or browser commands', () => {
+  for (const a of ['open_url', 'open_file', 'browser_open', 'browser_type', 'browser_click']) assert.ok(!RESTATABLE.includes(a), a);
   const m = missedPrompt('Open Safari.', 'Opening Safari.');
   assert.match(m[1].content, /The user asked: Open Safari\./);
   assert.deepStrictEqual(fromJson('{"action":"open_app","name":"Safari"}'), { action: 'open_app', name: 'Safari' });
@@ -97,4 +97,10 @@ test('the prompt: no browser app unless named; Calculator, not Safari, as the ap
   assert.doesNotMatch(rules, /Only these exist/);
   assert.doesNotMatch(rules, /open_app" name="Safari"/);
   assert.match(rules, /Don't open Safari, Chrome or another browser app unless the user names that app/);
+});
+
+const { claimsDone } = require('../app/lib/openintent');
+test('an answer that says it is done, told from one that offers, explains or says it can\'t', () => {
+  for (const a of ['I’ve set a 3 minute timer.', 'Timer set for 3 minutes.', 'Copied to your clipboard.', 'I have clicked Norway.', 'Done.']) assert.ok(claimsDone(a), a);
+  for (const a of ['I can\'t turn Bluetooth on.', 'You could set a timer.', 'It wasn\'t copied to the clipboard.', 'Here is a haiku.', 'The timer has not been set.']) assert.ok(!claimsDone(a), a);
 });

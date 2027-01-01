@@ -29,7 +29,6 @@ test('decision: unusable or not allowed commands fall back to answering', () => 
 test('decision: the format only offers what is allowed, and the prompt carries the context', () => {
   assert.deepStrictEqual(D.schema({ canAct: false, canSearch: true }).properties.next.enum, ['answer', 'search']);
   assert.deepStrictEqual(D.schema({ canAct: true, canSearch: false }).properties.next.enum, ['answer', 'action']);
-  assert.ok(!D.schema({ canAct: true }).properties.action.properties.action.enum.includes('copy'));
   const m = D.prompt('turn on the lights', [{ role: 'assistant', text: 'Hi' }], { today: '2026-12-06', time: '19:31', canAct: true, canSearch: true, linksInAeva: true,
     shortcuts: ['Focus'], devices: [{ name: 'Living room', label: 'Philips Hue', commands: ['power', 'brightness'] }], browser: { url: 'https://www.google.com/maps', title: 'Maps' } });
   // What changes each time goes with the message, so the instructions stay the same (cached).
@@ -104,4 +103,22 @@ test('decision: the second look at a picked skill', () => {
   assert.deepStrictEqual(Object.keys(D.CHECK_SCHEMA.properties), ['fits']);
   assert.strictEqual(D.parseCheck('{"fits":"yes"}'), true);
   for (const t of ['{"fits":"no"}', '{"fits":true}', '{}', 'null', 'yes', '']) assert.strictEqual(D.parseCheck(t), false, t);
+});
+
+test('decision: copy only for words that stand in the message, as the user wrote them', () => {
+  const q = 'Copy “Meeting moved  to 4 pm” to the clipboard';
+  const p = (text, question = q) => D.parse(JSON.stringify({ next: 'action', action: { action: 'copy', text } }), { question });
+  assert.deepStrictEqual(p('Meeting moved  to 4 pm').action, { action: 'copy', text: 'Meeting moved  to 4 pm' });
+  assert.strictEqual(p("don't", 'copy don’t to the clipboard').action.text, 'don’t');
+  for (const [t, x] of [['Meeting moved to 5 pm'], ['Rain falls softly', 'write a haiku and copy it'], [''], [q], ['x', '']]) assert.strictEqual(p(t, x).next, 'answer', t);
+  assert.ok(D.PLANNABLE.includes('copy'));
+  assert.match(D.prompt('x', [], { canAct: true })[0].content, /"action":"copy","text":"Back at 5"/);
+});
+
+test('decision: not Wi-Fi for Bluetooth, not dictation for copying', () => {
+  const p = (action, question) => D.parse(JSON.stringify({ next: 'action', action }), { question }).next;
+  assert.strictEqual(p({ action: 'wifi', on: 'true' }, 'Turn on Bluetooth'), 'answer');
+  assert.strictEqual(p({ action: 'wifi', on: 'false' }, 'Turn off Bluetooth and Wi-Fi'), 'action');
+  assert.strictEqual(p({ action: 'dictate' }, 'Copy "Back at 5" to the clipboard'), 'answer');
+  assert.strictEqual(p({ action: 'dictate' }, 'Take a note'), 'action');
 });

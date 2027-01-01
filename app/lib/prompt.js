@@ -144,7 +144,7 @@ const BROWSER_RULES = [
   '<do action="browser_read"/>  read the page: you get its text and a numbered list of fields, buttons and links',
   '<do action="browser_type" n="3" text="Jane Doe"/>  type into text field number 3 (replaces what is there)',
   '<do action="browser_select" n="5" option="India"/>  choose an option in list number 5',
-  '<do action="browser_click" n="7"/>  click button or link number 7',
+  '<do action="browser_click" n="7" label="Contact us"/>  click button or link number 7; label: its name in the list',
   '<do action="browser_scroll" direction="down"/>  scroll down (or up) to see more',
   '<do action="browser_back"/>  go back a page',
   'Each answer is told what the pane shows now ([Browser] in the message); when the question is about that page, the app reads it for you first. '

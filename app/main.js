@@ -66,7 +66,7 @@ const SafetyStop = require('./renderer/safetystop');
 const MessageTagsLib = require('./renderer/messagetags');
 const ToolCalls = require('./lib/toolcalls');
 const { Actions, ASK_FIRST, ACTION_SCHEMA, repairPrompt, missedPrompt, fromJson, momentReminder, BLOCKED: ACTION_BLOCKED } = require('./lib/actions');
-const { pickLink, asksAction, claimsAction, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
+const { pickLink, asksAction, claimsAction, claimsDone, RESTATABLE, isBrowserApp, siteNamedIn, namedBrowser } = require('./lib/openintent');
 const Decide = require('./lib/decide');
 const Benchmark = require('./lib/benchmark');
 const BrowserIntent = require('./lib/browserintent');
@@ -3436,6 +3436,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       max: canBrowse ? 16 : MAX_STEPS,
       repeatable: (a) => ['browser_read', 'browser_scroll', 'browser_back', 'browser_click'].includes(a.action),
       describe: (a) => DoTags.describe(a),
+      words: () => askedWords(),
       allows: (a) => (Skills.allows(limitTo, a.action) ? '' : `not allowed in the skill “${limitTo.name}”`),
       perform: async (a) => {
         // A command that changes something here runs only if the user asked for it (lib/asked.js):
@@ -3795,6 +3796,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     }
     let preface = ''; // the tags the app wrote at the start of the answer (a page read, a search)
     let prefaceSteps = 0;
+    browser.question = questionText.slice(0, 600);
     const realQuestion = questionText !== 'Answer the question in this voice message.' ? questionText : '';
     // A question about the page in the browser ("summarize this", "click the first video"): the
     // app reads it first, so the model answers from the page instead of from memory.
@@ -4060,7 +4062,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       // Not a link: "Opening Safari." with no tag. The model restates the command it meant.
       const missed = url || Asked.onlyAsks(askedWords()) ? null : await missedAction(questionText, full, controller.signal);
       const a = url ? { action: 'open_url', url } : missed;
-      if (a) {
+      // Not what the app did before the answer already ("Timer set for 3 minutes." after setting it).
+      if (a && !runner.didAlready(a)) {
         const { result } = await runner.step(a, { signal: controller.signal });
         if (local && !result.pending) did(a, result, 'chat');
         console.log(`[actions] the answer wrote no command; the app did it from ${url ? 'the link' : 'the answer'}: ${a.action}: ${result.pending ? 'waiting for Confirm' : result.ok ? 'ok' : 'failed'}`);
@@ -4073,6 +4076,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     if (canAct) {
       const tags = [...full.matchAll(doTag())];
       actionResults = [...runner.results, ...runner.leftover(tags.slice(runner.results.length).map((m) => DoTags.toAction(m[1])))];
+      // "I've set a timer", and no command was carried out or even tried: the user is told.
+      if (!actionResults.some((r) => !r.unasked) && !fileResults.length && !memActions.length && !full.includes('```')
+        && (asksAction(askedWords()) || /\b(click|press|type|fill)\b/i.test(askedWords())) && !Asked.onlyAsks(askedWords()) && claimsDone(full)) {
+        console.log('[actions] the answer says something was done, but no command was carried out');
+        actionResults.push({ action: '', label: 'Nothing was done', ok: false, message: 'Aeva said it was, but carried out no command. Ask again' });
+      }
       if (runner.stopped) console.log(`[steps] stopped: ${runner.stopped}`);
     }
     // Templates and skills it drafted: shown for the user to save or not.
@@ -4420,7 +4429,7 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
     console.log(`[decide] could not decide first: ${err.message}`);
     return { next: 'answer', query: '', action: null, skill: '' };
   }
-  const d = Decide.parse(text, { canAct, canSearch, skills: offer.map((x) => x.id) });
+  const d = Decide.parse(text, { canAct, canSearch, skills: offer.map((x) => x.id), question });
   // The picked skill is looked at once more by itself; no clear yes, no skill.
   if (d.skill && !(await skillFits(question, offer.find((x) => x.id === d.skill), recent, signal))) Object.assign(d, { skill: '', skillRefused: true });
   return d;
@@ -4448,7 +4457,7 @@ async function skillFits(question, skill, recent, signal) {
 
 // A command the answer said it was doing but didn't write (small models do this): only when
 // the user asked for one and the answer claims it. The model restates it in a fixed JSON
-// format; open_url, browser commands and copy are never taken from this (see RESTATABLE).
+// format; open_url (but for a site the user named) and browser commands are never taken from this (see RESTATABLE).
 async function missedAction(question, answer, signal) {
   if (!asksAction(question) || !claimsAction(answer)) return null;
   let text = '';
@@ -4467,6 +4476,8 @@ async function missedAction(question, answer, signal) {
   // "Opening Safari" for "open the browser": Aeva's browser (main.js perform turns it into the pane).
   if (a && a.action === 'open_app' && isBrowserApp(a.name) && (/\b(browser|web|internet)\b/i.test(question) || namedBrowser(question))) return a;
   if (!a || !RESTATABLE.includes(a.action)) return null;
+  // Only words that stand in the question or the answer, never ones made up on the way.
+  if (a.action === 'copy') { a.text = Decide.fromMessage(a.text, question) || Decide.fromMessage(a.text, answer); if (!a.text) return null; }
   // An app only by a name the user said ("open it" must not become an app called "it").
   if (a.action === 'open_app' && !new RegExp(`\\b${String(a.name || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(question)) return null;
   return a;

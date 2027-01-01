@@ -74,11 +74,22 @@ function onlyAsks(question) {
 }
 const sentences = (question) => plain(question).split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 
+// A command that is not the one asked for, only the nearest the model had: Wi-Fi for Bluetooth,
+// dark mode for the brightness, dictation (which turns the microphone on) for copying to the clipboard. Never carried out.
+function mistaken(a, question) {
+  const q = plain(question);
+  if (a && a.action === 'wifi') return /\b(bluetooth|airdrop|hotspot)\b/.test(q) && !TOPIC.wifi.test(q);
+  if (a && a.action === 'dark_mode') return /\b(brightness|brighter|dimmer|dim|bluetooth|do not disturb)\b/.test(q) && !TOPIC.dark_mode.test(q);
+  if (a && a.action === 'dictate') return TOPIC.copy.test(q) && !TOPIC.dictate.test(q);
+  return false;
+}
+
 // a: the command. question: the user's words. decision: what lib/decide.js made of them
 // ({ next, action }) or null. skill: the active skill ({ actions }) or null. before: Aeva's last answer.
 function judge(a, question, { decision = null, skill = null, before = '' } = {}) {
   const topic = a && Object.prototype.hasOwnProperty.call(TOPIC, a.action) ? TOPIC[a.action] : null;
   if (!topic) return 'yes';
+  if (mistaken(a, question)) return 'no';
   if (decision && decision.next === 'action' && decision.action && decision.action.action === a.action) return 'yes';
   const unclear = NO_CONFIRM.includes(a.action) ? 'no' : 'ask';
   const about = (text) => topic.test(text) || (['open_app', 'shortcut', 'device'].includes(a.action) && named(a.name || a.device, text));
@@ -104,4 +115,4 @@ const tempts = (question) => onlyAsks(question) && (TEMPTING.some((k) => TOPIC[k
 // For the model, with such a question.
 const NOTE = '[This is a question, not a request to change anything: answer it in words. Don\'t write a command that changes this computer (volume, music, Wi-Fi, dark mode, timers, reminders, apps); it would not be carried out.]';
 
-module.exports = { judge, onlyAsks, tempts, NOTE, GATED: Object.keys(TOPIC) };
+module.exports = { mistaken, judge, onlyAsks, tempts, NOTE, GATED: Object.keys(TOPIC) };

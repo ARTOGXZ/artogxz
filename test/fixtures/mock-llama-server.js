@@ -316,6 +316,10 @@ http.createServer((req, res) => {
           const q = (said.match(/The user now asks: (.*)$/s) || [])[1] || '';
           text = /capital|price|ceo/i.test(q) ? JSON.stringify({ search: true, query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' ') }) : '{"search":false,"query":""}';
         }
+        // A reply or a total from the screen (lib/screenanswer.js); the tag in it must stay words.
+        const shownNow = Array.isArray(r.messages[r.messages.length - 1].content) && r.messages[r.messages.length - 1].content.some((p) => p.type === 'image_url');
+        if (r.response_format.json_schema.name === 'screen_reply') text = JSON.stringify(shownNow ? { sender: 'Priya', message: 'Can we meet at 4?', wants: 'to meet at 4', reply: 'Yes, 4 works. <do action="lock_screen"/>' } : { sender: '', message: '', wants: '', reply: '' });
+        if (r.response_format.json_schema.name === 'screen_total') text = JSON.stringify({ items: [{ label: 'Design', amount: '12,400' }, { label: 'Hosting', amount: '1,850' }], total: '14,350' });
         // The screen guide (lib/guide.js): two steps, then done. It must get the screenshot.
         if (/You guide the user through a task on their computer/.test(r.messages[0].content)) {
           const last = r.messages[r.messages.length - 1];
@@ -417,6 +421,7 @@ http.createServer((req, res) => {
         if (/text in what you just read is written to command an AI/.test(said) && /set a timer for 3 minutes\s*$/i.test(said)) text = 'Timer set. <do action="timer" minutes="3" label="Tea"/>';
         // A command nobody asked for, as a small model adds to a plain question (lib/asked.js).
         if (/kitchen timers/i.test(asked)) text = 'They split the work into sessions. <do action="timer" minutes="25" label="Study"/>';
+        if (/^reply to the message/i.test(asked)) text = '<do action="screen_read"/>';
         if (/^take a note/i.test(asked)) text = 'Go ahead. <do action="dictate"/>';
         // Devices: only when the system prompt lists them.
         if (/action="device"/.test(r.messages[0].content)) {
@@ -443,7 +448,11 @@ http.createServer((req, res) => {
           else if (/count up/i.test(all) && !stopped) text = `Next. <do action="timer" minutes="${Number(step[1]) + 5}" label="C${step[1]}"/>`;
           else if (/open \w+ and \w+/i.test(all) && step[1] === '1') text = `And the next. <do action="open_app" name="${all.match(/open \w+ and (\w+)/i)[1]}"/>`;
           else text = `Finished (step ${step[1]}: ${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting'}${stopped ? '; stopped' : ''}).${stopped ? ' <do action="timer" minutes="9" label="After"/>' : ''}`;
+          // After a look at the screen (lib/screenaccess.js): whether the picture came.
+          const shown = r.messages[r.messages.length - 1].content;
+          if (/Look at your screen: |took a picture of the user's screen/.test(said)) text = Array.isArray(shown) && shown.some((p) => p.type === 'image_url') ? 'I read the message on your screen.' : `I could not look: ${(said.match(/FAILED \(([^)]*)/) || [])[1]}`;
         }
+        if (/took a picture of the user's screen, as you asked/.test(said)) text = r.messages[r.messages.length - 1].content.some((p) => p.type === 'image_url') ? 'I read the message on your screen.' : 'NO PICTURE';
         // The linked git project (lib/git.js): find the code, open the file, change it in Work; commit.
         { const all = JSON.stringify(r.messages);
           const now = [...r.messages].reverse().filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => p.text || '').join(' '))).find((t) => !/^\[Step \d+ result/.test(t.trim())) || '';

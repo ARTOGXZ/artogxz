@@ -15,10 +15,11 @@ const { mistaken } = require('./asked');
 // browser clicks or typing (they need the page; the model does those in its answer). copy only for
 // words that are in the message itself (fromMessage): without it in the list, "copy … to the
 // clipboard" became the nearest thing there, dictation, and the microphone came on.
-const PLANNABLE = ['open_app', 'open_url', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'copy', 'dictate', 'new_chat', 'device'];
+const PLANNABLE = ['open_app', 'open_url', 'timer', 'remind', 'cancel_timer', 'media', 'volume', 'shortcut', 'wifi', 'dark_mode', 'lock_screen', 'copy', 'dictate', 'new_chat', 'device', 'screen_read'];
 
 // skills: [{ id, name, when }] the model may pick one of for the answer (adds a "skill" field).
-function schema({ canAct, canSearch, skills = [], encyclopedia = false }) {
+// canLook: Aeva may look at the screen, or ask to (lib/screenaccess.js).
+function schema({ canAct, canSearch, skills = [], encyclopedia = false, canLook = false }) {
   const next = ['answer'];
   if (canSearch) next.push('search');
   if (canAct) next.push('action');
@@ -30,7 +31,7 @@ function schema({ canAct, canSearch, skills = [], encyclopedia = false }) {
       action: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: [...PLANNABLE, 'none'] },
+          action: { type: 'string', enum: [...PLANNABLE.filter((a) => canLook || a !== 'screen_read'), 'none'] },
           name: { type: 'string', maxLength: 60 },
           url: { type: 'string', maxLength: 400 },
           hours: { type: 'integer', minimum: 0, maximum: 24 },
@@ -101,6 +102,7 @@ function prompt(question, recent = [], ctx = {}) {
     lines.push('- media: media = play, pause, toggle, next or previous (music). volume: level 0-100, or change up/down, or mute true/false.');
     lines.push('- wifi: on true/false. dark_mode: mode on/off/toggle. lock_screen. new_chat (start a new, empty chat). dictate (listen to the microphone and write down what the user says next: only when they ask to take a note or to write down what they say).');
     lines.push('- copy: text = the words to put on the clipboard, exactly as they stand in the message. When the text still has to be written, or is from earlier in the conversation, choose "answer": it is copied with the answer.');
+    if (ctx.canLook) lines.push('- screen_read: take a picture of the user\'s screen and answer from it. Choose it when the message points at something in front of the user in another app (this message, this total, the error, the form I have open) that is not written in the message or the earlier conversation. Not when Aeva\'s own browser shows it, and not for a question that can be answered without seeing anything.');
     lines.push('Nothing else can be switched: Bluetooth, brightness, Do Not Disturb and the like are "answer"' + (ctx.shortcuts && ctx.shortcuts.length ? ', unless one of the user\'s Shortcuts is for it' : '') + '. wifi is only for Wi-Fi.');
     if (ctx.shortcuts && ctx.shortcuts.length) lines.push(`- shortcut: name, exactly one of the user's Shortcuts: ${ctx.shortcuts.slice(0, 30).map((s) => JSON.stringify(s)).join(', ')}.`);
     if (ctx.devices && ctx.devices.length) lines.push(`- device: device (exact name), device_command, value, target (a Hue room or light). The user's devices: ${ctx.devices.map((d) => `${JSON.stringify(d.name)} (${d.label}: ${d.commands.join(', ')})`).join('; ')}. Values: power on|off|toggle; input hdmi1..4; volume up|down|mute|unmute; brightness 0-100; color a name or #rrggbb; warmth warm|neutral|cool.`);
@@ -122,6 +124,7 @@ function prompt(question, recent = [], ctx = {}) {
     ex.push('"Turn Bluetooth off." -> {"next":"answer"}');
     ex.push('"Open Calculator." -> {"next":"action","action":{"action":"open_app","name":"Calculator"}}');
     if (ctx.linksInAeva) ex.push('"Open YouTube." -> {"next":"action","action":{"action":"open_url","url":"https://www.youtube.com"}}');
+    if (ctx.canLook) ex.push('"Reply to this message for me." (no message given) -> {"next":"action","action":{"action":"screen_read"}}', '"Make this sentence shorter: We will be there at around nine." -> {"next":"answer"}');
     ex.push('"How do I set a timer on my phone?" -> {"next":"answer"}');
   }
   lines.push(ex.join('\n'));
@@ -147,7 +150,7 @@ function prompt(question, recent = [], ctx = {}) {
 
 // The JSON -> { next, query, action } with action as the app's own action object (or null).
 // skills: the ids it could pick; out.skill is one of them or ''. question: the user's message.
-function parse(text, { canAct = true, canSearch = true, skills = [], question = '' } = {}) {
+function parse(text, { canAct = true, canSearch = true, canLook = false, skills = [], question = '' } = {}) {
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch { return { next: 'answer', query: '', action: null, skill: '' }; }
   if (!o || typeof o !== 'object') return { next: 'answer', query: '', action: null, skill: '' };
@@ -158,7 +161,7 @@ function parse(text, { canAct = true, canSearch = true, skills = [], question = 
     if (q || wiki) Object.assign(out, { next: 'search', query: q || wiki }, wiki ? { wiki } : {});
   } else if (o.next === 'action' && canAct) {
     const a = toAction(o.action, question);
-    if (a && !mistaken(a, question)) Object.assign(out, { next: 'action', action: a });
+    if (a && !mistaken(a, question) && (canLook || a.action !== 'screen_read')) Object.assign(out, { next: 'action', action: a });
   }
   return out;
 }
@@ -202,7 +205,7 @@ function toAction(x, question = '') {
       if (s(x.value)) a.value = s(x.value);
       if (s(x.target)) a.target = s(x.target);
       break;
-    default: break; // lock_screen, new_chat, dictate: no fields
+    default: break; // lock_screen, new_chat, dictate, screen_read: no fields
   }
   return a;
 }

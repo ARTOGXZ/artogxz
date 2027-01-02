@@ -56,7 +56,7 @@ async function ask(win, text) {
 }
 
 (async () => {
-  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false }));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify({ hideIp: false, factCheck: false, webSearch: false, screenAccess: 'allow' }));
   const { app, win } = await launch();
   try {
     // The usual thing at its usual time (a stand-in habit): offered with a Do it button.

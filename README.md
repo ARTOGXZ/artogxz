@@ -323,10 +323,24 @@ Every question also carries a short [Situation] note, so Aeva understands "this"
 - **The battery** (Mac: `pmset`; Windows: PowerShell), when the computer has one.
 - **That you've just come back** after 10 minutes or more away from the computer.
 - **No internet connection**, when there isn't one.
-- **Your screen**, only when you ask about it: "what's on my screen?", "look at this", "what does this error mean?" with nothing attached. While you're in another app (or just came from one), looser questions count too: "how can I improve this?", "what do you think of this?", "how does this look?", "what's this?". Spoken questions work the same as typed ones. She takes the screenshot herself, as the screen button would, and can point at things on it. On a Mac this needs Screen Recording permission; without it she tells you why she couldn't look.
+- **Your screen**, only when a question needs it and you allow it (next section): "what's on my screen?", "look at this", "what does this error mean?" with nothing attached. While you're in another app (or just came from one), looser questions count too: "how can I improve this?", "what do you think of this?", "how does this look?", "what's this?". Spoken questions work the same as typed ones. She takes the screenshot herself, as the screen button would, and can point at things on it.
 - **Your clipboard**, only when the question is about it: "translate what I copied", "summarise my clipboard" (up to 4000 characters).
 
 Nothing in the note is saved or written to the log. Anything on the screen or clipboard counts as outside content: computer actions in that answer wait for Confirm, as with an attached file. On Windows the app in front isn't known yet; the rest works. The rule for the model is `AWARE_RULE` in `app/lib/prompt.js`; the note is built in `app/lib/situation.js`.
+
+### Looking at your screen (Settings → Answers → "Look at my screen")
+
+Aeva can read what is on your screen to answer a question. She looks when the question is plainly about the screen (above), and can also ask to look by herself when it is about something open in another app: "reply to this message", "is this total right?".
+
+- **Ask each time** (the default): a card in the chat asks "May I look at your screen?" with Allow once, Always allow and Don't allow. No picture is taken before you press. Only a press counts, not a spoken yes, and no press for 2 minutes means no. After a no she doesn't ask again in that answer.
+- **Always allow:** she looks without asking. She still asks when an online AI is answering, because the picture would be sent to it, and when a web page, file or search result is part of the answer.
+- **Never:** she doesn't look, and the step-by-step guide doesn't start.
+
+The guide ("guide me through …") asks once, for all its steps. Aeva never looks while the screen is locked, while she is stopped, or after reading text that tries to command an AI. Each look takes one picture of the screen her window is on, without her window. With the model on this computer, it stays here; it isn't saved to the drive. Web search is off for the rest of that answer, so what was on the screen can't end up in a search. Settings → Safety lists when she looked, never what she saw. She only looks: there is no code that clicks or types in other apps. Questions from a phone can't make her look.
+
+Two questions get a step of their own (`app/lib/screenanswer.js`), because the model got them wrong too often among its other instructions: "reply to this message" (it writes down the message first, then only the reply) and "is this total right?" (it only reads the amounts; the app adds them up and lists them for you to compare). Aeva never sends the reply. With an online AI the usual answer is given instead.
+
+The screen button, its keys and templates that take a screenshot are not affected by this setting: there you take the picture yourself. On a Mac, Screen Recording permission is needed as well; without it she tells you why she couldn't look. The rules are in `app/lib/screenaccess.js`.
 
 ### Heads-ups (Settings → Answers → "Heads-ups")
 
@@ -499,7 +513,7 @@ Every action Aeva can take passes one gate (`app/lib/safety.js`), whoever asks f
 - **Screen locked:** only timers, reminders, media, volume, locking and devices work from the chat. What you set up to run by itself goes on, except routines started by a spoken phrase.
 - **Text that tries to command an AI** (`app/lib/outsidetext.js`): web pages, search results, attached files, Library passages, the clipboard and calendar titles are checked for it. If some is found, every change in that answer waits for a Confirm on the screen (a spoken yes isn't enough), nothing is clicked or typed on web pages, and the answer says so. Aeva's own command tags in such text are always turned into plain words.
 - **Private numbers stay here** (`app/lib/sensitive.js`): card numbers, Aadhaar and PAN numbers, IBANs, access keys, private keys and "my password is …" are taken out of web searches and of what goes to an online AI, and the answer says what was left out. Typing one into a page, or opening an address that holds one, waits for Confirm.
-- **After outside content,** copying to the clipboard and switching the Wi-Fi also wait for Confirm.
+- **After outside content,** copying to the clipboard and switching the Wi-Fi also wait for Confirm, and Aeva asks before looking at the screen even with "Always allow".
 - **At most 30 changes a minute,** all sources together.
 - **A list of what the gate did** (refused, asked, stopped, resumed), the last 200, encrypted with the computer's key store. Fixed words only, never what was typed or read. In Incognito only stop and resume are listed.
 - **Limits:** noticing text that commands an AI is a word check, in English only, and doesn't see inside pictures and screenshots. The other checks don't depend on it. Private numbers are found only in the forms above, not in pictures.

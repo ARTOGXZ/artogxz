@@ -1140,6 +1140,35 @@ function searchCard(wrap, m) {
   wrap.append(card);
 }
 
+// "May I look at your screen?" A press on the screen only: a spoken yes could come from a video.
+function screenCard(c, ask) {
+  const card = el('div', 'confirm-card screen-ask');
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-label', 'May I look at your screen?');
+  const where = ask.online ? `It will be sent to ${ask.online}, the online AI answering this question.` : 'It stays on this computer and isn\'t saved.';
+  card.append(el('div', 'confirm-title', '👁 May I look at your screen?'),
+    el('div', 'confirm-text', ask.guide ? 'To guide you I take a picture of the screen at each step, until the guide ends. The pictures stay on this computer and aren\'t saved.'
+      : `I take one picture of everything showing on it, without my own window. ${where}`));
+  const row = el('div', 'confirm-actions');
+  const press = (label, how, cls) => {
+    const b = el('button', cls, label);
+    b.onclick = async () => {
+      row.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+      await pai.screenAnswer(ask.id, how);
+      if (how === 'always') { settings = await pai.getSettings(); refreshSettings(true); }
+    };
+    row.append(b);
+  };
+  press(ask.guide ? 'Allow for this guide' : 'Allow once', 'once', 'btn');
+  if (ask.always) press('Always allow', 'always', 'btn ghost');
+  press('Don\'t allow', 'no', 'btn ghost');
+  card.append(row);
+  c.wrap.append(card);
+  c.screenCard = card;
+  scrollDown(true);
+  if (c.speak) speaker.enqueue('May I look at your screen? Press Allow if so.');
+}
+
 // "Using skill: …" above an answer (lib/skills.js picks it, or the user did with "/").
 function skillNote(s) {
   const how = { chosen: 'you chose it', name: 'you named it', meaning: 'it matches your question', words: 'it matches your question' }[s.how] || '';
@@ -1649,6 +1678,9 @@ pai.onChat((ev) => {
   // The app is checking the web before the answer (lib/factcheck.js): a spoken answer says so,
   // so the wait isn't silent.
   if (ev.type === 'checking') { if (c.speak && !c.text) speaker.enqueue('Let me check.'); return; }
+  // She wants to look at the screen: Allow or not, while the answer waits (lib/screenaccess.js).
+  if (ev.type === 'screen_ask') { screenCard(c, ev.ask); return; }
+  if (ev.type === 'screen_asked') { if (c.screenCard) c.screenCard.remove(); c.screenCard = null; return; }
   // Aeva looked at the screen by herself for this question: points can be drawn on it.
   if (ev.type === 'screen') {
     c.screen = ev.screen;
@@ -1686,6 +1718,7 @@ pai.onChat((ev) => {
     return;
   }
   cancelAnimationFrame(c.frame);
+  if (c.screenCard) c.screenCard.remove();
   current = null;
   document.body.classList.remove('busy');
   if (c.timing && !c.speak) logVoiceTiming(c.timing); // no voice: logged when the answer is done
@@ -2439,6 +2472,7 @@ function renderPage(name) {
     $('#set-actions').checked = settings.computerActions !== false;
     $('#set-confirm-small').checked = settings.confirmSmall === true;
     $('#set-awareness').checked = settings.awareness !== false;
+    $('#set-screen-access').value = ['allow', 'off'].includes(settings.screenAccess) ? settings.screenAccess : 'ask';
     $('#set-headsup').checked = settings.headsUp !== false;
     $('#set-suggest').checked = settings.suggestHabits !== false;
     $('#set-links-aeva').checked = settings.linksInAeva !== false;
@@ -3527,6 +3561,7 @@ $('#set-hideip').onchange = async (e) => { await saveSetting({ hideIp: e.target.
 $('#set-actions').onchange = (e) => saveSetting({ computerActions: e.target.checked });
 $('#set-confirm-small').onchange = (e) => saveSetting({ confirmSmall: e.target.checked });
 $('#set-awareness').onchange = (e) => saveSetting({ awareness: e.target.checked });
+$('#set-screen-access').onchange = (e) => saveSetting({ screenAccess: e.target.value });
 $('#set-headsup').onchange = (e) => saveSetting({ headsUp: e.target.checked });
 $('#set-suggest').onchange = (e) => saveSetting({ suggestHabits: e.target.checked });
 $('#set-links-aeva').onchange = (e) => saveSetting({ linksInAeva: e.target.checked });

@@ -7,7 +7,7 @@ const SKILL_ACTIONS = [
   ['find_file', 'Find files'], ['open_file', 'Open files'], ['open_app', 'Open apps'], ['open_url', 'Open web pages'],
   ['timer', 'Timers'], ['remind', 'Reminders'], ['cancel_timer', 'Cancel timers'], ['media', 'Music'], ['volume', 'Volume'],
   ['copy', 'Copy to clipboard'], ['shortcut', 'Run Shortcuts'], ['wifi', 'Wi-Fi'], ['dark_mode', 'Dark mode'], ['lock_screen', 'Lock the screen'],
-  ['dictate', 'Take a note (dictation)'], ['calendar_list', 'Read the calendar'], ['calendar_add', 'Add events'],
+  ['dictate', 'Take a note (dictation)'], ['screen_read', 'Look at the screen'], ['calendar_list', 'Read the calendar'], ['calendar_add', 'Add events'],
   ['calendar_move', 'Move events'], ['calendar_delete', 'Delete events'],
 ];
 const actionLabel = (a) => (SKILL_ACTIONS.find(([id]) => id === a) || [a, a])[1];

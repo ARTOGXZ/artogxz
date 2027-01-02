@@ -37,6 +37,8 @@ const { AevaBrowser, ACTIONS: BROWSER_ACTIONS, normalizeUrl: normalizeBrowserUrl
 const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
 const GuideLib = require('./lib/guide');
+const ScreenAccess = require('./lib/screenaccess');
+const ScreenAnswer = require('./lib/screenanswer');
 const { Devices } = require('./lib/devices');
 const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
@@ -264,6 +266,7 @@ const settings = new Store(path.join(paths.data, 'settings.json'), {
   cloudShareMemory: false, // the online AI also gets memories, saved notes, habits and what you're doing
   cloudBackground: false, // research, digests and the morning summary are written by the online AI too
   awareness: true,      // every answer knows the app in front, what Aeva just did, the next event, the battery (lib/situation.js)
+  screenAccess: 'ask',  // whether Aeva looks at the screen by herself: 'ask', 'allow' or 'off' (lib/screenaccess.js)
   headsUp: true,        // Aeva speaks up by herself before an event and when the battery is low (lib/headsup.js)
   suggestHabits: true,  // at the usual time, Aeva offers to do what the user usually does then (lib/habits.js offers)
   voiceOnlyMe: true,    // with a voice print: questions picked up without a button must be the owner's voice (lib/speaker.js)
@@ -363,7 +366,7 @@ function resumeAfterStop() {
   publish({ safety: safetyState() });
   return safetyState();
 }
-const QUIET = ['browser_read', 'browser_scroll', 'find_file', 'calendar_list', 'git'];
+const QUIET = ['screen_read', 'browser_read', 'browser_scroll', 'find_file', 'calendar_list', 'git'];
 // An action finished: learn the habit (if it worked) and add it to the activity list.
 function did(a, result, source, extra = {}) {
   if (!a || !result || QUIET.includes(a.action)) return;
@@ -2685,6 +2688,36 @@ async function captureScreen() {
   }
 }
 
+// The model sees pictures and looking isn't turned off: the instructions say she can look.
+const canLookNow = () => (state.inputs || []).includes('image') && Boolean(state.features.screen) && ScreenAccess.mode(settings.get().screenAccess) !== 'off';
+// Aeva wants to look by herself (a question about the screen, her own screen_read command, the
+// guide): the safety gate, then the user's choice in Settings (lib/screenaccess.js), then the card.
+// Resolves when she may look; throws with the reason when not.
+const screenConsent = new ScreenAccess.Consent();
+ipcMain.handle('screen:answer', (_e, id, how) => screenConsent.answer(id, how));
+async function mayLook({ reply, signal = null, outside = false, hostile = false, online = '', guide: forGuide = false }) {
+  const gate = () => {
+    const g = safetyGate({ action: 'screen_read' }, 'chat', { outside, hostile });
+    if (g.verdict === 'no') throw new Error(g.why);
+    return g.verdict;
+  };
+  const need = ScreenAccess.needs(settings.get().screenAccess, { online: Boolean(online), gate: gate() });
+  if (need === 'off') throw new Error(ScreenAccess.WHY.off);
+  if (need === 'ask') {
+    const always = !online && !outside && !settingsLocked();
+    if (mode !== 'panel') await setMode('panel'); // the card is in the chat
+    else if (win && !win.isVisible()) win.showInactive();
+    const how = await screenConsent.ask((id) => reply({ type: 'screen_ask', ask: { id, always, online, guide: forGuide } }), { always, signal });
+    reply({ type: 'screen_asked' });
+    if (signal && signal.aborted) throw new Error('stopped');
+    if (how === 'no') { safety.note('screenNo', { action: 'screen_read' }); throw new Error(ScreenAccess.WHY.denied); }
+    // Settings may have been locked, the screen too, or everything stopped, while the card waited.
+    if (safety.stopped || screenLocked()) gate();
+    if (how === 'always' && !settingsLocked()) { settings.set({ screenAccess: 'allow' }); console.log('[screen] always allowed, from the card'); }
+  }
+  if (forGuide) safety.note('looked', { action: 'screen_read', source: 'guide' });
+}
+
 // ---------- pointer ----------
 // A click-through, transparent window over the whole screen that draws where to click.
 
@@ -2904,6 +2937,9 @@ ipcMain.handle('points:show', (_e, req) => showPoints(req || {}));
 // stays in the app they are being guided through. Only the pointer is taken off first. The
 // picture is kept in memory for one look and never written anywhere.
 async function captureScreenQuiet() {
+  if (safety.stopped) throw new Error('Aeva is stopped');
+  if (screenLocked()) throw new Error('the screen is locked');
+  if (ScreenAccess.mode(settings.get().screenAccess) === 'off') throw new Error('looking at the screen is turned off in Settings');
   if (process.env.PORTABLE_AI_TEST_GUIDE_SHOT) {
     return { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', display: { id: screen.getPrimaryDisplay().id, bounds: screen.getPrimaryDisplay().bounds }, imageSize: { width: 1, height: 1 } };
   }
@@ -3195,7 +3231,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const lastUserText = (() => { const m = [...history].reverse().find((x) => x.role === 'user'); return m ? m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : ''; })();
     // Design work (Work → Design open, a screen open, or a question about designing): the design
     // guides come first, and a short question ("make it look better") is looked up with what is open.
-    const designing = local && ((work && (work.design || work.lang === 'screen')) || DESIGN_WORDS.test(lastUserText));
+    const designing = local && ((work && (work.design || work.lang === 'screen')) || DESIGN_WORDS.test(ScreenAccess.withoutScreenWords(lastUserText)));
     const designQuery = designing && lastUserText.length < 120 && work && work.text
       ? `${lastUserText}\n(${work.lang === 'screen' ? `${/device:\s*web/i.test(work.text) ? 'website landing page' : 'phone app screen'} design: ${String(work.name || '').replace(/\.svg$/i, '')}; ${(work.text.match(/^(\w+):/gm) || []).slice(0, 12).join(' ')}` : 'graphic design'})`
       : lastUserText;
@@ -3232,7 +3268,10 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // The calendar's contents only with the vault unlocked (or no vault): anyone can chat while it is locked.
     const canCalendar = canAct && gcal.connected && !privateLocked();
     const aware = local && awareOn() && shareWithCloud;
-    const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar, aware, memoryBlock, online: useCloud ? cloud.label(cloudProvider) : '' });
+    // Looking at the screen: this computer's chat only, with a model that sees pictures; with an
+    // online AI only if it may know what the user is doing.
+    const canLook = local && shareWithCloud && canLookNow();
+    const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar, aware, canLook, memoryBlock, online: useCloud ? cloud.label(cloudProvider) : '' });
     // A spoken question gets a short answer made to be heard (unless a template sets the length).
     const shortVoice = byVoice && settings.get().shortVoice !== false && !template;
     // A voice question the model hears: it writes down what it heard first (lib/heard.js).
@@ -3258,21 +3297,63 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // "What's on my screen?", "what does this error mean?" with nothing attached: Aeva looks at
     // the screen by herself (lib/situation.js refersToScreen), as the screen button would.
     let screenError = '';
-    const lookAtScreen = aware && inputs.includes('image') && state.features.screen && !pageAsked && lastUserMsg
+    // A reply or a wake word picked up without a button: whether it is for Aeva (judged once).
+    let wakeJudged = false;
+    let judgeMs = 0;
+    const meantForAeva = async () => {
+      if (!local || !byWake || wakeJudged) return true;
+      wakeJudged = true;
+      if (engine.sleeping) await engine.wake().catch(() => {}); // not loaded: the answer below says so
+      const last = [...history].reverse().find((m) => m.role === 'assistant');
+      const lastText = last ? last.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
+      const words = questionText === 'Answer the question in this voice message.' ? '' : questionText;
+      const judged = Date.now();
+      const forAeva = await decideFollowUp(lastText, words, controller.signal, byWake === 'follow' ? 'follow' : 'wake');
+      judgeMs = Date.now() - judged;
+      console.log(`[wake] ${byWake === 'follow' ? 'reply' : 'wake word'} without a button: ${forAeva ? 'for Aeva' : 'not for Aeva, ignored'}`);
+      if (forAeva) return true;
+      gate = null;
+      send({ type: 'done', ignored: true });
+      nudgeVoicePrint();
+      return false;
+    };
+    let looked = false;
+    let screenUrl = ''; // the picture, when the question gets a step of its own (lib/screenanswer.js)
+    let fixed = ''; // an answer the app writes itself: a refusal, a reply or a total from the screen
+    let screenNo = false; // refused once in this answer: not asked again
+    const lookNow = async ({ outside = false } = {}) => {
+      await mayLook({ reply, signal: controller.signal, outside, hostile: hostileSeen, online: useCloud ? cloud.label(cloudProvider) : '' });
+      reply({ type: 'status', message: 'Looking at your screen…' });
+      const shot = await captureScreen();
+      safety.note('looked', { action: 'screen_read', source: 'chat' });
+      looked = true;
+      questionHasOutside = true; // what is on the screen could carry an instruction
+      reply({ type: 'screen', screen: { display: shot.display, imageSize: shot.imageSize } });
+      return shot;
+    };
+    // "Reply to this message" after pasting one in the chat is about that one.
+    const before = history.slice(0, -1).filter((m) => m.role === 'user').slice(-2);
+    const pastedBefore = before.some((m) => hasOutsideContent(m.parts) || m.parts.some((p) => p.type === 'text' && p.text.length > 200));
+    const lookAtScreen = local && shareWithCloud && inputs.includes('image') && state.features.screen && !pageAsked && lastUserMsg
       && lastUserMsg === history[history.length - 1] && !questionHasOutside && questionText.length < 300 // not with an attachment or pasted text
-      && (refersToScreen(questionText) || (situation.inOtherApp(2 * 60 * 1000) && refersToScreenLoosely(questionText)));
+      && (refersToScreen(questionText) || (situation.inOtherApp(2 * 60 * 1000) && (refersToScreenLoosely(questionText) || (ScreenAnswer.pointsAtScreen(questionText) && !pastedBefore))));
+    // Heard without a button: first whether it was meant for her at all, so a TV saying "look at
+    // this" neither takes a picture nor puts the question on the screen.
+    if (lookAtScreen && byWake && !(await meantForAeva())) return;
     if (lookAtScreen) {
       try {
-        reply({ type: 'status', message: 'Looking at your screen…' });
-        const shot = await captureScreen();
-        const withShot = { ...lastUserMsg, parts: [{ type: 'text', text: 'Screenshot of my screen, taken by Aeva just now:' }, { type: 'image', url: shot.url }, ...lastUserMsg.parts] };
+        const shot = await lookNow();
+        screenUrl = shot.url;
+        const withShot = { ...lastUserMsg, parts: [{ type: 'text', text: 'Screenshot of my screen, taken by Aeva just now:' }, { type: 'image', url: shot.url }, { type: 'text', text: `[${ScreenAccess.hints(questionText)}]` }, ...lastUserMsg.parts] };
         history = [...history.slice(0, -1), withShot];
-        questionHasOutside = true; // what is on the screen could carry an instruction
-        reply({ type: 'screen', screen: { display: shot.display, imageSize: shot.imageSize } });
         skillAuto = false; // a question about the screen isn't one for a skill picked by its words
         console.log('[situation] looked at the screen for this question');
       } catch (err) {
-        screenError = err.message;
+        if (controller.signal.aborted) throw err;
+        screenNo = true;
+        screenError = err.message === ScreenAccess.WHY.denied ? `${err.message}. ${ScreenAccess.DENIED_NOTE}` : err.message;
+        // Plainly about the screen: nothing to answer without it. Said by the app, so no setting is made up.
+        if (err.message === ScreenAccess.WHY.denied && (refersToScreen(questionText) || ScreenAnswer.kindOf(questionText))) { fixed = ScreenAccess.DENIED_SAID; skillAuto = false; }
         console.log(`[situation] couldn't look at the screen: ${err.message}`);
       }
     }
@@ -3281,7 +3362,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // Electron 45 reads the clipboard asynchronously (older versions return the text at once).
     const clipText = aware && refersToClipboard(questionText) ? await Promise.resolve(clipboard.readText()).catch(() => '') : '';
     // With the vault locked: not what Aeva did for the user or found for them (anyone may be asking).
-    const sit = aware ? situation.note({ question: questionText, recent: privateLocked() ? [] : activity.list(), clipboard: () => OutsideText.defuse(clipText, { page: true }), screenError, more: privateLocked() ? '' : research.note() }) : { text: '', outside: false };
+    const sit = aware ? situation.note({ question: questionText, recent: privateLocked() ? [] : activity.list(), clipboard: () => OutsideText.defuse(clipText, { page: true }), screenError, more: privateLocked() ? '' : research.note() })
+      : { text: screenError ? `[You tried to look at the user's screen for this question but couldn't: ${screenError}]` : '', outside: false };
     if (sit.outside) { questionHasOutside = true; seen(OutsideText.hostile(clipText)); }
     const startNote = hostileNote().trim();
     const stoppedNote = canAct && safety.stopped ? '[The user pressed the emergency stop: you can\'t do anything on this computer now. Answer in words, write no commands, and if they ask for an action, say they can press Resume in the chat window first.]' : '';
@@ -3302,7 +3384,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const WORK_SHARE = [0.33, 0.2, 0.1, 0.05, 0.02];
     // A plain question with the Work tab closed: without the instructions for writing documents.
     const recentAnswers = history.filter((m) => m.role === 'assistant').slice(-2).map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' '));
-    const chatOnly = local && !template && !wantsDraft && (!work || work.closed) && !(chosenSkill) && WorkIntent.chatOnly(questionText, recentAnswers);
+    const chatOnly = local && !template && !wantsDraft && (!work || work.closed) && !(chosenSkill) && WorkIntent.chatOnly(looked ? ScreenAccess.withoutScreenWords(questionText) : questionText, recentAnswers);
     const workNoteNow = (share) => (chatOnly ? WorkIntent.NOTE : workNote(work || { closed: true }, useCloud ? 120000 : workChars(share)));
     let workText = local ? workNoteNow(WORK_SHARE[0]) : '';
     const keptNotes = () => {
@@ -3410,7 +3492,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     let full = '';
     const sources = [];
     const searchTurns = []; // the answer so far and the results, for the next round
-    let privateData = false; // set once calendar events are in this answer
+    let privateData = looked; // set once the screen or calendar events are in this answer: no web searches
     // Hot: shorter answers, so the processor works for less time.
     const answerCap = useCloud ? CLOUD_ANSWER : plan.tier.maxAnswerTokens;
     const tierMax = shortVoice ? Math.min(VOICE_MAX_TOKENS, answerCap) : maxTokensFor(template, answerCap);
@@ -3450,7 +3532,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         const outsideNow = privateData || searches > 0 || questionHasOutside || userDocs();
         const goesOut = a.action === 'browser_type' || a.action === 'browser_select' ? Sensitive.find(a.text || a.option)
           : a.action === 'browser_open' || a.action === 'open_url' ? Sensitive.findInUrl(a.url) : [];
-        const safe = safetyGate(a, 'chat', { outside: outsideNow, hostile: hostileSeen, secret: goesOut.length > 0 });
+        // (Looking at the screen passes it in mayLook, which asks on a card of its own.)
+        const safe = a.action === 'screen_read' ? { verdict: 'yes' } : safetyGate(a, 'chat', { outside: outsideNow, hostile: hostileSeen, secret: goesOut.length > 0 });
         if (safe.verdict === 'no') return { action: a.action, label: DoTags.describe(a), ok: false, message: safe.why };
         const mustAsk = safe.verdict === 'ask';
         const screenOnly = { screenOnly: hostileSeen };
@@ -3473,6 +3556,25 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         if (a.action === 'open_app' && settings.get().linksInAeva !== false && isBrowserApp(a.name) && !askedBrowser) {
           const opened = await setBrowserPane(true);
           return { action: 'open_app', label: 'Open Aeva\'s browser', ok: Boolean(opened && browser.isOpen), message: opened ? 'opened Aeva\'s browser (the pane next to the chat)' : 'the browser could not be opened (not enough room on the screen)', note: opened ? '[Aeva\'s browser pane is open next to the chat, on its start page. To show a site there, use the open_url command with its address.]' : undefined };
+        }
+        if (a.action === 'screen_read') {
+          // Her own look at the screen. The picture goes to the model as the next turn (pageTurn).
+          const label = DoTags.describe(a);
+          if (!canLook) return { action: a.action, label, ok: false, message: 'she can\'t look at the screen in this answer' };
+          if (looked) return { action: a.action, label, ok: false, message: 'the screen is in this answer already: use that picture' };
+          if (screenNo) return { action: a.action, label, ok: false, message: 'she couldn\'t look a moment ago: don\'t ask again in this answer' };
+          try {
+            screenShot = (await lookNow({ outside: outsideNow })).url;
+            screenUrl = screenShot;
+          } catch (err) {
+            if (controller.signal.aborted) throw err;
+            screenNo = true;
+            if (err.message === ScreenAccess.WHY.denied) fixed = ScreenAccess.DENIED_SAID;
+            return { action: a.action, label, ok: false, message: err.message, };
+          }
+          privateData = true; // what is on the screen is in the answer: no web searches after this
+          console.log('[screen] looked at the screen for her own command');
+          return { action: a.action, label, ok: true, message: 'looked' };
         }
         if (a.action === 'calendar_list') {
           const r = await calendarLookup(a);
@@ -3594,7 +3696,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const doSearch = async (query, text, wiki = '') => {
       searches++;
       if (privateData) {
-        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s calendar, their code or a page from their browser).] Answer without searching.' });
+        searchTurns.push({ role: 'assistant', content: text }, { role: 'user', content: '[Web search is off for the rest of this answer, because it contains private information (the user\'s screen, calendar or code, or a page from their browser).] Answer without searching.' });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
         return;
@@ -3643,9 +3745,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // screenshot is kept in the answer (older ones are replaced by a line), to save room.
     const seesImages = inputs.includes('image');
     let lastPage = null;
+    let screenShot = ''; // the picture of her own look at the screen, until the model gets it
     let shots = 0; // page screenshots sent in this answer
     const pageTurn = async (note, result, a = null) => {
       const action = (a && a.action) || (result && result.action) || '';
+      if (action === 'screen_read' && screenShot) {
+        const url = screenShot;
+        screenShot = '';
+        return [{ type: 'text', text: ScreenAccess.afterLook(askedWords()) }, { type: 'image_url', image_url: { url } }];
+      }
       if (!/^browser_|^open_url$/.test(action) || !result || !result.ok || !browser.isOpen || !note) return note;
       let text = note;
       const snap = browser.snap ? { url: browser.snap.url, title: browser.snap.title, text: String(browser.snap.text || '').slice(0, 2000) } : null;
@@ -3677,21 +3785,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // A reply picked up after an answer, without a button: is it really for Aeva? A short
     // decision in a fixed format, before anything is searched or opened. If not, nothing shows.
     // The same for the wake word: a TV or a conversation can sound like "Aeva".
-    if (local && byWake) {
-      const last = [...history].reverse().find((m) => m.role === 'assistant');
-      const lastText = last ? last.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') : '';
-      const words = questionText === 'Answer the question in this voice message.' ? '' : questionText;
-      const judged = Date.now();
-      const forAeva = await decideFollowUp(lastText, words, controller.signal, byWake === 'follow' ? 'follow' : 'wake');
-      timing.judge = Date.now() - judged;
-      console.log(`[wake] ${byWake === 'follow' ? 'reply' : 'wake word'} without a button: ${forAeva ? 'for Aeva' : 'not for Aeva, ignored'}`);
-      if (!forAeva) {
-        gate = null;
-        send({ type: 'done', ignored: true });
-        nudgeVoicePrint();
-        return;
-      }
-    }
+    if (!(await meantForAeva())) return;
+    if (judgeMs) timing.judge = judgeMs;
     // A routine's phrase ("good morning"), said or typed: its steps run, and the answer says how
     // each went. No model needed.
     // The screen guide (lib/guide.js): "guide me through …" starts it; while it runs, "next" and
@@ -3703,6 +3798,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const goal = GuideLib.goalOf(questionText);
       if (goal) {
         if (!inputs.includes('image')) { quick('To guide you I need to see the screen, and the model running now can\'t see images. Choose Standard or Full mode in Settings → This device.'); return; }
+        // Allowed once for the whole guide: it looks again at every step.
+        try { await mayLook({ reply, signal: controller.signal, guide: true }); } catch (err) {
+          if (controller.signal.aborted) throw err;
+          quick(err.message === ScreenAccess.WHY.denied ? 'OK, I won\'t look. I need to see the screen to guide you, so ask again if you change your mind.' : `I can't guide you now: ${err.message}.`);
+          return;
+        }
         guide.start(goal);
         setMode('orb').catch(() => {}); // out of the way of the screen
         quick(`I'll guide you through ${goal}, one step at a time: I point to each thing on the screen and say what to do. Do it, and I'll look again. Say "next" if I'm waiting, or "stop" to end. I only point; I won't click anything. The screenshots stay on this computer and are deleted after each look.`);
@@ -3839,13 +3940,13 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const checkFacts = canSearch && settings.get().factCheck !== false;
     let decided = false;
     // The online model decides for itself in its answer (its rules have the same tags).
-    if (!useCloud && (checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
+    if (!fixed && !useCloud && (checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
       && Decide.worthAsking(realQuestion, { outside: questionHasOutside })) {
       const started = Date.now();
       // A skill named in the question ("use my weekly plan skill") needs no choosing.
       const named = skillAuto ? skills.named(questionText) : null;
       const offer = skillAuto && !named ? skills.list().filter((x) => x.on) : [];
-      const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts, skills: offer, guides: guidePages }, controller.signal);
+      const d = await decideFirst(realQuestion, history, { canAct, canSearch: checkFacts, canLook: canLook && !looked && !screenNo, skills: offer, guides: guidePages }, controller.signal);
       timing.decide = Date.now() - started;
       decided = true;
       decision = d;
@@ -3862,7 +3963,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         preface += tag;
         reply({ type: 'delta', content: tag });
         full += tag;
-        searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: `${note || ''}\n[The app carried out this command for the user before your answer. In a few words, tell them what happened (or that it waits for their Confirm, or why it didn't work). Don't write this command again.]` });
+        if (d.action.action === 'screen_read' && result.ok) searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: await pageTurn(note, result, d.action) });
+        else searchTurns.push({ role: 'assistant', content: tag }, { role: 'user', content: `${note || ''}\n[The app carried out this command for the user before your answer. In a few words, tell them what happened (or that it waits for their Confirm, or why it didn't work). Don't write this command again.]` });
         full += '\n\n';
         reply({ type: 'delta', content: '\n\n' });
       }
@@ -3916,6 +4018,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       if (gitText) { privateData = true; console.log(`[git] the project's state went with the question (${Date.now() - started} ms)`); }
     }
     for (let round = 0; ; round++) {
+      // A reply or a total from the picture just taken: a step of its own (lib/screenanswer.js).
+      if (screenUrl && !fixed && !useCloud && !template && skillHow !== 'chosen') fixed = await answerFromScreen(askedWords(), screenUrl, controller.signal, seen);
+      screenUrl = '';
+      if (fixed) {
+        if (!firstWordAt) firstWordAt = Date.now();
+        reply({ type: 'delta', content: fixed });
+        full += fixed;
+        break;
+      }
       // Tokens the turns take: text by length; a page screenshot about 300.
       const sizeOfTurns = () => searchTurns.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? textTokens(m.content)
         : m.content.reduce((t, p) => t + (p.type === 'text' ? textTokens(p.text) : 300), 0)), 0);
@@ -4056,7 +4167,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // "Open it" answered with words but no command (small models do this): offer the link the
     // user means, from this answer or the conversation. It goes through the same checks as a
     // command the model wrote, so a site the user didn't name waits for Confirm.
-    if (canAct && runner.results.length <= prefaceSteps && !doTag().test(full.slice(preface.length))) {
+    if (!fixed && canAct && runner.results.length <= prefaceSteps && !doTag().test(full.slice(preface.length))) {
       const earlier = [...history].reverse().map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'));
       const url = pickLink(questionText, [full, ...earlier]);
       // Not a link: "Opening Safari." with no tag. The model restates the command it meant.
@@ -4077,7 +4188,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const tags = [...full.matchAll(doTag())];
       actionResults = [...runner.results, ...runner.leftover(tags.slice(runner.results.length).map((m) => DoTags.toAction(m[1])))];
       // "I've set a timer", and no command was carried out or even tried: the user is told.
-      if (!actionResults.some((r) => !r.unasked) && !fileResults.length && !memActions.length && !full.includes('```')
+      if (!fixed && !actionResults.some((r) => !r.unasked) && !fileResults.length && !memActions.length && !full.includes('```')
         && (asksAction(askedWords()) || /\b(click|press|type|fill)\b/i.test(askedWords())) && !Asked.onlyAsks(askedWords()) && claimsDone(full)) {
         console.log('[actions] the answer says something was done, but no command was carried out');
         actionResults.push({ action: '', label: 'Nothing was done', ok: false, message: 'Aeva said it was, but carried out no command. Ask again' });
@@ -4247,15 +4358,39 @@ async function decideFollowUp(lastAnswer, words, signal, kind = 'follow') {
   try { return JSON.parse(text.trim()).to_aeva !== false; } catch { return true; }
 }
 
+// "Reply to this message", "Is this total right?" with the picture just taken: the finished answer,
+// or '' for other questions and when it couldn't be read (then the usual answer follows).
+async function answerFromScreen(question, url, signal, seen) {
+  const kind = ScreenAnswer.kindOf(question);
+  if (!kind) return '';
+  const t0 = Date.now();
+  let text = '';
+  try {
+    for await (const d of engine.chat({
+      purpose: 'answer', messages: ScreenAnswer.messages(kind, question, url), maxTokens: kind === 'total' ? 1200 : 700, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: `screen_${kind}`, schema: ScreenAnswer.SCHEMA[kind] } },
+    })) text += d.content || '';
+  } catch (err) {
+    if (signal && signal.aborted) throw err;
+    console.log(`[screen] the ${kind} step failed: ${err.message}`);
+    return '';
+  }
+  seen(OutsideText.hostile(text));
+  // What was read comes from outside: tags in it are only words.
+  const answer = OutsideText.defuse(ScreenAnswer.parse(kind, text), { page: true });
+  console.log(`[screen] ${kind}: ${answer ? 'answered' : 'not usable'} in ${Date.now() - t0} ms`);
+  return answer;
+}
+
 // What the decision is told besides the question.
-function decideContext({ canAct, canSearch, skills: offer = [] }) {
+function decideContext({ canAct, canSearch, canLook = false, skills: offer = [] }) {
   const d = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   let shown = null;
   try { if (browser.isOpen) { const s = browser.state(); if (/^https?:/.test(s.url || '')) shown = { url: s.url, title: s.title }; } } catch { /* no page */ }
   return {
     today: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}`, platform: process.platform,
-    canAct, canSearch, encyclopedia: Boolean(canSearch && encyclopedia.ready), linksInAeva: settings.get().linksInAeva !== false, browser: shown,
+    canAct, canSearch, canLook, encyclopedia: Boolean(canSearch && encyclopedia.ready), linksInAeva: settings.get().linksInAeva !== false, browser: shown,
     shortcuts: canAct ? actions.shortcuts : [], devices: canAct ? devices.promptList() : [], skills: offer, git: gitOn(),
   };
 }
@@ -4328,8 +4463,8 @@ async function memoryFor(question, { plan, local = true, useCloud = false, share
 }
 // The instructions of an answer. Built here for the questions and for warmPrompts, so both are
 // the same text and the engine can reuse what it has read.
-function instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar, aware, memoryBlock, online = '' }) {
-  return systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware, online });
+function instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar, aware, canLook = false, memoryBlock, online = '' }) {
+  return systemPrompt({ hw, plan, inputs, canPoint: Boolean(state.features.point), canSearch, canAct, canCalendar, canBrowse: canAct && (browser.isOpen || settings.get().linksInAeva !== false), memoryBlock, preferences: settings.get().preferences, shortcuts: actions.shortcuts, devices: canAct ? devices.promptList() : [], linksInAeva: settings.get().linksInAeva !== false, aware, canLook, online });
 }
 
 // Reads the instructions before the first question needs them: the decision's and the answer's
@@ -4374,10 +4509,10 @@ async function warmPrompts() {
     };
     const checkFacts = canSearch && s.factCheck !== false;
     const offer = s.skillsAuto !== false ? skills.list().filter((x) => x.on) : [];
-    if (checkFacts || canAct || offer.length) await read('decide', Decide.prompt('Hello', [], decideContext({ canAct, canSearch: checkFacts, skills: offer })));
+    if (checkFacts || canAct || offer.length) await read('decide', Decide.prompt('Hello', [], decideContext({ canAct, canSearch: checkFacts, canLook: canLookNow(), skills: offer })));
     if (vault.exists() && !vault.unlocked) return;
     const { memoryBlock } = await memoryFor('', { plan });
-    const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar: canAct && gcal.connected && !privateLocked(), aware: awareOn(), memoryBlock });
+    const system = instructionsFor({ hw, plan, inputs, canSearch, canAct, canCalendar: canAct && gcal.connected && !privateLocked(), aware: awareOn(), canLook: canLookNow(), memoryBlock });
     await read('answer', buildMessages({ system, history: [{ role: 'user', parts: [{ type: 'text', text: 'Hello' }] }], contextTokens: plan.tier.contextTokens, maxAnswerTokens: plan.tier.maxAnswerTokens }));
   } finally { warming = false; }
 }
@@ -4391,7 +4526,7 @@ async function pickSkill(question, { canAct, canSearch }, signal) {
   const t0 = Date.now();
   try {
     for await (const x of engine.chat({
-      purpose: 'planning', messages: Decide.skillPrompt(question, decideContext({ canAct, canSearch, skills: offer })), maxTokens: 40, thinking: false, signal, temperature: 0,
+      purpose: 'planning', messages: Decide.skillPrompt(question, decideContext({ canAct, canSearch, canLook: canLookNow(), skills: offer })), maxTokens: 40, thinking: false, signal, temperature: 0,
       responseFormat: { type: 'json_schema', json_schema: { name: 'skill', schema: Decide.skillSchema(offer) } },
     })) text += x.content || '';
   } catch (err) {
@@ -4405,9 +4540,9 @@ async function pickSkill(question, { canAct, canSearch }, signal) {
 }
 
 // The decision before an answer (lib/decide.js): { next, query, action }.
-async function decideFirst(question, history, { canAct, canSearch, skills: offer = [], guides: guideHits = [] }, signal) {
+async function decideFirst(question, history, { canAct, canSearch, canLook = false, skills: offer = [], guides: guideHits = [] }, signal) {
   const recent = history.slice(0, -1).slice(-4).map((m) => ({ role: m.role, text: m.parts.filter((p) => p.type === 'text').map((p) => p.text).join(' ') }));
-  const ctx = { ...decideContext({ canAct, canSearch, skills: offer }), guides: guideHits };
+  const ctx = { ...decideContext({ canAct, canSearch, canLook, skills: offer }), guides: guideHits };
   let text = '';
   const t0 = Date.now();
   let readTokens = null;
@@ -4415,7 +4550,7 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
   try {
     for await (const x of engine.chat({
       purpose: 'planning', messages: Decide.prompt(question, recent, ctx), maxTokens: 180, thinking: false, signal, temperature: 0,
-      responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, skills: offer, encyclopedia: ctx.encyclopedia }) } },
+      responseFormat: { type: 'json_schema', json_schema: { name: 'decision', schema: Decide.schema({ canAct, canSearch, canLook, skills: offer, encyclopedia: ctx.encyclopedia }) } },
     })) {
       text += x.content || '';
       if (x.promptTokens != null) { readTokens = x.promptTokens; readMs = x.promptMs; }
@@ -4429,7 +4564,7 @@ async function decideFirst(question, history, { canAct, canSearch, skills: offer
     console.log(`[decide] could not decide first: ${err.message}`);
     return { next: 'answer', query: '', action: null, skill: '' };
   }
-  const d = Decide.parse(text, { canAct, canSearch, skills: offer.map((x) => x.id), question });
+  const d = Decide.parse(text, { canAct, canSearch, canLook, skills: offer.map((x) => x.id), question });
   // The picked skill is looked at once more by itself; no clear yes, no skill.
   if (d.skill && !(await skillFits(question, offer.find((x) => x.id === d.skill), recent, signal))) Object.assign(d, { skill: '', skillRefused: true });
   return d;
@@ -4512,10 +4647,11 @@ ipcMain.handle('settings:set', (_e, patch) => {
   if ('motion' in patch && !['auto', 'full', 'reduced', 'off'].includes(patch.motion)) delete patch.motion;
   if ('font' in patch && !['terminal', 'system'].includes(patch.font)) delete patch.font;
   const allowed = ['motion', 'font', 'toggleHotkey', 'screenHotkey', 'talkHotkey', 'opacity', 'speakAnswers', 'thinking', 'liveInternet', 'tempUnit', 'memoryEnabled', 'saveChats', 'vaultAutoLock', 'vaultAutoLockOn',
-    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'mainChatPhone', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
+    'voiceName', 'voiceSpeed', 'speakVoiceReplies', 'webSearch', 'preferences', 'remoteAccess', 'conversation', 'bargeIn', 'wakeWord', 'wakeSensitivity', 'computerActions', 'speechToText', 'sttModel', 'briefTime', 'jobInterests', 'shortVoice', 'coolMode', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'screenAccess', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'mainChatPhone', 'freeMemoryMinutes', 'cloudProvider', 'cloudModel', 'geminiModel', 'cloudOtherModel', 'cloudBaseUrl', 'cloudDefault', 'cloudShareMemory', 'cloudBackground'];
   if ('briefTime' in patch && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.briefTime))) delete patch.briefTime;
   if ('jobInterests' in patch) patch.jobInterests = String(patch.jobInterests || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   if ('wakeSensitivity' in patch && !['low', 'normal', 'high'].includes(patch.wakeSensitivity)) delete patch.wakeSensitivity;
+  if ('screenAccess' in patch && !ScreenAccess.MODES.includes(patch.screenAccess)) delete patch.screenAccess;
   if ('sttModel' in patch && !['accurate', 'fast', 'apple'].includes(patch.sttModel)) delete patch.sttModel;
   for (const k of ['conversation', 'bargeIn', 'wakeWord', 'computerActions', 'speechToText', 'shortVoice', 'coolMode', 'vaultAutoLockOn', 'skillsAuto', 'hideIp', 'fastAnswers', 'browserStaySignedIn', 'linksInAeva', 'factCheck', 'learnHabits', 'voiceOnlyMe', 'compactMemory', 'reuseWords', 'confirmSmall', 'awareness', 'headsUp', 'suggestHabits', 'noiseReduction', 'settingsLock', 'compactChats', 'mainChatPhone', 'cloudDefault', 'cloudShareMemory', 'cloudBackground']) if (k in patch) patch[k] = Boolean(patch[k]);
   if ('cloudProvider' in patch && !['claude', 'gemini', 'openai'].includes(patch.cloudProvider)) delete patch.cloudProvider;

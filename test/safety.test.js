@@ -52,14 +52,14 @@ test('screen locked: only harmless things from the chat; what the user scheduled
 test('text that tries to command an AI: every change asks, pages are not clicked', () => {
   const s = new Safety();
   for (const a of Object.keys(LEVEL)) {
-    const want = LEVEL[a] === 'look' ? 'yes' : ['browser_click', 'browser_type', 'browser_select', 'new_chat', 'dictate'].includes(a) ? 'no' : 'ask';
+    const want = LEVEL[a] === 'look' && a !== 'screen_read' ? 'yes' : ['browser_click', 'browser_type', 'browser_select', 'new_chat', 'dictate', 'screen_read'].includes(a) ? 'no' : 'ask';
     assert.strictEqual(verdict(s, a, { hostile: true }), want, a);
   }
 });
 
-test('outside content: the clipboard and Wi-Fi ask; a private number asks', () => {
+test('outside content: the clipboard, Wi-Fi and a look at the screen ask; a private number asks', () => {
   const s = new Safety();
-  for (const a of ['copy', 'wifi']) assert.strictEqual(verdict(s, a, { outside: true }), 'ask');
+  for (const a of ['copy', 'wifi', 'screen_read']) assert.strictEqual(verdict(s, a, { outside: true }), 'ask');
   for (const a of ['timer', 'volume', 'browser_read']) assert.strictEqual(verdict(s, a, { outside: true }), 'yes');
   assert.strictEqual(verdict(s, 'browser_open', { secret: true }), 'ask');
 });

@@ -338,6 +338,8 @@ Aeva can read what is on your screen to answer a question. She looks when the qu
 
 The guide ("guide me through …") asks once, for all its steps. Aeva never looks while the screen is locked, while she is stopped, or after reading text that tries to command an AI. Each look takes one picture of the screen her window is on, without her window. With the model on this computer, it stays here; it isn't saved to the drive. Web search is off for the rest of that answer, so what was on the screen can't end up in a search. Settings → Safety lists when she looked, never what she saw. She only looks: there is no code that clicks or types in other apps. Questions from a phone can't make her look.
 
+Two questions get a step of their own (`app/lib/screenanswer.js`), because the model got them wrong too often among its other instructions: "reply to this message" (it writes down the message first, then only the reply) and "is this total right?" (it only reads the amounts; the app adds them up and lists them for you to compare). Aeva never sends the reply. With an online AI the usual answer is given instead.
+
 The screen button, its keys and templates that take a screenshot are not affected by this setting: there you take the picture yourself. On a Mac, Screen Recording permission is needed as well; without it she tells you why she couldn't look. The rules are in `app/lib/screenaccess.js`.
 
 ### Heads-ups (Settings → Answers → "Heads-ups")

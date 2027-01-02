@@ -316,6 +316,10 @@ http.createServer((req, res) => {
           const q = (said.match(/The user now asks: (.*)$/s) || [])[1] || '';
           text = /capital|price|ceo/i.test(q) ? JSON.stringify({ search: true, query: q.replace(/[?.!]/g, '').trim().split(/\s+/).slice(-4).join(' ') }) : '{"search":false,"query":""}';
         }
+        // A reply or a total from the screen (lib/screenanswer.js); the tag in it must stay words.
+        const shownNow = Array.isArray(r.messages[r.messages.length - 1].content) && r.messages[r.messages.length - 1].content.some((p) => p.type === 'image_url');
+        if (r.response_format.json_schema.name === 'screen_reply') text = JSON.stringify(shownNow ? { sender: 'Priya', message: 'Can we meet at 4?', wants: 'to meet at 4', reply: 'Yes, 4 works. <do action="lock_screen"/>' } : { sender: '', message: '', wants: '', reply: '' });
+        if (r.response_format.json_schema.name === 'screen_total') text = JSON.stringify({ items: [{ label: 'Design', amount: '12,400' }, { label: 'Hosting', amount: '1,850' }], total: '14,350' });
         // The screen guide (lib/guide.js): two steps, then done. It must get the screenshot.
         if (/You guide the user through a task on their computer/.test(r.messages[0].content)) {
           const last = r.messages[r.messages.length - 1];

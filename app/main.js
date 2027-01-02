@@ -38,6 +38,7 @@ const { buildPaths } = require('./lib/paths');
 const { Tor } = require('./lib/tor');
 const GuideLib = require('./lib/guide');
 const ScreenAccess = require('./lib/screenaccess');
+const ScreenAnswer = require('./lib/screenanswer');
 const { Devices } = require('./lib/devices');
 const { discover: discoverDevices } = require('./lib/devices/discover');
 const { detect, run } = require('./lib/hardware');
@@ -3317,6 +3318,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       return false;
     };
     let looked = false;
+    let screenUrl = ''; // the picture, when the question gets a step of its own (lib/screenanswer.js)
+    let fixed = ''; // an answer the app writes itself: a refusal, a reply or a total from the screen
     let screenNo = false; // refused once in this answer: not asked again
     const lookNow = async ({ outside = false } = {}) => {
       await mayLook({ reply, signal: controller.signal, outside, hostile: hostileSeen, online: useCloud ? cloud.label(cloudProvider) : '' });
@@ -3328,15 +3331,19 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       reply({ type: 'screen', screen: { display: shot.display, imageSize: shot.imageSize } });
       return shot;
     };
+    // "Reply to this message" after pasting one in the chat is about that one.
+    const before = history.slice(0, -1).filter((m) => m.role === 'user').slice(-2);
+    const pastedBefore = before.some((m) => hasOutsideContent(m.parts) || m.parts.some((p) => p.type === 'text' && p.text.length > 200));
     const lookAtScreen = local && shareWithCloud && inputs.includes('image') && state.features.screen && !pageAsked && lastUserMsg
       && lastUserMsg === history[history.length - 1] && !questionHasOutside && questionText.length < 300 // not with an attachment or pasted text
-      && (refersToScreen(questionText) || (situation.inOtherApp(2 * 60 * 1000) && refersToScreenLoosely(questionText)));
+      && (refersToScreen(questionText) || (situation.inOtherApp(2 * 60 * 1000) && (refersToScreenLoosely(questionText) || (ScreenAnswer.pointsAtScreen(questionText) && !pastedBefore))));
     // Heard without a button: first whether it was meant for her at all, so a TV saying "look at
     // this" neither takes a picture nor puts the question on the screen.
     if (lookAtScreen && byWake && !(await meantForAeva())) return;
     if (lookAtScreen) {
       try {
         const shot = await lookNow();
+        screenUrl = shot.url;
         const withShot = { ...lastUserMsg, parts: [{ type: 'text', text: 'Screenshot of my screen, taken by Aeva just now:' }, { type: 'image', url: shot.url }, { type: 'text', text: `[${ScreenAccess.hints(questionText)}]` }, ...lastUserMsg.parts] };
         history = [...history.slice(0, -1), withShot];
         skillAuto = false; // a question about the screen isn't one for a skill picked by its words
@@ -3345,6 +3352,8 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
         if (controller.signal.aborted) throw err;
         screenNo = true;
         screenError = err.message === ScreenAccess.WHY.denied ? `${err.message}. ${ScreenAccess.DENIED_NOTE}` : err.message;
+        // Plainly about the screen: nothing to answer without it. Said by the app, so no setting is made up.
+        if (err.message === ScreenAccess.WHY.denied && (refersToScreen(questionText) || ScreenAnswer.kindOf(questionText))) { fixed = ScreenAccess.DENIED_SAID; skillAuto = false; }
         console.log(`[situation] couldn't look at the screen: ${err.message}`);
       }
     }
@@ -3556,10 +3565,12 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
           if (screenNo) return { action: a.action, label, ok: false, message: 'she couldn\'t look a moment ago: don\'t ask again in this answer' };
           try {
             screenShot = (await lookNow({ outside: outsideNow })).url;
+            screenUrl = screenShot;
           } catch (err) {
             if (controller.signal.aborted) throw err;
             screenNo = true;
-            return { action: a.action, label, ok: false, message: err.message, note: err.message === ScreenAccess.WHY.denied ? `[${ScreenAccess.DENIED_NOTE}.]` : undefined };
+            if (err.message === ScreenAccess.WHY.denied) fixed = ScreenAccess.DENIED_SAID;
+            return { action: a.action, label, ok: false, message: err.message, };
           }
           privateData = true; // what is on the screen is in the answer: no web searches after this
           console.log('[screen] looked at the screen for her own command');
@@ -3929,7 +3940,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     const checkFacts = canSearch && settings.get().factCheck !== false;
     let decided = false;
     // The online model decides for itself in its answer (its rules have the same tags).
-    if (!useCloud && (checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
+    if (!fixed && !useCloud && (checkFacts || canAct || skillAuto) && !template && !pageAsked && !siteHint && !placeAsked
       && Decide.worthAsking(realQuestion, { outside: questionHasOutside })) {
       const started = Date.now();
       // A skill named in the question ("use my weekly plan skill") needs no choosing.
@@ -4007,6 +4018,15 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       if (gitText) { privateData = true; console.log(`[git] the project's state went with the question (${Date.now() - started} ms)`); }
     }
     for (let round = 0; ; round++) {
+      // A reply or a total from the picture just taken: a step of its own (lib/screenanswer.js).
+      if (screenUrl && !fixed && !useCloud && !template && skillHow !== 'chosen') fixed = await answerFromScreen(askedWords(), screenUrl, controller.signal, seen);
+      screenUrl = '';
+      if (fixed) {
+        if (!firstWordAt) firstWordAt = Date.now();
+        reply({ type: 'delta', content: fixed });
+        full += fixed;
+        break;
+      }
       // Tokens the turns take: text by length; a page screenshot about 300.
       const sizeOfTurns = () => searchTurns.reduce((n, m) => n + 8 + (typeof m.content === 'string' ? textTokens(m.content)
         : m.content.reduce((t, p) => t + (p.type === 'text' ? textTokens(p.text) : 300), 0)), 0);
@@ -4147,7 +4167,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
     // "Open it" answered with words but no command (small models do this): offer the link the
     // user means, from this answer or the conversation. It goes through the same checks as a
     // command the model wrote, so a site the user didn't name waits for Confirm.
-    if (canAct && runner.results.length <= prefaceSteps && !doTag().test(full.slice(preface.length))) {
+    if (!fixed && canAct && runner.results.length <= prefaceSteps && !doTag().test(full.slice(preface.length))) {
       const earlier = [...history].reverse().map((m) => m.parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'));
       const url = pickLink(questionText, [full, ...earlier]);
       // Not a link: "Opening Safari." with no tag. The model restates the command it meant.
@@ -4168,7 +4188,7 @@ async function runChat({ id, history, thinking, reply: send, signal, local = tru
       const tags = [...full.matchAll(doTag())];
       actionResults = [...runner.results, ...runner.leftover(tags.slice(runner.results.length).map((m) => DoTags.toAction(m[1])))];
       // "I've set a timer", and no command was carried out or even tried: the user is told.
-      if (!actionResults.some((r) => !r.unasked) && !fileResults.length && !memActions.length && !full.includes('```')
+      if (!fixed && !actionResults.some((r) => !r.unasked) && !fileResults.length && !memActions.length && !full.includes('```')
         && (asksAction(askedWords()) || /\b(click|press|type|fill)\b/i.test(askedWords())) && !Asked.onlyAsks(askedWords()) && claimsDone(full)) {
         console.log('[actions] the answer says something was done, but no command was carried out');
         actionResults.push({ action: '', label: 'Nothing was done', ok: false, message: 'Aeva said it was, but carried out no command. Ask again' });
@@ -4336,6 +4356,30 @@ async function decideFollowUp(lastAnswer, words, signal, kind = 'follow') {
     return true; // the model still has FOLLOW_NOTE and can reply <ignore/>
   }
   try { return JSON.parse(text.trim()).to_aeva !== false; } catch { return true; }
+}
+
+// "Reply to this message", "Is this total right?" with the picture just taken: the finished answer,
+// or '' for other questions and when it couldn't be read (then the usual answer follows).
+async function answerFromScreen(question, url, signal, seen) {
+  const kind = ScreenAnswer.kindOf(question);
+  if (!kind) return '';
+  const t0 = Date.now();
+  let text = '';
+  try {
+    for await (const d of engine.chat({
+      purpose: 'answer', messages: ScreenAnswer.messages(kind, question, url), maxTokens: kind === 'total' ? 1200 : 700, thinking: false, signal, temperature: 0,
+      responseFormat: { type: 'json_schema', json_schema: { name: `screen_${kind}`, schema: ScreenAnswer.SCHEMA[kind] } },
+    })) text += d.content || '';
+  } catch (err) {
+    if (signal && signal.aborted) throw err;
+    console.log(`[screen] the ${kind} step failed: ${err.message}`);
+    return '';
+  }
+  seen(OutsideText.hostile(text));
+  // What was read comes from outside: tags in it are only words.
+  const answer = OutsideText.defuse(ScreenAnswer.parse(kind, text), { page: true });
+  console.log(`[screen] ${kind}: ${answer ? 'answered' : 'not usable'} in ${Date.now() - t0} ms`);
+  return answer;
 }
 
 // What the decision is told besides the question.

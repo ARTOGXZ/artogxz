@@ -52,7 +52,7 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
     assert.strictEqual(await looks(), 0, 'no picture before the press');
     if (process.env.AEVA_SHOT) await win.screenshot({ path: process.env.AEVA_SHOT });
     await press("Don't allow");
-    assert.match(await done(), /couldn't: the user did not allow it this time/);
+    assert.match(await done(), /^OK, I didn't look at your screen/);
     assert.deepStrictEqual([await looks(), await cards()], [0, 0]);
     ok('a question about the screen asks first; "Don\'t allow": no picture, and the model is told');
 
@@ -64,19 +64,26 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
 
     await start('reply to the message');
     await card(); await press("Don't allow");
-    assert.match(await done(), /could not look: the user did not allow it/);
+    assert.match(await done(), /OK, I didn't look at your screen/);
     assert.strictEqual(await looks(), 1);
     await start('reply to the message');
     await card(); await press('Always allow');
-    assert.match(await done(), /I read the message on your screen/);
+    assert.match(await done(), /Here's a reply to Priya:\s+Yes, 4 works\. \u2039do action/);
     assert.strictEqual(await looks(), 2);
     assert.strictEqual(await win.evaluate(() => settings.screenAccess), 'allow');
     ok('she asks by herself when a question needs the screen, and "Always allow" is saved');
 
     await start('reply to the message');
-    assert.match(await done(), /I read the message on your screen/);
+    assert.match(await done(), /Here's a reply to Priya:\s+Yes, 4 works\. \u2039do action/);
     assert.deepStrictEqual([await looks(), await cards()], [3, 0]);
     ok('with "Always allow" she looks without a card');
+
+    await start('is the total on my screen right?');
+    assert.match(await done(), /^No\. The amounts add up to 14,250, but the total shown is 14,350: 100 too much\./);
+    await start('what is the matter with the chart on my screen?');
+    assert.match(await done(), /parts: [^)]*image/);
+    assert.strictEqual(await looks(), 5);
+    ok('a total is added up by the app; other questions get the usual answer');
 
     await win.evaluate(() => pai.safety('stop'));
     await start("what's on my screen");
@@ -87,7 +94,7 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
     assert.match(await done(), /couldn't: the user has turned off looking/);
     await start('guide me through exporting a PDF');
     assert.match(await done(), /can't guide you now: the user has turned off/);
-    assert.deepStrictEqual([await looks(), await cards()], [3, 0]);
+    assert.deepStrictEqual([await looks(), await cards()], [5, 0]);
     ok('stopped, or "Never": no look, no card, and no guide');
 
     await win.evaluate(() => saveSetting({ screenAccess: 'ask' }));
@@ -104,12 +111,12 @@ const allFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((
     await card();
     await win.evaluate(() => pai.safety('stop'));
     await win.waitForFunction(() => !current);
-    assert.deepStrictEqual([await looks(), await cards()], [3, 0]);
+    assert.deepStrictEqual([await looks(), await cards()], [5, 0]);
     await win.evaluate(() => pai.safety('resume'));
     ok('the emergency stop takes a waiting card away');
 
     const events = await win.evaluate(() => pai.safety('state').then((s) => s.events.map((e) => e.kind)));
-    assert.strictEqual(events.filter((k) => k === 'looked').length, 3, events.join());
+    assert.strictEqual(events.filter((k) => k === 'looked').length, 5, events.join());
     assert.strictEqual(events.filter((k) => k === 'screenNo').length, 3, events.join());
     const files = allFiles(dataDir);
     for (const f of files.filter((x) => fs.lstatSync(x).isFile() && fs.statSync(x).size < 20e6)) assert.ok(!/data:image\/jpeg;base64/.test(fs.readFileSync(f, 'latin1')), f);

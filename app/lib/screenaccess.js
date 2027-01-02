@@ -82,4 +82,7 @@ const withoutScreenWords = (text) => String(text || '').replace(/\b(?:(?:on|at|i
 // Told to the model with a refusal, so that it doesn't send the user looking for a setting.
 const DENIED_NOTE = 'They pressed Don\'t allow. Say in one sentence that you didn\'t look; no setting has to be changed';
 
-module.exports = { hints, afterLook, withoutScreenWords, DENIED_NOTE, Consent, needs, mode, MODES, WHY, WAIT_MS };
+// The whole answer after a refusal.
+const DENIED_SAID = 'OK, I didn\'t look at your screen. Paste the text here or describe what you see, and I\'ll help with that. Or ask again and press Allow.';
+
+module.exports = { DENIED_SAID, hints, afterLook, withoutScreenWords, DENIED_NOTE, Consent, needs, mode, MODES, WHY, WAIT_MS };

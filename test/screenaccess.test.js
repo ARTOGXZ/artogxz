@@ -1,9 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { Consent, needs, mode } = require('../app/lib/screenaccess');
+const { Consent, needs, mode, afterLook, withoutScreenWords } = require('../app/lib/screenaccess');
 const { Safety } = require('../app/lib/safety');
 const { actionRules } = require('../app/lib/prompt');
+const { chatOnly } = require('../app/lib/workintent');
 const Decide = require('../app/lib/decide');
 
 test('she asks unless the user chose otherwise; never looks when it is off', () => {
@@ -69,4 +70,18 @@ test('the model is offered the command only when she may look', () => {
   const json = '{"next":"action","action":{"action":"screen_read"}}';
   assert.deepStrictEqual(Decide.parse(json, { canLook: true }).action, { action: 'screen_read' });
   assert.strictEqual(Decide.parse(json).action, null);
+});
+
+test('with the picture: the question again, and how to answer a reply or a total', () => {
+  const note = (q) => afterLook(q);
+  assert.match(note('Reply to this message'), /"Reply to this message"[^]*Write only the text of that reply/);
+  assert.match(note('Is this total right?'), /add them one at a time/);
+  assert.doesNotMatch(note("What's on my screen?"), /text of that reply|one at a time/);
+  for (const q of ['Reply to this message', "What's on my screen?"]) assert.doesNotMatch(note(q), /one short sentence/);
+});
+
+test('"my screen" is not a screen to design, and the question is answered in the chat', () => {
+  assert.ok(chatOnly(withoutScreenWords("What's on my screen?")));
+  assert.ok(!chatOnly(withoutScreenWords('What should I design for the login screen on my screen?')));
+  assert.match(withoutScreenWords('Design a login screen'), /login screen/);
 });

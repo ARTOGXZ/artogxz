@@ -446,8 +446,9 @@ http.createServer((req, res) => {
           else text = `Finished (step ${step[1]}: ${/: done/.test(said) ? 'done' : /FAILED/.test(said) ? 'failed' : 'waiting'}${stopped ? '; stopped' : ''}).${stopped ? ' <do action="timer" minutes="9" label="After"/>' : ''}`;
           // After a look at the screen (lib/screenaccess.js): whether the picture came.
           const shown = r.messages[r.messages.length - 1].content;
-          if (/Look at your screen: /.test(said)) text = Array.isArray(shown) && shown.some((p) => p.type === 'image_url') ? 'I read the message on your screen.' : `I could not look: ${(said.match(/FAILED \(([^)]*)/) || [])[1]}`;
+          if (/Look at your screen: |took a picture of the user's screen/.test(said)) text = Array.isArray(shown) && shown.some((p) => p.type === 'image_url') ? 'I read the message on your screen.' : `I could not look: ${(said.match(/FAILED \(([^)]*)/) || [])[1]}`;
         }
+        if (/took a picture of the user's screen, as you asked/.test(said)) text = r.messages[r.messages.length - 1].content.some((p) => p.type === 'image_url') ? 'I read the message on your screen.' : 'NO PICTURE';
         // The linked git project (lib/git.js): find the code, open the file, change it in Work; commit.
         { const all = JSON.stringify(r.messages);
           const now = [...r.messages].reverse().filter((m) => m.role === 'user').map((m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => p.text || '').join(' '))).find((t) => !/^\[Step \d+ result/.test(t.trim())) || '';

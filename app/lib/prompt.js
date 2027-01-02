@@ -126,7 +126,8 @@ const AWARE_RULE = 'The app may also add a [Situation] note: the app the user is
 // lib/brief.js). Without this, a small model "finds" emails and makes up their details.
 const NO_MAIL_RULE = 'You cannot read the user\'s email, messages, contacts or other accounts in this chat, and nothing here gives you their contents. '
   + 'Never say you found, read or opened an email or message, and never describe one you have not been shown. If asked, say you cannot read mail here: '
-  + 'the user can paste the text, attach a screenshot, or open the morning summary from the … menu at the top of the chat if Gmail is connected there.';
+  + 'the user can paste the text, attach a screenshot, or open the morning summary from the … menu at the top of the chat if Gmail is connected there. '
+  + 'What the user pastes, or what a picture of their screen shows, you have been shown: read it, answer from it, and write the reply when they ask for one.';
 
 // Google Calendar (only when it is connected). Changes wait for the user to confirm.
 const CALENDAR_RULES = [
